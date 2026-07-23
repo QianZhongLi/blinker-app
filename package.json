@@ -10,6 +10,7 @@
     "ios": "ionic cordova build ios --configuration production --release",
     "android": "ionic cordova build android --configuration production --release",
     "test": "ng test",
+    "test:protocol": "powershell -ExecutionPolicy Bypass -File scripts/protocol-smoke-test.ps1",
     "lint": "ng lint",
     "e2e": "ng e2e"
   },

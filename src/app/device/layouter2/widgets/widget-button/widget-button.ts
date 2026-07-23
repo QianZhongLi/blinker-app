@@ -32,7 +32,11 @@ export class WidgetButtonComponent implements Layouter2Widget {
   }
 
   get state() {
-    return this.normalizeState(this.readStateValue())
+    this.device.data[this.key] 
+    if (typeof this.device.data[this.key] == 'string') {
+      return this.device.data[this.key]
+    }
+    return this.getValue(['swi', 'switch'])
   }
 
   get mode() {
@@ -54,48 +58,6 @@ export class WidgetButtonComponent implements Layouter2Widget {
     return
   }
 
-  readStateValue(): any {
-    const deviceData = this.device && this.device.data ? this.device.data[this.key] : undefined;
-    if (typeof deviceData == 'string' || typeof deviceData == 'number' || typeof deviceData == 'boolean') {
-      return deviceData;
-    }
-
-    if (deviceData && typeof deviceData == 'object') {
-      for (let valueKey of ['swi', 'switch', 'state', 'value', 'val']) {
-        if (typeof deviceData[valueKey] != 'undefined') {
-          return deviceData[valueKey];
-        }
-      }
-    }
-
-    for (let valueKey of ['swi', 'switch', 'state']) {
-      if (typeof this.widget[valueKey] != 'undefined') {
-        return this.widget[valueKey];
-      }
-    }
-
-    return undefined;
-  }
-
-  normalizeState(value: any): string {
-    if (typeof value == 'boolean') {
-      return value ? 'on' : 'off';
-    }
-
-    if (typeof value == 'number') {
-      return value == 1 ? 'on' : 'off';
-    }
-
-    if (typeof value == 'string') {
-      const normalized = value.trim().toLowerCase();
-      if (normalized == 'on' || normalized == 'true' || normalized == '1') return 'on';
-      if (normalized == 'off' || normalized == 'false' || normalized == '0') return 'off';
-      return normalized;
-    }
-
-    return 'off';
-  }
-
   _lstyle
   @Input()
   set lstyle(lstyle) {
@@ -110,7 +72,6 @@ export class WidgetButtonComponent implements Layouter2Widget {
   }
 
   pressed = false;
-  private lastHammerTapAt = 0;
 
   @ViewChild("button", { read: ElementRef, static: true }) button: ElementRef;
 
@@ -156,16 +117,6 @@ export class WidgetButtonComponent implements Layouter2Widget {
   }
 
   tap(event) {
-    this.lastHammerTapAt = Date.now();
-    this.sendTapCommand();
-  }
-
-  click(event) {
-    if (Date.now() - this.lastHammerTapAt < 700) return;
-    this.sendTapCommand();
-  }
-
-  private sendTapCommand() {
     let data;
     if (this.mode == 0) {
       data = `{"${this.key}":"tap"}`;

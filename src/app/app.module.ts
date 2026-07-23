@@ -11,7 +11,7 @@ import { AppComponent } from './app.component';
 import { HttpClientModule, HTTP_INTERCEPTORS } from '@angular/common/http';
 
 import { IonicStorageModule } from '@ionic/storage';
-import { DeviceService } from 'src/app/core/services/device.service';
+import { DeviceService } from 'src/app/core/services/device.service.pwa';
 import { UserService } from 'src/app/core/services/user.service';
 import { NoticeService } from 'src/app/core/services/notice.service';
 import { PermissionService } from 'src/app/core/services/permission.service';
@@ -75,12 +75,6 @@ import { WebAdapterService } from './core/services/web-adapter.service';
 import { OfflineService } from './core/services/offline.service';
 
 declare var Hammer: any;
-
-const enableServiceWorker = environment.production
-  && typeof window !== 'undefined'
-  && window.location.hostname !== 'localhost'
-  && window.location.hostname !== '127.0.0.1';
-
 @Injectable()
 export class MyHammerConfig extends HammerGestureConfig {
   overrides = <any>{
@@ -127,7 +121,7 @@ export class MyHammerConfig extends HammerGestureConfig {
     BlinkerFeedbackModule,
     HammerModule,
     ServiceWorkerModule.register('ngsw-worker.js', {
-      enabled: enableServiceWorker,
+      enabled: environment.production,
       registrationStrategy: 'registerWhenStable:30000'
     })
   ],

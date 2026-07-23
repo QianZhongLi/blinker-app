@@ -1,4 +1,4 @@
-<div widget #button (tap)="tap($event)" (click)="click($event)" (press)="press($event)" (pressup)="pressup($event)">
+<div widget #button (tap)="tap($event)" (press)="press($event)" (pressup)="pressup($event)">
 
   <div class="btnbox action" *ngIf="lstyle==0||lstyle==2" [ngStyle]="{'background': state=='on'?color:''}"
     [ngClass]="{'on':state=='on','off':state!='on'}">

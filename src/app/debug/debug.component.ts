@@ -21,19 +21,8 @@ export class DebugComponent {
 
   oldDataLength = 0;
   debugServiceSubject;
-  private wheelListener: (event: WheelEvent) => void;
-  private touchListener: (event: TouchEvent) => void;
-  private destroyed = false;
   get data() {
     return this.debugService.dataList[this.device.deviceName]
-  }
-
-  get autoScroll() {
-    return this.debugService.autoScroll;
-  }
-
-  get showTimestamp() {
-    return this.debugService.showTimestamp;
   }
 
   get switch() {
@@ -53,21 +42,16 @@ export class DebugComponent {
     public changeDetectorRef: ChangeDetectorRef,
     public renderer: Renderer2,
     public modalCtrl: ModalController,
-    public debugService: DebugService,
+    private debugService: DebugService,
     private deviceService: DeviceService
   ) { }
 
   ngAfterViewInit() {
     this.listenKeyboard();
-    this.installScrollHandlers();
-    this.debugServiceSubject = this.debugService.state.subscribe((event: any) => {
-      if (event?.deviceName && event.deviceName !== this.device?.deviceName) return;
-      if (this.autoScroll) {
-        setTimeout(() => {
-          if (this.destroyed) return;
-          this.scrollToBottom();
-        }, 10);
-      }
+    this.debugServiceSubject = this.debugService.state.subscribe(() => {
+      setTimeout(() => {
+        this.scrollToBottom();
+      }, 10);
     })
     setTimeout(() => {
       this.myInput.nativeElement.focus();
@@ -75,9 +59,7 @@ export class DebugComponent {
   }
 
   ngOnDestroy() {
-    this.destroyed = true;
-    this.debugServiceSubject?.unsubscribe();
-    this.removeScrollHandlers();
+    this.debugServiceSubject.unsubscribe();
     this.unlistenKeyboard();
   }
 
@@ -85,73 +67,16 @@ export class DebugComponent {
     this.scrollContainer.nativeElement.scrollTop = this.scrollContainer.nativeElement.scrollHeight;
   }
 
-  clear(event?: Event) {
-    event?.stopPropagation();
+  clear() {
     this.debugService.clean(this.device)
   }
 
-  close(event?: Event) {
-    event?.stopPropagation();
+  close() {
     this.modalCtrl.dismiss();
   }
 
-  toggleAutoScroll(event?: Event) {
-    event?.stopPropagation();
-    this.debugService.setAutoScroll(!this.autoScroll);
-    if (this.autoScroll) {
-      setTimeout(() => this.scrollToBottom(), 0);
-    }
-  }
-
-  toggleTimestamp(event?: Event) {
-    event?.stopPropagation();
-    this.debugService.setShowTimestamp(!this.showTimestamp);
-  }
-
-  onScroll() {
-    const element = this.scrollContainer.nativeElement;
-    if (this.isNearBottom(element)) {
-      this.debugService.setAutoScroll(true);
-    } else if (this.autoScroll) {
-      this.debugService.setAutoScroll(false);
-    }
-  }
-
-  private isNearBottom(element: HTMLElement): boolean {
-    return element.scrollHeight - element.scrollTop - element.clientHeight < 12;
-  }
-
-  private installScrollHandlers() {
-    const element = this.scrollContainer?.nativeElement as HTMLElement;
-    if (!element) return;
-    this.wheelListener = (event: WheelEvent) => {
-      if (element.scrollHeight <= element.clientHeight) return;
-      const before = element.scrollTop;
-      element.scrollTop += event.deltaY;
-      if (element.scrollTop !== before) {
-        event.stopImmediatePropagation();
-        event.preventDefault();
-      }
-    };
-    this.touchListener = (event: TouchEvent) => event.stopImmediatePropagation();
-    element.addEventListener('wheel', this.wheelListener, { passive: false });
-    element.addEventListener('touchstart', this.touchListener, { passive: true });
-    element.addEventListener('touchmove', this.touchListener, { passive: true });
-  }
-
-  private removeScrollHandlers() {
-    const element = this.scrollContainer?.nativeElement as HTMLElement;
-    if (!element) return;
-    if (this.wheelListener) element.removeEventListener('wheel', this.wheelListener);
-    if (this.touchListener) {
-      element.removeEventListener('touchstart', this.touchListener);
-      element.removeEventListener('touchmove', this.touchListener);
-    }
-  }
-
-  async copy(event?: Event) {
-    event?.stopPropagation();
-    const text = this.debugService.getPlainText(this.device, this.showTimestamp);
+  async copy() {
+    const text = this.debugService.getPlainText(this.device);
     if (!text) return;
 
     try {
@@ -193,7 +118,8 @@ export class DebugComponent {
   }
 
   sync() {
-    this.deviceService.queryDevice(this.device, 'control');
+    this.sendmess = `{"get":"state"}`;
+    this.send()
   }
 
   listenKeyboard() {

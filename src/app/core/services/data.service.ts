@@ -276,9 +276,8 @@ export class DataService {
             protocolId: 'MQTT',
             protocolVersion: 4,
             clean: true,
-            reconnectPeriod: 0,
+            reconnectPeriod: 1000,
             connectTimeout: 30 * 1000,
-            queueQoSZero: false,
             username: broker.iotId,
             password: broker.iotToken
         }
@@ -319,9 +318,8 @@ export class DataService {
             protocolId: 'MQTT',
             protocolVersion: 4,
             clean: true,
-            reconnectPeriod: 0,
+            reconnectPeriod: 1000,
             connectTimeout: 30 * 1000,
-            queueQoSZero: false,
             username: mqttusername,
             password: mqttpassword,
         }

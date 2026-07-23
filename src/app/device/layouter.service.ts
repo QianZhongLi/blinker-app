@@ -32,8 +32,8 @@ export class LayouterService {
     this.action.next({ name: 'refreshWidget', data: widget })
   }
 
-  send(data, options?: { realtime?: boolean }) {
-    this.action.next({ name: 'send', data: data, options })
+  send(data) {
+    this.action.next({ name: 'send', data: data })
   }
 
   addWidget(data) {

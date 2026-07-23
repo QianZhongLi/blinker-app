@@ -4,21 +4,13 @@ import { API } from 'src/app/configs/api.config';
 import { BlinkerDevice } from '../model/device.model';
 
 const TLV_MAGIC = 0xaa;
-const LOCAL_HISTORY_MAGIC_0 = 0xab;
-const LOCAL_HISTORY_MAGIC_1 = 0x48;
-const CLOUD_HISTORY_MAGIC_1 = 0x43;
-const LOCAL_HISTORY_VERSION = 0x01;
 const TLV_MODE_NORMAL = 0x02;
 const TLV_MODE_REALTIME = 0x03;
 const TLV_FIELD_LEGACY_JSON = 0xef;
-const TLV_RESERVED_FIELD_MIN = TLV_FIELD_LEGACY_JSON;
 const TLV_FIELD_GET = 0xf0;
 const TLV_FIELD_RT = 0xf1;
-const TLV_FIELD_STATE = 0xf2;
-const TLV_FIELD_SWITCH = 0xf3;
 const TLV_FIELD_SERVER_TIME = 0xfd;
 const TLV_FIELD_CACHE_TIME = 0xfe;
-const TLV_TYPE_BOOL_PACK = 0x08;
 const GRID_COLS = 8;
 const MAX_WIDGET_ROWS = 8;
 const MAX_GRID_ROWS = 200;
@@ -27,17 +19,16 @@ const MISSING_SCHEMA_COOLDOWN_MS = 15000;
 /*
  * MQTT TLV schema/control short-code map.
  *
- * Compact control root:
- * - c: control wrapper, t: control type ("s" = schema, "a" = alias), v: version,
+ * Compact schema root:
+ * - c: control wrapper, t: control type ("s" = schema), v: version,
  *   sid: schemaId, a: alias, f: field tuple list.
  *
  * Field tuple:
  * [fieldId, widgetKey, propCode, widgetCode, valueType, unitOrLength?]
  *
  * propCode expands to Layouter2/old-library property keys:
- * - s=swi, v=val, t=tex, n=tex1, i=ico, c=clr, o=con, q=tco, u=uni
- * - x/y=joystick axis, r/g/b/w=RGB/RGBW channel, $=$value for attachVar scalar values
- * - 0..127=attachArray element index; equal widget keys are restored as one JSON array
+ * - s=swi, v=val, t=tex, n=tex1, x/y=joystick axis
+ * - r/g/b/w=RGB/RGBW channel, $=$value for attachVar scalar values
  *
  * widgetCode expands to APP widgets:
  * - b=button/switch, s=range/slider, n=number, t=text, j=joystick, c=color/RGB
@@ -45,9 +36,6 @@ const MISSING_SCHEMA_COOLDOWN_MS = 15000;
  *
  * valueType:
  * - S=string, c=char/int8/byte, h=int16, I=int32, F=float32, D=float64, B=bool, X=bytes
- *
- * Binary transport-only type:
- * - 0x08 BOOL_PACK: [count][bitset], fieldId is the first consecutive bool field.
  *
  * The matching design note lives at 3输出文档/双向Schema设计.md.
  */
@@ -112,7 +100,7 @@ export interface DeviceDataFieldPolicy {
   mode?: 'realtime' | 'normal' | 'storage';
   realtime?: boolean;
   storage?: boolean;
-  storageTarget?: 'local' | 'cloud' | 'both';
+  storageTarget?: 'local' | 'cloud';
 }
 
 export interface DeviceDataSchemaConfig {
@@ -126,7 +114,6 @@ export interface DeviceDataSchemaConfig {
     realtime: number;
   };
   fullSnapshotMs?: number;
-  appPollMs?: number;
   fields: Record<string, DeviceDataFieldPolicy>;
 }
 
@@ -142,17 +129,7 @@ export interface DeviceDataConfigRow {
   mode: 'realtime' | 'normal' | 'storage';
   realtime: boolean;
   storage: boolean;
-  storageTarget?: 'local' | 'cloud' | 'both';
-}
-
-export interface DeviceLocalTlvHistoryRecord {
-  timestamp?: number | string;
-  tsSec?: number;
-  mode?: number;
-  schemaId?: number;
-  payloadHex?: string;
-  seq?: number;
-  page?: number;
+  storageTarget?: 'local' | 'cloud';
 }
 
 export interface DeviceSchemaDebugRow {
@@ -180,7 +157,6 @@ export interface DeviceDataIntervalConfig {
   normalSec: number;
   realtimeSec: number;
   fullSnapshotSec: number;
-  pollSec: number;
   policy: 'full' | 'change-only' | 'delta';
 }
 
@@ -191,7 +167,10 @@ export type DeviceDataViewMode = 'visual' | 'pretty' | 'compact';
 })
 export class DeviceProtocolService {
   private schemaCache = new Map<string, DeviceSchema | null>();
+  private schemaIdCache = new Map<number, DeviceSchema>();
+  private schemaRequests = new Map<string, Promise<DeviceSchema | null>>();
   private missingSchemaAt = new Map<string, number>();
+  private missingSchemaIdAt = new Map<string, number>();
   private autoSaveTimers: Record<string, number> = {};
   private readonly textDecoder = new TextDecoder('utf-8');
   private readonly textEncoder = new TextEncoder();
@@ -232,51 +211,10 @@ export class DeviceProtocolService {
     if (!deviceName) return null;
 
     if (typeof deviceOrName !== 'string' && deviceOrName?.data?.tlvSchema) {
-      return this.schemaBelongsToDevice(deviceOrName, deviceOrName.data.tlvSchema)
-        ? deviceOrName.data.tlvSchema
-        : null;
+      return deviceOrName.data.tlvSchema;
     }
 
-    const cached = this.schemaCache.get(deviceName) || null;
-    return typeof deviceOrName === 'string' || !cached || this.schemaBelongsToDevice(deviceOrName, cached)
-      ? cached
-      : null;
-  }
-
-  getUnregisteredWidgetKeys(device: BlinkerDevice, widgetKeys: string[]): string[] {
-    const schema = this.getCachedSchema(device);
-    if (!schema?.properties?.length || !Array.isArray(widgetKeys)) {
-      return [];
-    }
-
-    const reservedKeys = new Set([
-      'get',
-      'rt',
-      'set',
-      'c',
-      'tlv',
-      'serverTime'
-    ]);
-    const registeredKeys = new Set<string>();
-    schema.properties.forEach(property => {
-      const name = String(property?.name || '').trim();
-      const widgetKey = String(property?.widgetKey || '').trim();
-      if (widgetKey) registeredKeys.add(widgetKey);
-      if (name) {
-        registeredKeys.add(name);
-        registeredKeys.add(name.split('.')[0]);
-      }
-    });
-
-    return Array.from(new Set(
-      widgetKeys
-        .map(key => String(key || '').trim())
-        .filter(key =>
-          key.length > 0
-          && !reservedKeys.has(key)
-          && !registeredKeys.has(key)
-        )
-    ));
+    return this.schemaCache.get(deviceName) || null;
   }
 
   async fetchSchema(device: BlinkerDevice, force = false): Promise<DeviceSchema | null> {
@@ -284,8 +222,13 @@ export class DeviceProtocolService {
     if (!deviceName) return null;
 
     if (force) {
+      this.schemaRequests.delete(deviceName);
       this.schemaCache.delete(deviceName);
       this.missingSchemaAt.delete(deviceName);
+    }
+
+    if (!force && this.schemaRequests.has(deviceName)) {
+      return this.schemaRequests.get(deviceName)!;
     }
 
     const cached = this.getCachedSchema(device);
@@ -293,8 +236,6 @@ export class DeviceProtocolService {
       return cached;
     }
 
-    // Schema/control sync is MQTT-only now. Missing schemas are cooled down here
-    // so TLV decode does not accidentally revive the old HTTP schema polling path.
     const missingAt = this.missingSchemaAt.get(deviceName) || 0;
     if (!force && missingAt > 0 && (Date.now() - missingAt) < MISSING_SCHEMA_COOLDOWN_MS) {
       return null;
@@ -307,9 +248,6 @@ export class DeviceProtocolService {
 
   async decodeIncomingMessage(device: BlinkerDevice, message: any): Promise<DecodedIncomingPayload | null> {
     const bytes = this.toUint8Array(message);
-    if (bytes && this.getHistoryBatchKind(bytes)) {
-      return this.decodeLocalHistoryBatch(device, bytes);
-    }
     if (bytes && bytes.length > 0 && bytes[0] === TLV_MAGIC) {
       return this.decodeIncomingTlv(device, bytes);
     }
@@ -320,10 +258,7 @@ export class DeviceProtocolService {
     try {
       const parsed = JSON.parse(text);
       if (this.isMqttControlMessage(parsed)) {
-        const extractedSchema = this.extractSchemaFromControl(parsed);
-        const schema = extractedSchema && this.schemaBelongsToDevice(device, extractedSchema)
-          ? extractedSchema
-          : null;
+        const schema = this.extractSchemaFromControl(parsed);
         if (schema) {
           this.cacheSchema(device, schema);
           this.ensureAutoWidgets(device, schema);
@@ -335,7 +270,7 @@ export class DeviceProtocolService {
           raw: parsed,
           message: parsed,
           control: true,
-          sourceDeviceName: typeof parsed?.fromDevice === 'string' ? parsed.fromDevice : (schema?.deviceId || this.getDeviceName(device)),
+          sourceDeviceName: schema?.deviceId || this.getDeviceName(device),
           schema,
           schemaId: this.readNumber(parsed?.tlv?.schemaId ?? schema?.schemaId) ?? undefined,
           mode: this.readNumber(parsed?.tlv?.mode) ?? undefined,
@@ -361,9 +296,6 @@ export class DeviceProtocolService {
   async buildOutgoingPayload(device: BlinkerDevice, message: any): Promise<Uint8Array | null> {
     const payloadObject = this.parseOutgoingMessage(message);
     if (!this.appToDeviceTlvEnabled) {
-      return null;
-    }
-    if (this.isOutgoingMqttControlMessage(payloadObject)) {
       return null;
     }
 
@@ -415,7 +347,6 @@ export class DeviceProtocolService {
   }
 
   private isMqttControlMessage(parsed: any): boolean {
-    const compactControl = this.extractCompactControl(parsed);
     return !!(
       parsed
       && typeof parsed === 'object'
@@ -423,583 +354,26 @@ export class DeviceProtocolService {
       && (
         (parsed.tlv && typeof parsed.tlv === 'object')
         || (parsed.tlvSchema && typeof parsed.tlvSchema === 'object')
-        || (parsed.schema && typeof parsed.schema === 'object')
-        || !!compactControl
       )
     );
-  }
-
-  private isOutgoingMqttControlMessage(parsed: any): boolean {
-    const compactControl = this.extractCompactControl(parsed);
-    return !!(
-      parsed
-      && typeof parsed === 'object'
-      && !Array.isArray(parsed)
-      && (
-        (parsed.tlv && typeof parsed.tlv === 'object')
-        || (parsed.tlvSchema && typeof parsed.tlvSchema === 'object')
-        || (parsed.schema && typeof parsed.schema === 'object')
-        || !!compactControl
-      )
-    );
-  }
-
-  private extractCompactControl(parsed: any) {
-    if (parsed?.c && typeof parsed.c === 'object' && !Array.isArray(parsed.c)) {
-      return parsed.c;
-    }
-    if (parsed?.data?.c && typeof parsed.data.c === 'object' && !Array.isArray(parsed.data.c)) {
-      return parsed.data.c;
-    }
-    return null;
   }
 
   private extractSchemaFromControl(parsed: any): DeviceSchema | null {
-    const compactControl = this.extractCompactControl(parsed);
-    const compactSchema = compactControl && (compactControl.t === 's' || compactControl.t === 'schema' || compactControl.t === 'tlvSchema')
-      ? compactControl
-      : null;
-    const schemaNode = parsed?.tlv?.schema || parsed?.tlvSchema || parsed?.schema || compactSchema;
+    const schemaNode = parsed?.tlv?.schema || parsed?.tlvSchema;
     return this.normalizeSchema(schemaNode);
   }
 
   private applyMqttControlToDevice(device: BlinkerDevice, parsed: any, schema: DeviceSchema | null) {
     if (!device) return;
     device.data = device.data || {};
-    const compactControl = this.extractCompactControl(parsed);
 
     if (parsed?.tlv && typeof parsed.tlv === 'object') {
       device.data['tlvControl'] = parsed.tlv;
-    }
-    if (compactControl) {
-      if (this.isLocalHistoryControl(compactControl)) {
-        this.applyHistoryControl(device, compactControl, 'localTlvHistory');
-      } else if (this.isCloudHistoryControl(compactControl)) {
-        this.applyHistoryControl(device, compactControl, 'cloudTlvHistory');
-      } else if (this.isAliasControl(compactControl)) {
-        device.data['tlvAlias'] = compactControl;
-      } else if (this.isOnlineStatusControl(compactControl)) {
-        this.applyOnlineStatusControl(device, compactControl);
-      } else if (!(compactControl.t === 's' || compactControl.t === 'schema' || compactControl.t === 'tlvSchema')) {
-        device.data['tlvControl'] = compactControl;
-      }
     }
 
     if (schema) {
       device.data['tlvSchema'] = schema;
     }
-  }
-
-  private isAliasControl(control: any): boolean {
-    if (!control || typeof control !== 'object') return false;
-    return control.t === 'a' || control.t === 'alias' || control.type === 'alias';
-  }
-
-  private isOnlineStatusControl(control: any): boolean {
-    if (!control || typeof control !== 'object') return false;
-    return control.t === 'o' || control.t === 'onlineStatus' || control.type === 'onlineStatus';
-  }
-
-  private applyOnlineStatusControl(device: BlinkerDevice, control: any) {
-    const current = device.data['onlineStatus'] || {};
-    device.data['onlineStatus'] = {
-      ...current,
-      status: Number(control.st ?? control.status) === 1 ? 1 : 0,
-      mode: control.m ?? control.mode ?? current.mode ?? null,
-      lastActiveAt: control.la ?? control.lastActiveAt ?? current.lastActiveAt ?? null,
-      updatedAt: control.u ?? control.updatedAt ?? current.updatedAt ?? null,
-      httpAuthed: control.ha === true || control.httpAuthed === true,
-      httpAuthAt: control.hat ?? control.httpAuthAt ?? current.httpAuthAt ?? null,
-      mqttOnline: control.mo === true || control.mqttOnline === true,
-      mqttConnectedAt: control.mct ?? control.mqttConnectedAt ?? current.mqttConnectedAt ?? null,
-      mqttLastSeenAt: control.mls ?? control.mqttLastSeenAt ?? current.mqttLastSeenAt ?? null
-    };
-  }
-
-  private isLocalHistoryControl(control: any): boolean {
-    if (!control || typeof control !== 'object') return false;
-    return control.t === 'lh' || control.t === 'localHistory' || control.type === 'localHistory';
-  }
-
-  private isCloudHistoryControl(control: any): boolean {
-    if (!control || typeof control !== 'object') return false;
-    return control.t === 'ch' || control.t === 'cloudHistory' || control.type === 'cloudHistory';
-  }
-
-  private applyHistoryControl(
-    device: BlinkerDevice,
-    control: any,
-    historyKey: 'localTlvHistory' | 'cloudTlvHistory'
-  ) {
-    const now = Date.now();
-    const command = String(control.cmd || control.command || 'stat');
-    const requestId = String(control.rid || control.requestId || '');
-    const history = device.data[historyKey] || {
-      records: []
-    };
-
-    if (!Array.isArray(history.records)) {
-      history.records = [];
-    }
-
-    if (requestId
-      && history.loading
-      && history.requestId
-      && history.requestId !== requestId) {
-      return;
-    }
-
-    if (requestId) {
-      history.requestId = requestId;
-    }
-
-    if (command === 'stat' || command === 'status') {
-      history.supported = control.supported ?? control.s;
-      history.enabled = control.enabled ?? control.e;
-      history.pending = control.pending;
-      history.recordsCount = this.readNumber(control.records) ?? history.recordsCount ?? 0;
-      history.usedBytes = this.readNumber(control.used) ?? history.usedBytes ?? 0;
-      history.dropped = this.readNumber(control.dropped) ?? history.dropped ?? 0;
-      history.crcErrors = this.readNumber(control.crc) ?? history.crcErrors ?? 0;
-      history.maxBytes = this.readNumber(control.mb ?? control.maxBytes) ?? history.maxBytes ?? 0;
-      history.updatedAt = now;
-      if (control.phase === 'begin') {
-        if (Number(history.pageIndex || 0) <= 1) {
-          history.records = [];
-        }
-        history.loading = true;
-        history.startedAt = now;
-        history.timeoutAt = 0;
-        history.failureReason = '';
-        history.pageCursor = this.readNumber(control.cur ?? control.cursor) ?? 0;
-        history.pageSize = this.readNumber(control.page) ?? 0;
-        history.rangeFromSec = this.readNumber(control.from ?? control.fromSec) ?? history.rangeFromSec ?? 0;
-        history.rangeToSec = this.readNumber(control.to ?? control.toSec) ?? history.rangeToSec ?? 0;
-        history.remaining = this.readNumber(control.rem ?? control.remaining)
-          ?? history.recordsCount
-          ?? 0;
-        history.deviceSchemaId = this.readNumber(control.sid ?? control.schemaId) ?? history.deviceSchemaId;
-        history.expectedSchemaId = this.readNumber(control.expectedSid) ?? history.expectedSchemaId;
-        if (control.schemaMismatch === true) {
-          history.failureReason = 'schema-mismatch';
-        }
-      }
-      if (control.phase === 'cleared') {
-        history.records = [];
-        history.loading = false;
-        history.doneAt = now;
-        history.timeoutAt = 0;
-        history.failureReason = '';
-      }
-    } else if (command === 'record') {
-      const payloadHex = typeof control.hex === 'string' ? control.hex : '';
-      if (payloadHex) {
-        const record: DeviceLocalTlvHistoryRecord = {
-          timestamp: control.timestamp,
-          tsSec: this.readNumber(control.tsSec ?? control.ts) ?? undefined,
-          mode: this.readNumber(control.m ?? control.mode) ?? undefined,
-          schemaId: this.readNumber(control.sid ?? control.schemaId) ?? undefined,
-          payloadHex,
-          seq: this.readNumber(control.seq) ?? undefined,
-          page: this.readNumber(history.pageIndex) ?? undefined
-        };
-        history.records.push(record);
-        const requestedLimit = Math.max(
-          1,
-          Math.min(50000, Math.round(Number(history.requestedLimit) || 4096))
-        );
-        if (history.records.length > requestedLimit) {
-          history.records.splice(0, history.records.length - requestedLimit);
-        }
-      }
-      history.updatedAt = now;
-    } else if (command === 'done') {
-      history.loading = false;
-      history.doneAt = now;
-      history.timeoutAt = 0;
-      history.failureReason = control.schemaMismatch === true
-        ? 'schema-mismatch'
-        : typeof control.error === 'string' && control.error
-          ? control.error
-          : history.failureReason || '';
-      history.lastCount = this.readNumber(control.count) ?? history.records.length;
-      history.skipped = this.readNumber(control.skipped) ?? 0;
-      history.filtered = this.readNumber(control.filtered) ?? 0;
-      history.nextCursor = this.readNumber(control.next ?? control.cursor) ?? 0;
-      history.remaining = this.readNumber(control.rem ?? control.remaining) ?? 0;
-      history.more = control.more === true || history.remaining > 0;
-      history.pagesCompleted = Math.max(
-        Number(history.pagesCompleted || 0),
-        Number(history.pageIndex || 0)
-      );
-      history.updatedAt = now;
-    }
-
-    device.data[historyKey] = history;
-  }
-
-  getLocalHistoryRequestToken(requestId: string): number {
-    let hash = 0x811c9dc5;
-    const value = String(requestId || '');
-    for (let index = 0; index < value.length; index++) {
-      hash ^= value.charCodeAt(index) & 0xff;
-      hash = Math.imul(hash, 0x01000193) >>> 0;
-    }
-    return hash >>> 0;
-  }
-
-  private isLocalHistoryBatch(bytes: Uint8Array): boolean {
-    const historyKind = this.getHistoryBatchKind(bytes);
-    if (
-      bytes.length < 11
-      || bytes.length > 1024
-      || !historyKind
-      || bytes[9] === 0
-    ) {
-      return false;
-    }
-
-    let position = 11;
-    const count = bytes[9];
-    const recordHeaderLength = historyKind === 'cloud' ? 6 : 5;
-    for (let index = 0; index < count; index++) {
-      if (position + recordHeaderLength > bytes.length) return false;
-      const bodyLength = historyKind === 'cloud'
-        ? bytes[position + 4] | (bytes[position + 5] << 8)
-        : bytes[position + 4];
-      if (bodyLength === 0 || position + recordHeaderLength + bodyLength > bytes.length) {
-        return false;
-      }
-      position += recordHeaderLength + bodyLength;
-    }
-    return position === bytes.length;
-  }
-
-  private getHistoryBatchKind(bytes: Uint8Array): 'local' | 'cloud' | null {
-    if (!(bytes.length >= 3
-      && bytes[0] === LOCAL_HISTORY_MAGIC_0
-      && bytes[2] === LOCAL_HISTORY_VERSION)) {
-      return null;
-    }
-    if (bytes[1] === LOCAL_HISTORY_MAGIC_1) return 'local';
-    if (bytes[1] === CLOUD_HISTORY_MAGIC_1) return 'cloud';
-    return null;
-  }
-
-  private decodeLocalHistoryBatch(
-    device: BlinkerDevice,
-    bytes: Uint8Array
-  ): DecodedIncomingPayload | null {
-    const historyKind = this.getHistoryBatchKind(bytes);
-    if (!device || !historyKind) return null;
-    device.data = device.data || {};
-    const historyKey = historyKind === 'cloud' ? 'cloudTlvHistory' : 'localTlvHistory';
-    const controlType = historyKind === 'cloud' ? 'ch' : 'lh';
-    const history = device.data[historyKey];
-    if (!history?.loading || !history.requestId) {
-      return null;
-    }
-
-    if (!this.isLocalHistoryBatch(bytes)) {
-      history.failureReason = bytes.length > 1024 ? 'batch-too-large' : 'batch-truncated';
-      history.loading = false;
-      history.timeoutAt = Date.now();
-      history.updatedAt = history.timeoutAt;
-      return {
-        protocol: 'json',
-        data: {
-          c: {
-            t: controlType,
-            cmd: 'batch',
-            malformed: true,
-            reason: history.failureReason
-          }
-        },
-        raw: bytes,
-        control: true,
-        sourceDeviceName: this.getDeviceName(device)
-      };
-    }
-
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const requestToken = view.getUint32(3, true);
-    const expectedToken = Number(
-      history.requestToken ?? this.getLocalHistoryRequestToken(history.requestId)
-    ) >>> 0;
-    if (requestToken !== expectedToken) {
-      return null;
-    }
-
-    const mode = bytes[7];
-    const schemaId = bytes[8];
-    const count = bytes[9];
-    const requestedSchemaId = Number(history.requestedSchemaId || 0);
-    if (requestedSchemaId > 0 && schemaId !== requestedSchemaId) {
-      history.failureReason = 'schema-mismatch';
-      history.loading = false;
-      history.timeoutAt = Date.now();
-      history.updatedAt = history.timeoutAt;
-      return {
-        protocol: 'json',
-        data: { c: { t: controlType, cmd: 'batch', schemaMismatch: true } },
-        raw: bytes,
-        control: true,
-        sourceDeviceName: this.getDeviceName(device)
-      };
-    }
-
-    let position = 11;
-    let decodedCount = 0;
-    const requestedLimit = Math.max(
-      1,
-      Math.min(50000, Math.round(Number(history.requestedLimit) || 4096))
-    );
-    while (decodedCount < count) {
-      const recordHeaderLength = historyKind === 'cloud' ? 6 : 5;
-      if (position + recordHeaderLength > bytes.length) {
-        history.failureReason = 'batch-truncated';
-        history.loading = false;
-        break;
-      }
-      const tsSec = view.getUint32(position, true);
-      const bodyLength = historyKind === 'cloud'
-        ? view.getUint16(position + 4, true)
-        : bytes[position + 4];
-      position += recordHeaderLength;
-      if (position + bodyLength > bytes.length) {
-        history.failureReason = 'batch-truncated';
-        history.loading = false;
-        break;
-      }
-
-      const payload = new Uint8Array(bodyLength + 3);
-      payload[0] = TLV_MAGIC;
-      payload[1] = mode;
-      payload[2] = schemaId;
-      payload.set(bytes.subarray(position, position + bodyLength), 3);
-      position += bodyLength;
-
-      history.records.push({
-        tsSec,
-        mode,
-        schemaId,
-        payloadHex: this.bytesToHex(payload),
-        seq: history.records.length + 1,
-        page: this.readNumber(history.pageIndex) ?? undefined
-      } as DeviceLocalTlvHistoryRecord);
-      decodedCount++;
-    }
-
-    if (history.records.length > requestedLimit) {
-      history.records.splice(0, history.records.length - requestedLimit);
-    }
-    history.batchPackets = Number(history.batchPackets || 0) + 1;
-    history.batchBytes = Number(history.batchBytes || 0) + bytes.length;
-    history.lastBatchRecords = decodedCount;
-    history.updatedAt = Date.now();
-    device.data[historyKey] = history;
-
-    return {
-      protocol: 'json',
-      data: {
-        c: {
-          t: controlType,
-          cmd: 'batch',
-          count: decodedCount,
-          bytes: bytes.length,
-          last: (bytes[10] & 0x01) !== 0
-        }
-      },
-      raw: bytes,
-      control: true,
-      sourceDeviceName: this.getDeviceName(device),
-      schemaId,
-      mode
-    };
-  }
-
-  getLocalTlvHistoryRecords(device: BlinkerDevice): DeviceLocalTlvHistoryRecord[] {
-    const records = device?.data?.localTlvHistory?.records;
-    return Array.isArray(records) ? records : [];
-  }
-
-  getCloudTlvHistoryRecords(device: BlinkerDevice): DeviceLocalTlvHistoryRecord[] {
-    const records = device?.data?.cloudTlvHistory?.records;
-    return Array.isArray(records) ? records : [];
-  }
-
-  decodeLocalHistoryRecords(device: BlinkerDevice, dataKey: string) {
-    return this.decodeHistoryRecords(
-      this.getLocalTlvHistoryRecords(device),
-      this.getCachedSchema(device),
-      dataKey
-    );
-  }
-
-  buildLocalHistorySummary(device: BlinkerDevice) {
-    const history = device?.data?.localTlvHistory;
-    if (!history) return '本地 TLV 历史尚未拉取。';
-    const updatedAt = history.updatedAt ? new Date(history.updatedAt).toLocaleString() : '-';
-    const timeoutAt = Number(history.timeoutAt || 0);
-    const doneAt = Number(history.doneAt || 0);
-    const failureState: Record<string, string> = {
-      'broker-offline': 'APP 的 MQTT 尚未连接',
-      'schema-mismatch': '设备存储 schema 与当前配置不一致',
-      'batch-too-large': '设备返回的数据包超过 1024 字节',
-      'batch-truncated': '设备返回的数据包不完整',
-      'cursor-stalled': '设备分页游标未继续前进',
-      timeout: '设备未回复，拉取超时'
-    };
-    const failureReason = String(history.failureReason || '');
-    const state = history.loading
-      ? '正在通过 MQTT 拉取'
-      : failureReason
-        ? (failureState[failureReason] || `拉取失败: ${failureReason}`)
-        : timeoutAt > doneAt
-          ? '设备未回复，拉取超时'
-          : doneAt > 0
-            ? '拉取完成'
-            : '等待拉取';
-    const supported = typeof history.supported === 'boolean'
-      ? (history.supported ? '是' : '否')
-      : '未知';
-    const enabled = typeof history.enabled === 'boolean'
-      ? (history.enabled ? '是' : '否')
-      : '未知';
-    const lines = [
-      `状态: ${state}`,
-      `支持: ${supported}`,
-      `启用: ${enabled}`,
-      `记录: ${history.records?.length || 0}/${history.recordsCount || 0}`,
-      `分页: ${history.pagesCompleted || 0} 页，剩余 ${history.remaining || 0} 条`,
-      `已用: ${history.usedBytes || 0} 字节`,
-      `丢弃: ${history.dropped || 0}`,
-      `CRC错误: ${history.crcErrors || 0}`,
-      `更新时间: ${updatedAt}`
-    ];
-    const previewLines = this.buildLocalHistoryPreview(device, history.records, 5);
-
-    if (previewLines.length > 0) {
-      lines.push('', '最近记录:', ...previewLines);
-    } else if (doneAt > 0 && Number(history.lastCount || history.recordsCount || 0) > 0) {
-      lines.push('', '最近记录: 已收到记录，但当前 schema 无法解析其字段。');
-    }
-
-    return lines.join('\n');
-  }
-
-  private buildLocalHistoryPreview(device: BlinkerDevice, records: any[], limit: number): string[] {
-    if (!Array.isArray(records) || records.length === 0) return [];
-
-    const currentSchema = this.getCachedSchema(device);
-    const activeFields = this.getActiveLocalStorageFields(device);
-    return records.slice(-Math.max(1, limit)).map(record => {
-      const payload = this.toUint8Array(
-        record?.payload
-        ?? record?.tlv
-        ?? record?.raw
-        ?? record?.payloadBase64
-        ?? record?.payloadHex
-      );
-      const prefix = this.formatLocalHistoryRecordPrefix(record);
-      if (!payload || payload.length < 3) {
-        return `${prefix} 无效 TLV`;
-      }
-
-      const recordSchemaId = this.readNumber(record?.schemaId ?? record?.schema_id);
-      const schema = recordSchemaId != null && currentSchema?.schemaId !== recordSchemaId
-        ? null
-        : currentSchema;
-      const decoded = this.tryDecodeDirectTlv(payload) || this.tryDecodeForwardedTlv(payload);
-      if (!decoded || !schema) {
-        return `${prefix} TLV=${this.truncateHistoryValue(this.bytesToHex(payload), 48)}`;
-      }
-
-      const values = this.flattenLocalHistoryData(
-        this.entriesToLegacyData(decoded.entries, schema),
-        activeFields
-      );
-      if (values.length === 0) {
-        return `${prefix} 当前记录字段已停用`;
-      }
-
-      const visibleValues = values.slice(0, 6);
-      if (values.length > visibleValues.length) {
-        visibleValues.push(`另有${values.length - visibleValues.length}项`);
-      }
-      return `${prefix} ${visibleValues.join('，')} | TLV(${payload.length}B)=${this.truncateHistoryValue(this.bytesToHex(payload), 48)}`;
-    });
-  }
-
-  private formatLocalHistoryRecordPrefix(record: any): string {
-    const seq = this.readNumber(record?.seq);
-    const timestampMs = this.readHistoryTimestampMs(record);
-    const sequenceText = seq == null ? '' : `#${seq} `;
-    const timeText = timestampMs == null
-      ? '时间未知'
-      : new Date(timestampMs).toLocaleString();
-    return `${sequenceText}${timeText}`;
-  }
-
-  private flattenLocalHistoryData(data: any, activeFields: Set<string> | null = null): string[] {
-    if (!this.isPlainObject(data)) return [];
-
-    const values: string[] = [];
-    Object.keys(data).forEach(key => {
-      const value = data[key];
-      if (this.isPlainObject(value)) {
-        Object.keys(value).forEach(propKey => {
-          if (propKey === 'uni') return;
-          if (activeFields && !activeFields.has(key) && !activeFields.has(`${key}.${propKey}`)) {
-            return;
-          }
-          values.push(`${key}.${propKey}=${this.formatLocalHistoryValue(value[propKey])}`);
-        });
-        return;
-      }
-
-      if (activeFields && !activeFields.has(key) && !activeFields.has(`${key}.$value`)) {
-        return;
-      }
-      values.push(`${key}=${this.formatLocalHistoryValue(value)}`);
-    });
-    return values;
-  }
-
-  private getActiveLocalStorageFields(device: BlinkerDevice): Set<string> | null {
-    const rawConfig = device?.config?.dataSchemaConfig;
-    const liveControl = device?.data?.tlvControl;
-    const hasPolicy = !!rawConfig
-      || !!(liveControl?.fields && typeof liveControl.fields === 'object')
-      || !!(liveControl?.f && typeof liveControl.f === 'object');
-    if (!hasPolicy) return null;
-
-    const fields = this.getDataSchemaConfig(device)?.fields || {};
-    const active = new Set<string>();
-    Object.keys(fields).forEach(name => {
-      const field = fields[name] || {};
-      if (field.mode === 'storage' && this.storageTargetIncludesLocal(field.storageTarget)) {
-        active.add(name);
-      }
-    });
-    return active;
-  }
-
-  private formatLocalHistoryValue(value: any): string {
-    if (value instanceof Uint8Array) {
-      return this.truncateHistoryValue(this.bytesToHex(value), 32);
-    }
-    if (Array.isArray(value)) {
-      return this.truncateHistoryValue(JSON.stringify(value), 32);
-    }
-    if (this.isPlainObject(value)) {
-      return this.truncateHistoryValue(JSON.stringify(value), 32);
-    }
-    return this.truncateHistoryValue(String(value ?? ''), 32);
-  }
-
-  private truncateHistoryValue(value: string, maxLength: number): string {
-    return value.length <= maxLength ? value : `${value.slice(0, maxLength)}...`;
   }
 
   buildDataConfigSnapshot(device: BlinkerDevice, viewMode: DeviceDataViewMode = 'visual') {
@@ -1044,7 +418,7 @@ export class DeviceProtocolService {
       const realtime = mode === 'realtime';
       const storage = mode === 'storage';
       const property = schema?.properties?.find(item => this.getPropertyDisplayName(item) === row.name || item.name === row.name);
-      const storageTarget = this.normalizeStorageTarget(fieldPolicy.storageTarget) || 'local';
+      const storageTarget = this.normalizeStorageTarget(fieldPolicy.storageTarget) || 'cloud';
 
       return {
         ...row,
@@ -1075,45 +449,28 @@ export class DeviceProtocolService {
       ) / 1000);
     const normalSec = Math.round(this.clampInterval(
         parsedConfig?.intervals?.normal,
-        5000,
+        1000,
         60000,
-        this.clampInterval(controlIntervals.normal, 5000, 60000, 5000)
+        this.clampInterval(controlIntervals.normal, 1000, 60000, 1000)
       ) / 1000);
     const realtimeSec = Number((this.clampInterval(
         parsedConfig?.intervals?.realtime,
-        100,
+        10,
         1000,
-        this.clampInterval(controlIntervals.realtime, 100, 1000, 100)
-      ) / 1000).toFixed(1));
-    const fullSnapshotSec = Math.round(this.clampInterval(
-      parsedConfig?.fullSnapshotMs,
-      1000,
-      3600000,
-      120000
-    ) / 1000);
-    const pollSec = Math.max(
-      normalSec + 5,
-      Math.round(this.clampInterval(
-        parsedConfig?.appPollMs,
-        10000,
-        300000,
-        30000
-      ) / 1000)
-    );
+        this.clampInterval(controlIntervals.realtime, 10, 1000, 50)
+      ) / 1000).toFixed(2));
 
     return {
       storageSec,
       normalSec,
       realtimeSec,
-      fullSnapshotSec,
-      pollSec,
+      fullSnapshotSec: normalSec,
       policy: this.normalizePolicyName(parsedConfig?.policy || appControl?.policy) || 'change-only'
     };
   }
 
   getDataSchemaConfig(device: BlinkerDevice): DeviceDataSchemaConfig {
     const schema = this.getCachedSchema(device);
-    const appControl = this.getAppTlvControl(device) || {};
     const rawConfig = device?.config?.dataSchemaConfig;
     let parsedConfig: any = {};
 
@@ -1128,79 +485,36 @@ export class DeviceProtocolService {
     }
 
     const fields: Record<string, DeviceDataFieldPolicy> = {};
-    const hasControlFieldMap = (appControl?.fields && typeof appControl.fields === 'object')
-      || (appControl?.f && typeof appControl.f === 'object');
-    const controlFields = appControl?.fields && typeof appControl.fields === 'object'
-      ? appControl.fields
-      : appControl?.f && typeof appControl.f === 'object'
-        ? appControl.f
-        : {};
-    const configuredFields = parsedConfig?.fields && typeof parsedConfig.fields === 'object'
+    const inputFields = parsedConfig?.fields && typeof parsedConfig.fields === 'object'
       ? parsedConfig.fields
       : {};
-    const inputFields = hasControlFieldMap ? controlFields : configuredFields;
 
     Object.keys(inputFields).forEach(name => {
       const input = inputFields[name] || {};
-      const compactCode = typeof input === 'number' ? input : Number.NaN;
-      const mode = compactCode === 1
-        ? 'realtime'
-        : compactCode >= 2 && compactCode <= 4
-          ? 'storage'
-          : this.readFieldPolicyMode(input);
+      const mode = this.readFieldPolicyMode(input);
       const realtime = mode === 'realtime';
-      const storageTarget = compactCode === 3
-        ? 'cloud'
-        : compactCode === 4
-          ? 'both'
-          : compactCode === 2
-            ? 'local'
-            : this.normalizeStorageTarget(input.storageTarget);
+      const storageTarget = this.normalizeStorageTarget(input.storageTarget);
       fields[name] = {
         mode,
         realtime,
         storage: mode === 'storage',
-        storageTarget: mode === 'storage' ? (storageTarget || 'local') : undefined
+        storageTarget: mode === 'storage' ? (storageTarget || 'cloud') : undefined
       };
     });
 
-    const rawIntervals = parsedConfig?.intervals && typeof parsedConfig.intervals === 'object'
-      ? parsedConfig.intervals
-      : appControl?.intervals && typeof appControl.intervals === 'object'
-        ? appControl.intervals
-        : appControl?.i && typeof appControl.i === 'object'
-          ? appControl.i
-          : null;
-
     return {
-      schemaId: schema?.schemaId
-        ?? this.readNumber(parsedConfig?.schemaId)
-        ?? this.readNumber(appControl?.schemaId ?? appControl?.sid),
-      schemaVersion: schema?.version
-        ?? this.readNumber(parsedConfig?.schemaVersion)
-        ?? this.readNumber(appControl?.schemaVersion ?? appControl?.version ?? appControl?.v),
-      updatedAt: this.readNumber(parsedConfig?.updatedAt)
-        ?? this.readNumber(appControl?.updatedAt ?? appControl?.serverTime)
-        ?? 0,
-      policy: this.normalizePolicyName(parsedConfig?.policy ?? appControl?.policy ?? appControl?.p) || undefined,
-      intervals: rawIntervals
+      schemaId: schema?.schemaId ?? this.readNumber(parsedConfig?.schemaId),
+      schemaVersion: schema?.version ?? this.readNumber(parsedConfig?.schemaVersion),
+      updatedAt: this.readNumber(parsedConfig?.updatedAt) ?? 0,
+      policy: this.normalizePolicyName(parsedConfig?.policy) || undefined,
+      intervals: parsedConfig?.intervals && typeof parsedConfig.intervals === 'object'
         ? {
-          storage: this.clampInterval(rawIntervals.storage ?? rawIntervals.s, 60000, 3600000, 60000),
-          normal: this.clampInterval(rawIntervals.normal ?? rawIntervals.n, 5000, 60000, 5000),
-          realtime: this.clampInterval(rawIntervals.realtime ?? rawIntervals.r, 100, 1000, 100)
+          storage: this.clampInterval(parsedConfig.intervals.storage, 60000, 3600000, 60000),
+          normal: this.clampInterval(parsedConfig.intervals.normal, 1000, 60000, 1000),
+          realtime: this.clampInterval(parsedConfig.intervals.realtime, 10, 1000, 50)
         }
         : undefined,
-      fullSnapshotMs: this.readNumber(
-        parsedConfig?.fullSnapshotMs
-        ?? appControl?.fullSnapshotMs
-        ?? appControl?.fs
-      ) ?? undefined,
-      appPollMs: this.clampInterval(
-        parsedConfig?.appPollMs ?? parsedConfig?.pollMs,
-        10000,
-        300000,
-        30000
-      ),
+      fullSnapshotMs: this.readNumber(parsedConfig?.fullSnapshotMs) ?? undefined,
       fields
     };
   }
@@ -1220,7 +534,7 @@ export class DeviceProtocolService {
         mode,
         realtime,
         storage: mode === 'storage',
-        storageTarget: mode === 'storage' ? (this.normalizeStorageTarget(row.storageTarget) || 'local') : undefined
+        storageTarget: mode === 'storage' ? (this.normalizeStorageTarget(row.storageTarget) || 'cloud') : undefined
       };
     });
 
@@ -1235,20 +549,14 @@ export class DeviceProtocolService {
       config.policy = intervalConfig.policy || 'change-only';
       config.intervals = {
         storage: this.clampInterval(Math.round(intervalConfig.storageSec * 1000), 60000, 3600000, 60000),
-        normal: this.clampInterval(Math.round(intervalConfig.normalSec * 1000), 5000, 60000, 5000),
-        realtime: this.clampInterval(Math.round(intervalConfig.realtimeSec * 1000), 100, 1000, 100)
+        normal: this.clampInterval(Math.round(intervalConfig.normalSec * 1000), 1000, 60000, 1000),
+        realtime: this.clampInterval(Math.round(intervalConfig.realtimeSec * 1000), 10, 1000, 50)
       };
       config.fullSnapshotMs = this.clampInterval(
-        Math.round(intervalConfig.fullSnapshotSec * 1000),
+        Math.round(intervalConfig.normalSec * 1000),
         1000,
         3600000,
-        120000
-      );
-      config.appPollMs = this.clampInterval(
-        Math.round(Math.max(intervalConfig.pollSec, intervalConfig.normalSec + 5) * 1000),
-        10000,
-        300000,
-        30000
+        config.intervals.normal
       );
     }
 
@@ -1256,78 +564,17 @@ export class DeviceProtocolService {
   }
 
   buildTlvControlOverride(config: DeviceDataSchemaConfig) {
-    const fields = config.fields || {};
-    const hasLocalStorage = Object.keys(fields).some(name => {
-      const field = fields[name] || {};
-      return field.mode === 'storage' && this.storageTargetIncludesLocal(field.storageTarget);
-    });
-
     return {
       policy: config.policy || 'change-only',
       intervals: config.intervals || {
         storage: 60000,
-        normal: 5000,
-        realtime: 100
+        normal: 1000,
+        realtime: 50
       },
       fullSnapshotMs: config.fullSnapshotMs || 120000,
-      fields,
-      schemaId: config.schemaId ?? undefined,
-      ls: {
-        e: hasLocalStorage,
-        mb: 1048576,
-        mm: 0x02
-      }
+      fields: config.fields || {},
+      schemaId: config.schemaId ?? undefined
     };
-  }
-
-  buildCompactTlvControlOverride(control: any) {
-    const compactFields: Record<string, number | Record<string, any>> = {};
-    const fields = control?.fields && typeof control.fields === 'object'
-      ? control.fields
-      : {};
-
-    /*
-     * MQTT data-policy field codes:
-     * 1 = realtime, 2 = storage/local, 3 = storage/cloud, 4 = storage/both.
-     * Normal fields are the default and are omitted from the wire payload.
-     */
-    Object.keys(fields).forEach(name => {
-      const field = fields[name] || {};
-      const mode = this.readFieldPolicyMode(field);
-      if (mode === 'realtime') {
-        compactFields[name] = 1;
-        return;
-      }
-      if (mode !== 'storage') return;
-
-      const target = this.normalizeStorageTarget(field.storageTarget) || 'local';
-      compactFields[name] = target === 'cloud' ? 3 : target === 'both' ? 4 : 2;
-    });
-
-    const intervals = control?.intervals && typeof control.intervals === 'object'
-      ? control.intervals
-      : {};
-    const compact: any = {
-      p: control?.policy || 'change-only',
-      i: {
-        s: this.clampInterval(intervals.storage, 60000, 3600000, 60000),
-        n: this.clampInterval(intervals.normal, 5000, 60000, 5000),
-        r: this.clampInterval(intervals.realtime, 100, 1000, 100)
-      },
-      fs: this.clampInterval(control?.fullSnapshotMs, 1000, 3600000, 120000),
-      f: compactFields,
-      ls: {
-        e: !!control?.ls?.e,
-        mb: this.readNumber(control?.ls?.mb) || 1048576,
-        mm: this.readNumber(control?.ls?.mm) ?? 0x02
-      }
-    };
-
-    const schemaId = this.readNumber(control?.schemaId);
-    if (schemaId !== null) {
-      compact.sid = Math.max(0, Math.min(255, Math.round(schemaId)));
-    }
-    return compact;
   }
 
   private getAppTlvControl(device: BlinkerDevice) {
@@ -1573,16 +820,10 @@ export class DeviceProtocolService {
     return null;
   }
 
-  private normalizeStorageTarget(target: any): 'local' | 'cloud' | 'both' | null {
+  private normalizeStorageTarget(target: any): 'local' | 'cloud' | null {
     if (target === 'local' || target === 'flash' || target === 0) return 'local';
     if (target === 'cloud' || target === 'server' || target === 1) return 'cloud';
-    if (target === 'both' || target === 'local+cloud' || target === 'cloud+local' || target === 2) return 'both';
     return null;
-  }
-
-  private storageTargetIncludesLocal(target: any): boolean {
-    const normalized = this.normalizeStorageTarget(target);
-    return normalized === 'local' || normalized === 'both';
   }
 
   private readPolicyLabel(policy: any) {
@@ -1616,7 +857,6 @@ export class DeviceProtocolService {
     if (raw === 'tex' || raw === 'text' || raw === 't') return '文本';
     if (raw === 'joy' || raw === 'joystick' || raw === 'j') return '摇杆';
     if (raw === 'col' || raw === 'color' || raw === 'rgb' || raw === 'c') return '颜色';
-    if (raw === 'inp' || raw === 'input' || raw === 'i') return '输入框';
     if (raw === 'img' || raw === 'image') return '图片';
     return raw || '-';
   }
@@ -1667,7 +907,7 @@ export class DeviceProtocolService {
 
       const recordSchemaId = this.readNumber(record?.schemaId ?? record?.schema_id);
       const resolvedSchema = recordSchemaId != null && schema?.schemaId !== recordSchemaId
-        ? null
+        ? (this.schemaIdCache.get(recordSchemaId) || schema)
         : schema;
 
       const decoded = this.tryDecodeDirectTlv(payload) || this.tryDecodeForwardedTlv(payload);
@@ -1676,81 +916,24 @@ export class DeviceProtocolService {
       }
 
       const data = this.entriesToLegacyData(decoded.entries, resolvedSchema || null);
-      const numericValue = this.toHistoryNumericValue(this.readHistoryDataValue(data, dataKey));
+      const numericValue = this.toHistoryNumericValue(data?.[dataKey]);
       if (numericValue == null) {
         return;
       }
 
-      const timestampMs = this.readHistoryTimestampMs(record);
-      if (timestampMs == null || timestampMs <= 0) {
+      const timestamp = this.readNumber(record?.timestamp ?? record?.date ?? record?.ts);
+      if (timestamp == null || timestamp <= 0) {
         return;
       }
 
       points.push({
-        date: Math.round(timestampMs / 1000),
+        date: Math.round(timestamp / 1000),
         value: numericValue
       });
     });
 
     points.sort((left, right) => left.date - right.date);
     return points;
-  }
-
-  resolveHistoryFieldName(device: BlinkerDevice, dataKey: string): string {
-    const requested = String(dataKey || '').trim();
-    if (!requested) return requested;
-
-    const schema = this.getCachedSchema(device);
-    const properties = schema?.properties || [];
-    const exact = properties.find(property =>
-      property.name === requested
-      || this.getPropertyDisplayName(property) === requested
-    );
-    if (exact) return this.getPropertyDisplayName(exact);
-
-    const widgetMatches = properties.filter(property =>
-      this.getPropertyWidgetKey(property) === requested
-    );
-    if (widgetMatches.length > 0) {
-      const preferred = widgetMatches.find(property => {
-        const propKey = this.getPropertyPropKey(property);
-        return propKey === 'val' || propKey === '$value';
-      }) || widgetMatches[0];
-      return this.getPropertyDisplayName(preferred);
-    }
-
-    return requested;
-  }
-
-  private readHistoryDataValue(data: any, dataKey: string) {
-    if (!data || !dataKey) return undefined;
-    if (Object.prototype.hasOwnProperty.call(data, dataKey)) {
-      return data[dataKey];
-    }
-
-    const separator = dataKey.indexOf('.');
-    if (separator <= 0 || separator >= dataKey.length - 1) {
-      return data[dataKey];
-    }
-
-    const widgetKey = dataKey.slice(0, separator);
-    const propKey = dataKey.slice(separator + 1);
-    if (propKey === '$value') return data[widgetKey];
-    return data?.[widgetKey]?.[propKey];
-  }
-
-  private readHistoryTimestampMs(record: any): number | null {
-    const tsSec = this.readNumber(record?.tsSec ?? record?.timestampSec ?? record?.seconds);
-    if (tsSec != null && tsSec > 0) {
-      return tsSec * 1000;
-    }
-
-    const timestamp = this.readNumber(record?.timestamp ?? record?.date ?? record?.ts);
-    if (timestamp == null || timestamp <= 0) {
-      return null;
-    }
-
-    return timestamp < 10000000000 ? timestamp * 1000 : timestamp;
   }
 
   ensureAutoWidgets(device: BlinkerDevice, schema: DeviceSchema | null): boolean {
@@ -1775,15 +958,7 @@ export class DeviceProtocolService {
     let changed = false;
     schema.properties.forEach(property => {
       const widgetKey = this.getPropertyDisplayKey(property);
-      if (!widgetKey || !this.shouldAutoBuildWidget(property)) {
-        return;
-      }
-
-      const existingWidget = dashboard.find(widget => widget.key === widgetKey);
-      if (existingWidget) {
-        if (this.repairInvalidAutoRange(existingWidget, property)) {
-          changed = true;
-        }
+      if (!widgetKey || existingKeys.has(widgetKey) || !this.shouldAutoBuildWidget(property)) {
         return;
       }
 
@@ -1810,57 +985,18 @@ export class DeviceProtocolService {
     return true;
   }
 
-  private repairInvalidAutoRange(widget: any, property: DeviceSchemaProperty) {
-    if (widget?.type !== 'ran' || property?.widgetType !== 'ran') {
-      return false;
-    }
-
-    const currentMin = this.readNumber(widget.min);
-    const currentMax = this.readNumber(widget.max);
-    if (currentMin != null && currentMax != null && currentMax > currentMin) {
-      return false;
-    }
-
-    const defaults = this.buildWidgetForProperty(property);
-    widget.min = defaults.min;
-    widget.max = defaults.max;
-    return true;
-  }
-
-  private cacheSchema(device: BlinkerDevice | null, schema: DeviceSchema): boolean {
-    if (device && !this.schemaBelongsToDevice(device, schema)) {
-      return false;
-    }
+  private cacheSchema(device: BlinkerDevice | null, schema: DeviceSchema) {
     const deviceName = device ? this.getDeviceName(device) : schema.deviceId;
     if (deviceName) {
       this.schemaCache.set(deviceName, schema);
     }
 
+    this.schemaIdCache.set(schema.schemaId, schema);
+
     if (device) {
       device.data = device.data || {};
       device.data['tlvSchema'] = schema;
     }
-    return true;
-  }
-
-  private schemaBelongsToDevice(device: BlinkerDevice, schema: DeviceSchema): boolean {
-    const schemaDeviceId = this.nonEmptyString(schema?.deviceId);
-    if (!schemaDeviceId) return true;
-
-    const config = device?.config as any;
-    const identities = new Set<string>();
-    [
-      device?.deviceName,
-      device?.id,
-      config?.deviceName,
-      config?.iotId,
-      config?.clientId,
-      config?.realDeviceName
-    ].forEach(value => {
-      const identity = this.nonEmptyString(value);
-      if (identity) identities.add(identity);
-    });
-    return identities.size === 0 || identities.has(schemaDeviceId);
   }
 
   private normalizeSchema(raw: any): DeviceSchema | null {
@@ -1884,60 +1020,42 @@ export class DeviceProtocolService {
           ? raw.f
           : null;
 
-    if (!properties || properties.length === 0 || properties.length >= TLV_RESERVED_FIELD_MIN) {
+    if (!properties) {
       return null;
     }
 
     const schemaId = Number(raw.schemaId ?? raw.schema_id ?? raw.sid ?? raw.id ?? 0);
-    if (!Number.isInteger(schemaId) || schemaId <= 0 || schemaId > 0xff) {
+    if (!Number.isFinite(schemaId) || schemaId <= 0) {
       return null;
-    }
-    const version = Number(raw.version ?? raw.v ?? 1);
-    if (!Number.isInteger(version) || version <= 0) {
-      return null;
-    }
-
-    const normalizedProperties = properties.map(item => this.normalizeSchemaProperty(item));
-    if (normalizedProperties.some(item => item == null)) {
-      return null;
-    }
-
-    const validProperties = normalizedProperties as DeviceSchemaProperty[];
-    const fieldIds = new Set<number>();
-    const fieldNames = new Set<string>();
-    for (const property of validProperties) {
-      if (fieldIds.has(property.id) || fieldNames.has(property.name)) {
-        return null;
-      }
-      fieldIds.add(property.id);
-      fieldNames.add(property.name);
     }
 
     return {
       schemaId,
-      version,
-      deviceId: this.nonEmptyString(raw.deviceId ?? raw.device_id ?? raw.did) || undefined,
-      gatewayId: this.nonEmptyString(raw.gatewayId ?? raw.gateway_id ?? raw.gw) || undefined,
-      properties: validProperties
+      version: Number(raw.version ?? raw.v ?? 1) || 1,
+      deviceId: raw.deviceId || raw.device_id || undefined,
+      gatewayId: raw.gatewayId || raw.gateway_id || undefined,
+      properties: properties
+        .map(item => this.normalizeSchemaProperty(item))
+        .filter(item => item != null) as DeviceSchemaProperty[]
     };
   }
 
   private normalizeSchemaProperty(raw: any): DeviceSchemaProperty | null {
     if (Array.isArray(raw)) {
       const id = Number(raw[0] ?? 0);
-      if (!Number.isInteger(id) || id <= 0 || id >= TLV_RESERVED_FIELD_MIN) {
+      if (!Number.isFinite(id) || id <= 0) {
         return null;
       }
 
       const widgetKey = this.nonEmptyString(raw[1]);
       const propKey = this.expandPropCode(this.nonEmptyString(raw[2]));
       const widgetType = this.expandWidgetCode(this.nonEmptyString(raw[3]));
-      const type = this.normalizeSchemaTypeName(raw[4]);
+      const type = this.normalizeTypeName(raw[4]);
       const unit = this.nonEmptyString(raw[5]);
       const arrayIndex = this.readNumber(raw[6] ?? (typeof raw[5] === 'number' ? raw[5] : undefined));
       const name = widgetKey && propKey ? `${widgetKey}.${propKey}` : widgetKey || propKey;
 
-      if (!name || !type || (arrayIndex != null && (!Number.isInteger(arrayIndex) || arrayIndex < 0 || arrayIndex > 127))) {
+      if (!name) {
         return null;
       }
 
@@ -1958,7 +1076,7 @@ export class DeviceProtocolService {
     }
 
     const id = Number(raw.id ?? 0);
-    if (!Number.isInteger(id) || id <= 0 || id >= TLV_RESERVED_FIELD_MIN) {
+    if (!Number.isFinite(id) || id <= 0) {
       return null;
     }
 
@@ -1969,20 +1087,18 @@ export class DeviceProtocolService {
       || widgetKey
       || propKey;
 
-    const type = this.normalizeSchemaTypeName(raw.type ?? raw.valueType ?? raw.value_type ?? raw.T);
-    const arrayIndex = this.readNumber(raw.arrayIndex ?? raw.array_index ?? raw.index);
-    if (!name || !type || (arrayIndex != null && (!Number.isInteger(arrayIndex) || arrayIndex < 0 || arrayIndex > 127))) {
+    if (!name) {
       return null;
     }
 
     return {
       id,
       name,
-      type,
+      type: this.normalizeTypeName(raw.type ?? raw.valueType ?? raw.value_type ?? raw.T),
       widgetKey,
       propKey,
       widgetType: this.expandWidgetCode(this.nonEmptyString(raw.widgetType ?? raw.widget_type ?? raw.uiType ?? raw.ui_type ?? raw.w)),
-      arrayIndex,
+      arrayIndex: this.readNumber(raw.arrayIndex ?? raw.array_index ?? raw.index),
       unit: raw.unit ? String(raw.unit) : undefined,
       min: this.readNumber(raw.min),
       max: this.readNumber(raw.max),
@@ -2006,11 +1122,11 @@ export class DeviceProtocolService {
     }
 
     if (!schema || schema.schemaId !== decoded.schemaId) {
-      schema = null;
+      schema = this.schemaIdCache.get(decoded.schemaId) || null;
     }
 
-    if (!schema && !this.isSchemaIndependentEntries(decoded.entries)) {
-      return null;
+    if (schema && schema.schemaId !== decoded.schemaId) {
+      schema = null;
     }
 
     if (schema) {
@@ -2048,17 +1164,27 @@ export class DeviceProtocolService {
     };
   }
 
-  private isSchemaIndependentEntries(entries: TlvEntry[]): boolean {
-    return Array.isArray(entries)
-      && entries.length > 0
-      && entries.every(entry => entry.fieldId >= TLV_RESERVED_FIELD_MIN);
+  private async fetchSchemaForDecodedId(device: BlinkerDevice, schemaId: number, fallback: DeviceSchema | null): Promise<DeviceSchema | null> {
+    const deviceName = this.getDeviceName(device);
+    const missKey = `${deviceName || 'unknown'}:${schemaId}`;
+    const missAt = this.missingSchemaIdAt.get(missKey) || 0;
+
+    if (missAt > 0 && (Date.now() - missAt) < MISSING_SCHEMA_COOLDOWN_MS) {
+      return fallback;
+    }
+
+    const fetched = await this.fetchSchema(device, true);
+    if (fetched && fetched.schemaId === schemaId) {
+      this.missingSchemaIdAt.delete(missKey);
+      return fetched;
+    }
+
+    this.missingSchemaIdAt.set(missKey, Date.now());
+    return fetched || fallback;
   }
 
   private tryDecodeForwardedTlv(bytes: Uint8Array): DecodedTlvPayload | null {
     if (!bytes || bytes.length < 4 || bytes[0] !== TLV_MAGIC) {
-      return null;
-    }
-    if (!this.isValidTlvMode(bytes[1])) {
       return null;
     }
 
@@ -2076,9 +1202,6 @@ export class DeviceProtocolService {
 
   private tryDecodeDirectTlv(bytes: Uint8Array): DecodedTlvPayload | null {
     if (!bytes || bytes.length < 3 || bytes[0] !== TLV_MAGIC) {
-      return null;
-    }
-    if (!this.isValidTlvMode(bytes[1])) {
       return null;
     }
 
@@ -2158,26 +1281,7 @@ export class DeviceProtocolService {
       }
 
       const fieldId = bytes[pos++];
-      if (fieldId === 0) {
-        throw new Error('TLV fieldId 0 is invalid');
-      }
       const type = bytes[pos++];
-      if (type === TLV_TYPE_BOOL_PACK) {
-        const result = this.readBoolPackValue(bytes, pos);
-        if (fieldId + result.values.length > TLV_RESERVED_FIELD_MIN) {
-          throw new Error('TLV bool-pack crosses the reserved field namespace');
-        }
-        pos = result.nextPos;
-        result.values.forEach((value, index) => {
-          entries.push({
-            fieldId: fieldId + index,
-            type: 0x04,
-            value
-          });
-        });
-        continue;
-      }
-
       const result = this.readTlvValue(view, bytes, pos, type);
       pos = result.nextPos;
       entries.push({
@@ -2188,29 +1292,6 @@ export class DeviceProtocolService {
     }
 
     return entries;
-  }
-
-  private readBoolPackValue(bytes: Uint8Array, pos: number): { values: boolean[]; nextPos: number } {
-    const count = bytes[pos++];
-    if (typeof count === 'undefined' || count <= 0) {
-      throw new Error('TLV bool-pack count invalid');
-    }
-
-    const byteCount = Math.ceil(count / 8);
-    if (pos + byteCount > bytes.length) {
-      throw new Error('TLV bool-pack truncated');
-    }
-
-    const values: boolean[] = [];
-    for (let index = 0; index < count; index++) {
-      const mask = bytes[pos + Math.floor(index / 8)] || 0;
-      values.push((mask & (1 << (index % 8))) !== 0);
-    }
-
-    return {
-      values,
-      nextPos: pos + byteCount
-    };
   }
 
   private readTlvValue(view: DataView, bytes: Uint8Array, pos: number, type: number) {
@@ -2247,7 +1328,6 @@ export class DeviceProtocolService {
         };
       case 0x04:
         if (pos + 1 > bytes.length) throw new Error('TLV bool truncated');
-        if (bytes[pos] !== 0 && bytes[pos] !== 1) throw new Error('TLV bool value invalid');
         return {
           value: bytes[pos] === 1,
           nextPos: pos + 1
@@ -2264,18 +1344,6 @@ export class DeviceProtocolService {
           nextPos: end
         };
       }
-      case 0x06:
-        if (pos + 1 > bytes.length) throw new Error('TLV int8 truncated');
-        return {
-          value: view.getInt8(pos),
-          nextPos: pos + 1
-        };
-      case 0x07:
-        if (pos + 8 > bytes.length) throw new Error('TLV double truncated');
-        return {
-          value: view.getFloat64(pos, false),
-          nextPos: pos + 8
-        };
       default:
         throw new Error(`unknown TLV type ${type}`);
     }
@@ -2292,16 +1360,6 @@ export class DeviceProtocolService {
     }
 
     entries.forEach(entry => {
-      if (entry.fieldId === TLV_FIELD_STATE) {
-        data['state'] = entry.value ? 'online' : 'offline';
-        return;
-      }
-
-      if (entry.fieldId === TLV_FIELD_SWITCH) {
-        data['switch'] = entry.value ? 'on' : 'off';
-        return;
-      }
-
       const property = propertiesById.get(entry.fieldId);
       if (!property) {
         return;
@@ -2710,26 +1768,6 @@ export class DeviceProtocolService {
   private encodePropertyValue(property: DeviceSchemaProperty, rawValue: any): { type: number; bytes: number[] } | null {
     const type = property?.type || 'string';
     const scalarValue = this.extractScalarValue(rawValue);
-    const propKey = this.getPropertyPropKey(property);
-
-    if (propKey === 'swi' || propKey === 'switch') {
-      const commandCode = this.toButtonCommandCode(scalarValue);
-      if (commandCode != null) {
-        return {
-          type: 0x06,
-          bytes: [commandCode & 0xff]
-        };
-      }
-
-      if (typeof scalarValue === 'string') {
-        const bytes = this.textEncoder.encode(scalarValue);
-        if (bytes.length > 255) return null;
-        return {
-          type: 0x00,
-          bytes: [bytes.length, ...Array.from(bytes)]
-        };
-      }
-    }
 
     if (type === 'bool') {
       const normalized = this.toBooleanValue(scalarValue);
@@ -2750,16 +1788,6 @@ export class DeviceProtocolService {
       };
     }
 
-    if (type === 'int8' || type === 'byte' || type === 'char') {
-      const numericValue = this.readNumber(scalarValue);
-      if (numericValue == null) return null;
-      const value = Math.max(-128, Math.min(127, Math.round(numericValue)));
-      return {
-        type: 0x06,
-        bytes: [value & 0xff]
-      };
-    }
-
     if (type === 'int32' || type === 'integer') {
       const numericValue = this.readNumber(scalarValue);
       if (numericValue == null) return null;
@@ -2771,26 +1799,6 @@ export class DeviceProtocolService {
           (value >> 16) & 0xff,
           (value >> 8) & 0xff,
           value & 0xff
-        ]
-      };
-    }
-
-    if (type === 'double') {
-      const numericValue = this.readNumber(scalarValue);
-      if (numericValue == null) return null;
-      const view = new DataView(new ArrayBuffer(8));
-      view.setFloat64(0, numericValue, false);
-      return {
-        type: 0x07,
-        bytes: [
-          view.getUint8(0),
-          view.getUint8(1),
-          view.getUint8(2),
-          view.getUint8(3),
-          view.getUint8(4),
-          view.getUint8(5),
-          view.getUint8(6),
-          view.getUint8(7)
         ]
       };
     }
@@ -2862,34 +1870,6 @@ export class DeviceProtocolService {
       }
       if (normalized === 'false' || normalized === '0' || normalized === 'off' || normalized === 'pressup') {
         return false;
-      }
-    }
-
-    return null;
-  }
-
-  private toButtonCommandCode(value: any): number | null {
-    if (typeof value === 'boolean') {
-      return value ? 1 : 0;
-    }
-
-    if (typeof value === 'number') {
-      const code = Math.round(value);
-      return code >= 0 && code <= 4 ? code : null;
-    }
-
-    if (typeof value === 'string') {
-      switch (value.trim().toLowerCase()) {
-        case 'off':
-          return 0;
-        case 'on':
-          return 1;
-        case 'tap':
-          return 2;
-        case 'press':
-          return 3;
-        case 'pressup':
-          return 4;
       }
     }
 
@@ -2977,9 +1957,6 @@ export class DeviceProtocolService {
     }
 
     if (widgetType === 'ran') {
-      const min = this.readNumber(property.min) ?? 0;
-      const schemaMax = this.readNumber(property.max);
-      const max = schemaMax != null && schemaMax > min ? schemaMax : Math.max(100, min + 100);
       return {
         type: 'ran',
         key,
@@ -2988,8 +1965,8 @@ export class DeviceProtocolService {
         bg: 0,
         clr: '#389BEE',
         lstyle: 0,
-        min,
-        max,
+        min: this.readNumber(property.min) ?? 0,
+        max: this.readNumber(property.max) ?? 100,
         cols: 8,
         rows: 2
       };
@@ -3042,17 +2019,6 @@ export class DeviceProtocolService {
         bg: 0,
         cols: 4,
         rows: 4
-      };
-    }
-
-    if (widgetType === 'inp' || widgetType === 'input') {
-      return {
-        type: 'inp',
-        key,
-        t0: title,
-        bg: 0,
-        cols: 8,
-        rows: 2
       };
     }
 
@@ -3144,48 +2110,7 @@ export class DeviceProtocolService {
 
   private buildDataRows(device: BlinkerDevice, schema: DeviceSchema | null) {
     const rows: Array<{ name: string; value: string; unit: string; type: string }> = [];
-
-    const deviceData = device?.data || {};
-    const schemaKeys = new Set<string>();
-
-    if (schema && Array.isArray(schema.properties)) {
-      schema.properties.forEach(property => {
-        const displayName = this.getPropertyDisplayName(property);
-        const widgetKey = this.getPropertyWidgetKey(property);
-        if (this.isReservedDataKey(displayName) || this.isReservedDataKey(property.name) || this.isReservedDataKey(widgetKey)) {
-          return;
-        }
-
-        schemaKeys.add(property.name);
-        if (widgetKey) schemaKeys.add(widgetKey);
-        rows.push({
-          name: displayName,
-          value: this.formatDisplayValue(this.getDataValueForProperty(deviceData, property)),
-          unit: this.readUnit(this.getDataValueForProperty(deviceData, property), property.unit),
-          type: property.type
-        });
-      });
-    }
-
-    Object.keys(deviceData).forEach(key => {
-      if (this.isReservedDataKey(key) || schemaKeys.has(key)) {
-        return;
-      }
-
-      rows.push({
-        name: key,
-        value: this.formatDisplayValue(deviceData[key]),
-        unit: this.readUnit(deviceData[key], ''),
-        type: this.inferValueType(deviceData[key])
-      });
-    });
-
-    return rows;
-  }
-
-  private isReservedDataKey(key: string | undefined): boolean {
-    if (!key) return false;
-    return [
+    const reservedKeys = new Set([
       'get',
       'state',
       'switch',
@@ -3198,17 +2123,43 @@ export class DeviceProtocolService {
       'layouterData',
       'tlvSchema',
       'tlvControl',
-      'tlvAlias',
       'tlvMeta',
-      'localTlvHistory',
-      'cloudTlvHistory',
-      'history',
-      'historyMeta',
-      'historyStatus',
       'onlineStatus',
       'lastProtocolError',
       'value'
-    ].indexOf(key) !== -1;
+    ]);
+
+    const deviceData = device?.data || {};
+    const schemaKeys = new Set<string>();
+
+    if (schema && Array.isArray(schema.properties)) {
+      schema.properties.forEach(property => {
+        schemaKeys.add(property.name);
+        const widgetKey = this.getPropertyWidgetKey(property);
+        if (widgetKey) schemaKeys.add(widgetKey);
+        rows.push({
+          name: this.getPropertyDisplayName(property),
+          value: this.formatDisplayValue(this.getDataValueForProperty(deviceData, property)),
+          unit: this.readUnit(this.getDataValueForProperty(deviceData, property), property.unit),
+          type: property.type
+        });
+      });
+    }
+
+    Object.keys(deviceData).forEach(key => {
+      if (reservedKeys.has(key) || schemaKeys.has(key)) {
+        return;
+      }
+
+      rows.push({
+        name: key,
+        value: this.formatDisplayValue(deviceData[key]),
+        unit: this.readUnit(deviceData[key], ''),
+        type: this.inferValueType(deviceData[key])
+      });
+    });
+
+    return rows;
   }
 
   private getDataValueForProperty(deviceData: any, property: DeviceSchemaProperty) {
@@ -3333,16 +2284,6 @@ export class DeviceProtocolService {
         return 'tex';
       case 'n':
         return 'tex1';
-      case 'i':
-        return 'ico';
-      case 'c':
-        return 'clr';
-      case 'o':
-        return 'con';
-      case 'q':
-        return 'tco';
-      case 'u':
-        return 'uni';
       case '$':
         return '$value';
       default:
@@ -3365,8 +2306,6 @@ export class DeviceProtocolService {
         return 'joy';
       case 'c':
         return 'col';
-      case 'i':
-        return 'inp';
       default:
         return code;
     }
@@ -3387,23 +2326,6 @@ export class DeviceProtocolService {
     return 'string';
   }
 
-  private normalizeSchemaTypeName(type: any): string | null {
-    const raw = String(type == null || type === '' ? 'string' : type).trim().toLowerCase();
-    if (raw === 's' || raw === 'string') return 'string';
-    if (raw === 'c' || raw === 'int8' || raw === 'char' || raw === 'byte') return 'int8';
-    if (raw === 'h' || raw === 'int16' || raw === 'short') return 'int16';
-    if (raw === 'i' || raw === 'int32' || raw === 'long' || raw === 'int' || raw === 'integer') return 'int32';
-    if (raw === 'f' || raw === 'float' || raw === 'float32' || raw === 'number') return 'float';
-    if (raw === 'd' || raw === 'double' || raw === 'float64') return 'double';
-    if (raw === 'b' || raw === 'bool' || raw === 'boolean') return 'bool';
-    if (raw === 'x' || raw === 'bytes' || raw === 'binary') return 'bytes';
-    return null;
-  }
-
-  private isValidTlvMode(mode: number): boolean {
-    return mode === 0x01 || mode === 0x02 || mode === 0x03;
-  }
-
   private normalizeTypeNameByCode(type: number) {
     switch (type) {
       case 0x01:
@@ -3416,10 +2338,6 @@ export class DeviceProtocolService {
         return 'bool';
       case 0x05:
         return 'bytes';
-      case 0x06:
-        return 'int8';
-      case 0x07:
-        return 'double';
       default:
         return 'string';
     }
@@ -3487,7 +2405,6 @@ export class DeviceProtocolService {
   }
 
   private readNumber(value: any): number | null {
-    if (value == null || value === '') return null;
     const num = Number(value);
     return Number.isFinite(num) ? num : null;
   }

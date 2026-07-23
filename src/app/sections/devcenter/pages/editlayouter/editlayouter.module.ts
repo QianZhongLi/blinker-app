@@ -8,13 +8,11 @@ import { IonicModule } from '@ionic/angular';
 import { EditlayouterPage } from './editlayouter.page';
 import { DirectivesModule } from 'src/app/core/directives/directives.module';
 import { Layouter2Module } from 'src/app/device/layouter2/layouter2.module';
-import { LayouterGuard } from 'src/app/device/layouter2/layouter.guard';
 
 const routes: Routes = [
   {
     path: '',
-    component: EditlayouterPage,
-    canDeactivate: [LayouterGuard]
+    component: EditlayouterPage
   }
 ];
 

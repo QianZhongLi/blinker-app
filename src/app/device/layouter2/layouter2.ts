@@ -273,7 +273,7 @@ export class Layouter2 implements DeviceComponent {
       } else if (act.name == 'changeBackground') {
         this.backgroundChanged(act.data)
       } else if (act.name == 'send') {
-        this.deviceService.sendData(this.device, act.data, act.options);
+        this.deviceService.sendData(this.device, act.data);
       }
 
     })
@@ -493,7 +493,7 @@ export class Layouter2 implements DeviceComponent {
 
   destroy() {
     this.nativeService.allStop(this.device);
-    this.actionSubject?.unsubscribe();
+    this.actionSubject.unsubscribe();
   }
 
   initGrid() {
@@ -541,15 +541,7 @@ export class Layouter2 implements DeviceComponent {
   loadLayouterData() {
     let parsed = null;
     if (this.layouterData != 'null' && this.layouterData != null && this.layouterData != '') {
-      try {
-        parsed = typeof this.layouterData === 'string'
-          ? JSON.parse(this.layouterData)
-          : this.layouterData;
-      } catch (error) {
-        console.warn('layouter parse failed; using an empty safe layout', error);
-        parsed = null;
-        this.noticeService.showToast('界面配置数据错误，已载入空白安全布局');
-      }
+      parsed = JSON.parse(this.layouterData);
     }
 
     this.device.data['layouterData'] = this.normalizeLayouterData(parsed);

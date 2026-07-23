@@ -1,17 +1,15 @@
 {
   "name": "blinker-app",
-  "version": "3.0.0",
+  "version": "2.6.1",
   "author": "Ionic Framework",
   "homepage": "https://ionicframework.com/",
   "scripts": {
     "ng": "ng",
     "start": "ionic cordova run android",
-    "build": "npm run build:ng && node scripts/sync-www-to-dist.js",
-    "build:ng": "node --openssl-legacy-provider ./node_modules/@angular/cli/bin/ng build",
+    "build": "ng build",
     "ios": "ionic cordova build ios --configuration production --release",
     "android": "ionic cordova build android --configuration production --release",
     "test": "ng test",
-    "test:protocol": "powershell -ExecutionPolicy Bypass -File scripts/protocol-smoke-test.ps1",
     "lint": "ng lint",
     "e2e": "ng e2e"
   },
@@ -169,9 +167,9 @@
         "ANDROID_SUPPORT_V4_VERSION": "28.+"
       },
       "cordova-plugin-bdasr2": {
-        "APIKEY": "",
-        "SECRETKEY": "",
-        "APPID": ""
+        "APIKEY": "YyptzePKdgQSfVAsUl7FFuu9",
+        "SECRETKEY": "WDbuWli8mQnXgZWep1uUFaVRthIodsHH",
+        "APPID": "25710696"
       },
       "cordova-plugin-shortcuts-android": {},
       "cordova-plugin-file": {},

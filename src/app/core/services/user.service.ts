@@ -144,6 +144,7 @@ export class UserService {
   }
 
   cancelAccount(password) {
+    console.log(password);
     if (environment.devAuthBypass) return Promise.resolve(true);
     return this.http
       .get(API.USER.CANCEL_ACCOUNT, {

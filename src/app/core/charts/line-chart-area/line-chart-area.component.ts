@@ -43,7 +43,7 @@ export class LineChartAreaComponent implements OnInit {
         type: 'line',
         smooth: true,
         lineStyle: {
-          width: 2
+          width: 0
         },
         showSymbol: false,
         areaStyle: {}
@@ -109,36 +109,36 @@ export class LineChartAreaComponent implements OnInit {
   }
 
   updata() {
-    if (!this.echartsInstance) return;
     let dataList = [];
-    (this.data || []).forEach(item => {
+    this.data.forEach(item => {
       let time = new Date(item.date)
       dataList.push([time, item.value])
-    })
-    this.echartsInstance.setOption({
-      xAxis: {
-        axisLabel: {
-          formatter: this.formatter
-        }
-      },
-      series: [
-        {
-          data: dataList,
-          areaStyle: {
-            opacity: 0.8,
-            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-              {
-                offset: 0,
-                color: this.color
-              },
-              {
-                offset: 0.8,
-                color: this.color + '99'
-              }
-            ])
-          },
-        }
-      ]
+
+      this.echartsInstance.setOption({
+        xAxis: {
+          axisLabel: {
+            formatter: this.formatter
+          }
+        },
+        series: [
+          {
+            data: dataList,
+            areaStyle: {
+              opacity: 0.8,
+              color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                {
+                  offset: 0,
+                  color: this.color
+                },
+                {
+                  offset: 0.8,
+                  color: this.color + '99'
+                }
+              ])
+            },
+          }
+        ]
+      })
     })
   }
 }

@@ -16,22 +16,6 @@ declare global {
 function installBlinkerDebugLogBridge() {
   const win = window as any;
   if (win.__blinkerDebugLogBridgeInstalled) return;
-
-  const hostname = String(window.location.hostname || '').toLowerCase();
-  const isPrivateHost = hostname === 'localhost'
-    || hostname === '127.0.0.1'
-    || hostname === '::1'
-    || /^10\./.test(hostname)
-    || /^192\.168\./.test(hostname)
-    || /^172\.(1[6-9]|2\d|3[01])\./.test(hostname);
-  let explicitlyEnabled = false;
-  try {
-    explicitlyEnabled = window.localStorage.getItem('blinker-debug-console-enabled') === 'true';
-  } catch (_error) {
-    explicitlyEnabled = false;
-  }
-  if (!isPrivateHost && !explicitlyEnabled) return;
-
   win.__blinkerDebugLogBridgeInstalled = true;
 
   const endpoint = `${window.location.protocol}//${window.location.hostname || 'localhost'}:3001/debug/app-log`;
@@ -44,12 +28,6 @@ function installBlinkerDebugLogBridge() {
   };
   let queue: any[] = [];
   let timer: any = null;
-
-  const scheduleFlush = (delay = 350) => {
-    if (!timer && queue.length) {
-      timer = setTimeout(flush, delay);
-    }
-  };
 
   const simplify = (value: any) => {
     if (value instanceof Error) {
@@ -79,18 +57,12 @@ function installBlinkerDebugLogBridge() {
     timer = null;
     if (!queue.length) return;
     const batch = queue.splice(0, 40);
-    try {
-      fetch(endpoint, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(batch),
-        keepalive: true
-      }).catch(() => undefined);
-    } catch (_error) {
-      // Debug delivery must never interrupt the application.
-    } finally {
-      scheduleFlush();
-    }
+    fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(batch),
+      keepalive: true
+    }).catch(() => undefined);
   };
 
   const push = (entry: any) => {
@@ -104,7 +76,7 @@ function installBlinkerDebugLogBridge() {
         data: compact(entry?.data)
       });
       if (queue.length > 200) queue = queue.slice(-200);
-      scheduleFlush();
+      if (!timer) timer = setTimeout(flush, 350);
     } catch (_error) {
       // Debug logging must never affect the app itself.
     }

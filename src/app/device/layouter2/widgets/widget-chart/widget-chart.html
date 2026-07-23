@@ -3,11 +3,8 @@
         <!-- <canvas class="chart" #chartCanvas></canvas> -->
         <line-chart-area *ngIf="showChart" [data]="data" [color]="chartColor" [quickCode]="quickCode"></line-chart-area>
     </div>
-    <div class="nodata" *ngIf="noticeText">
-        {{noticeText}}
-    </div>
-    <div class="history-warning" *ngIf="quickCode != 'rt' && historyLatestFailed">
-        设备端拉取最新失败
+    <div class="nodata" *ngIf="isHidden">
+        暂无数据
     </div>
     <div class="btnbox">
         <ng-container *ngFor="let key of keys;index as i">
@@ -22,6 +19,5 @@
         <option value="1h">最近1小时</option>
         <option value="1d">最近1天</option>
         <option value="1w">最近1周</option>
-        <option value="1m">最近1个月</option>
     </select>
 </div>

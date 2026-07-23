@@ -3,7 +3,7 @@ import { DataService } from 'src/app/core/services/data.service';
 import { ActivatedRoute } from '@angular/router';
 import { NoticeService } from 'src/app/core/services/notice.service';
 import { DeviceService } from 'src/app/core/services/device.service';
-import { Observable, of, Subscription } from 'rxjs';
+import { Observable, of } from 'rxjs';
 
 @Component({
   selector: 'blinker-device-trigger',
@@ -19,7 +19,6 @@ export class DeviceTriggerComponent implements OnInit {
   configData;
   layouterData;
   private baseline = '';
-  private loaderSub: Subscription;
 
   constructor(
     private noticeService: NoticeService,
@@ -30,14 +29,21 @@ export class DeviceTriggerComponent implements OnInit {
 
   ngOnInit(): void {
     this.id = this.activatedRoute.snapshot.params['id'];
-    this.loaderSub = this.dataService.userDataLoader.subscribe(loaded => {
-      if (loaded) this.bindDevice();
-    });
-    this.bindDevice();
-  }
-
-  ngOnDestroy(): void {
-    if (this.loaderSub) this.loaderSub.unsubscribe();
+    this.device = this.dataService.device.dict[this.id]
+    console.log(this.id);
+    console.log(this.device);
+    this.layouterData = JSON.parse(this.device.config.layouter);
+    console.log(this.device);
+    console.log(this.layouterData);
+    if (this.layouterData == null) {
+      this.setConfigData(`[\n]`)
+      return
+    }
+    if (typeof this.layouterData.triggers == 'undefined') {
+      this.setConfigData(`[\n]`)
+      return
+    }
+    this.setConfigData(JSON.stringify(this.layouterData.triggers))
   }
 
   saveData(silent = false): Promise<boolean> {
@@ -63,34 +69,14 @@ export class DeviceTriggerComponent implements OnInit {
 
   canDeactivate(): Observable<boolean> | Promise<boolean> | boolean {
     if (this.configData === this.baseline) return true;
-    const shouldSave = window.confirm('是否保存？');
-    if (shouldSave) return this.saveData(true);
-    return of(window.confirm('确认丢弃未保存的修改？'));
+    const shouldSave = window.confirm('触发器配置尚未保存，是否保存？\n确定保存并退出，取消放弃保存并退出。');
+    if (!shouldSave) return of(true);
+    return this.saveData(true);
   }
 
   private setConfigData(value: string) {
     this.configData = value;
     this.baseline = value;
-  }
-
-  private bindDevice() {
-    const device = this.dataService.device.dict[this.id];
-    if (!device) return;
-    this.device = device;
-
-    const raw = this.device.config?.layouter;
-    try {
-      this.layouterData = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    } catch (error) {
-      this.layouterData = null;
-    }
-    if (!this.layouterData || typeof this.layouterData !== 'object') {
-      this.layouterData = {};
-    }
-    const triggers = Array.isArray(this.layouterData.triggers)
-      ? this.layouterData.triggers
-      : [];
-    this.setConfigData(JSON.stringify(triggers));
   }
 
 }

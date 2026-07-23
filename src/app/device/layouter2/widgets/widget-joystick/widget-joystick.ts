@@ -80,11 +80,18 @@ export class WidgetJoystickComponent implements Layouter2Widget {
     this.renderer.setStyle(this.stick.nativeElement, 'left', `calc(50% - 35px)`);
     this.renderer.setStyle(this.stick.nativeElement, 'top', `calc(50% - 35px)`);
     let senddata = `{"${this.key}":[128,128]}\n`;
-    this.LayouterService.send(senddata, { realtime: true });
+    this.LayouterService.send(senddata);
   }
 
+  canSend = true;
   sendData(senddata) {
-    this.LayouterService.send(senddata, { realtime: true });
+    if (this.canSend) {
+      this.LayouterService.send(senddata);
+      this.canSend = false;
+      window.setTimeout(() => {
+        this.canSend = true;
+      }, 100);
+    }
   }
 
 }

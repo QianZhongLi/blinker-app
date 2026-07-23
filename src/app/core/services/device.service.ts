@@ -30,28 +30,6 @@ import { parse as zipsonParse, stringify as zipsonStringify } from 'zipson';
 declare var mqtt;
 
 const DEBUG_MODE = false
-type DeviceQueryScope = 'home' | 'control';
-type DeviceMessageTransport = 'auto' | 'mqtt';
-interface DeviceSendOptions {
-  realtime?: boolean;
-}
-export interface LocalTlvHistoryRange {
-  fromSec?: number;
-  toSec?: number;
-  dataKey?: string;
-}
-type TlvHistorySource = 'local' | 'cloud';
-interface TlvHistoryRequest {
-  limit: number;
-  fromSec: number;
-  toSec: number;
-  dataKey: string;
-  promise: Promise<boolean>;
-}
-interface MqttReconnectState {
-  attempt: number;
-  timer: any;
-}
 
 @Injectable({
   providedIn: 'root'
@@ -95,6 +73,7 @@ export class DeviceService {
 
   lanDeviceList = {};
   bleDeviceList = {};
+  mqttCloseCnt = 0;
 
   wsClient;
   timer = [];
@@ -130,33 +109,12 @@ export class DeviceService {
 
   private readonly recentDataWindowMs = 30000;
   private readonly dataRequestTimeoutMs = 5000;
+  private readonly cloudStatusCooldownMs = 2500;
   private readonly statusDisplayKey = 'deviceStatusDisplayMode';
-  private localHistoryRequests: { [deviceName: string]: TlvHistoryRequest } = {};
-  private cloudHistoryRequests: { [deviceName: string]: TlvHistoryRequest } = {};
-  private chartStorageSyncInFlight: {
-    [deviceName: string]: Promise<boolean>;
-  } = {};
-  private chartStoragePendingKeys: {
-    [deviceName: string]: Set<string>;
-  } = {};
+  private cloudStatusRefreshInFlight: Promise<boolean> | null = null;
+  private lastCloudStatusRefreshAt = 0;
   private dataRequestTimers = {};
-  private readonly cloudMqttSendIntervalMs = 1000;
-  private readonly feedbackTimeoutMs = 5000;
-  private readonly feedbackOrderTtlMs = 3000;
-  private readonly feedbackReplayStepMs = 333;
-  private feedbackOrderSeq = 0;
-  private pendingFeedbackTimers = {};
-  private pendingFeedbackOrder = {};
-  private lastControlQueryAt = {};
-  private lastHomeQueryAt = {};
-  private realtimeMqttDataList = {};
-  private realtimeSendTimerList = {};
-  private mqttReconnectStates: { [brokerKey: string]: MqttReconnectState } = {};
-  private intentionalMqttDisconnects = new Set<string>();
-  private readonly mqttReconnectBaseMs = 1000;
-  private readonly mqttReconnectMaxMs = 30000;
-  private readonly mqttAuthRefreshCooldownMs = 60000;
-  private lastMqttAuthRefreshAt = 0;
+  private recentDataTimers = {};
 
   private ensureOnlineStatus(device: any) {
     if (!device) {
@@ -201,18 +159,12 @@ export class DeviceService {
     return typeof status.lastDataAt === 'number' && Date.now() - status.lastDataAt < this.recentDataWindowMs;
   }
 
-  private isLocalTransportConnected(device: any) {
-    if (!device) return false;
-    const lan = this.lanDeviceList[device.deviceName];
-    return !!lan && lan.state === 'connected';
-  }
-
   private syncDeviceAvailability(device: any, emit: boolean = false) {
     if (!device || device.config?.mode === 'ble') return;
 
     device.data = device.data || {};
     const status = this.ensureOnlineStatus(device);
-    const online = this.isLocalTransportConnected(device) || status.mqttOnline || this.hasRecentData(device);
+    const online = this.islocalDevice(device) || status.mqttOnline || this.hasRecentData(device);
 
     device.data.enable = online;
     device.state = online ? 'online' : 'offline';
@@ -221,6 +173,34 @@ export class DeviceService {
     if (emit && device.subject) {
       device.subject.next({ key: 'loaded' });
     }
+  }
+
+  private applyCloudStatus(device: any, snapshot: any, emit: boolean = false) {
+    if (!device) return;
+
+    const detail = snapshot?.status_detail || snapshot || {};
+    const status = this.ensureOnlineStatus(device);
+    const mqttOnline = detail.mqttOnline === true
+      || detail.mqtt_online === 1;
+    const hasHttpAuthed = typeof detail.httpAuthed !== 'undefined' || typeof detail.http_authed !== 'undefined';
+
+    status.status = detail.status === 1 ? 1 : 0;
+    status.mode = detail.mode || status.mode || null;
+    status.lastActiveAt = detail.lastActiveAt || detail.last_active_at || null;
+    status.updatedAt = detail.updatedAt || detail.updated_at || null;
+    status.httpAuthed = hasHttpAuthed
+      ? (detail.httpAuthed === true || detail.http_authed === 1)
+      : (mqttOnline ? true : status.httpAuthed);
+    status.httpAuthAt = detail.httpAuthAt || detail.http_auth_at || status.httpAuthAt || null;
+    status.mqttOnline = mqttOnline;
+    status.mqttConnectedAt = detail.mqttConnectedAt || detail.mqtt_connected_at || status.mqttConnectedAt || null;
+    status.mqttLastSeenAt = detail.mqttLastSeenAt || detail.mqtt_last_seen_at || status.mqttLastSeenAt || null;
+
+    if (!status.httpAuthed && status.mqttOnline) {
+      status.httpAuthed = true;
+    }
+
+    this.syncDeviceAvailability(device, emit);
   }
 
   private trackDeviceDataReceived(device: any) {
@@ -232,6 +212,13 @@ export class DeviceService {
       clearTimeout(this.dataRequestTimers[device.deviceName]);
       delete this.dataRequestTimers[device.deviceName];
     }
+
+    if (this.recentDataTimers[device.deviceName]) {
+      clearTimeout(this.recentDataTimers[device.deviceName]);
+    }
+    this.recentDataTimers[device.deviceName] = setTimeout(() => {
+      this.syncDeviceAvailability(device, true);
+    }, this.recentDataWindowMs + 100);
 
     this.syncDeviceAvailability(device);
   }
@@ -249,7 +236,6 @@ export class DeviceService {
     }
 
     this.dataRequestTimers[device.deviceName] = setTimeout(() => {
-      delete this.dataRequestTimers[device.deviceName];
       const liveStatus = this.ensureOnlineStatus(device);
       if (liveStatus.lastRequestAt === requestAt && liveStatus.lastRequestResult === 'pending') {
         liveStatus.lastRequestResult = 'timeout';
@@ -261,340 +247,50 @@ export class DeviceService {
     return requestAt;
   }
 
-  private buildDeviceStateRequest(scope: DeviceQueryScope = 'control') {
-    return scope === 'home' ? `{"get":"snapshot"}` : `{"get":"state"}`;
-  }
-
-  private scheduleQueuedMqttSend(device: any, deviceInLocal: boolean) {
-    const key = device?.deviceName;
-    if (!key) return;
-
-    if (deviceInLocal) {
-      if (typeof this.sendTimerList[key] != 'undefined') window.clearTimeout(this.sendTimerList[key]);
-      this.sendTimerList[key] = setTimeout(() => {
-        this.flushQueuedMqttSend(device);
-      }, 100);
-      return;
-    }
-
-    if (typeof this.sendTimerList[key] != 'undefined') return;
-
-    this.sendTimerList[key] = setTimeout(() => {
-      this.flushQueuedMqttSend(device);
-    }, this.cloudMqttSendIntervalMs);
-  }
-
-  private flushQueuedMqttSend(device: any) {
-    const key = device?.deviceName;
-    if (!key) return;
-
-    const data = this.fullMqttDateList[key];
-    this.fullMqttDateList[key] = '';
-    delete this.sendTimerList[key];
-    if (!data) return;
-
-    this.pubMessage(device, data);
-  }
-
-  private scheduleRealtimeMqttSend(device: any) {
-    const key = device?.deviceName;
-    if (!key || typeof this.realtimeSendTimerList[key] != 'undefined') return;
-    const intervalMs = this.getRealtimeSendIntervalMs(device);
-    this.realtimeSendTimerList[key] = setTimeout(() => {
-      const data = this.realtimeMqttDataList[key];
-      this.realtimeMqttDataList[key] = '';
-      delete this.realtimeSendTimerList[key];
-      if (data) {
-        this.pubMessage(device, data);
-      }
-    }, intervalMs);
-  }
-
-  private getRealtimeSendIntervalMs(device: BlinkerDevice): number {
-    const seconds = Number(
-      this.deviceProtocolService.buildDataIntervalConfig(device)?.realtimeSec
-    );
-    return Math.max(100, Math.min(1000, Math.round((seconds || 0.1) * 1000)));
-  }
-
-  getDevicePollingIntervalMs(device: BlinkerDevice): number {
-    const config = this.deviceProtocolService.buildDataIntervalConfig(device);
-    const normalMs = Math.max(5000, Math.round(Number(config.normalSec || 5) * 1000));
-    const pollMs = Math.round(Number(config.pollSec || 30) * 1000);
-    return Math.max(normalMs + 5000, pollMs);
-  }
-
-  getHomeStateProbeIntervalMs(device: BlinkerDevice): number {
-    const freshnessGuardMs = Math.max(
-      5000,
-      this.recentDataWindowMs - this.dataRequestTimeoutMs
-    );
-    return Math.min(this.getDevicePollingIntervalMs(device), freshnessGuardMs);
-  }
-
-  queryDeviceIfDue(device: BlinkerDevice): boolean {
-    if (!device) return false;
-    const lastAt = Number(this.lastControlQueryAt[device.deviceName] || 0);
-    if (lastAt > 0 && Date.now() - lastAt < this.getDevicePollingIntervalMs(device)) {
-      return false;
-    }
-    return this.queryDevice(device, 'control');
-  }
-
-  queryHomeDevicesIfDue(): number {
-    let pending = 0;
-    const now = Date.now();
-
-    try {
-      for (const deviceName in this.deviceDataDict) {
-        const device = this.deviceDataDict[deviceName];
-        if (!this.shouldQueryHomeDevice(device)) continue;
-
-        const queryKey = device?.deviceName || deviceName;
-        const lastAt = Number(this.lastHomeQueryAt[queryKey] || 0);
-        if (lastAt > 0 && now - lastAt < this.getHomeStateProbeIntervalMs(device)) {
-          continue;
-        }
-
-        if (!this.queryDevice(device, 'home')) {
-          pending++;
-        }
-      }
-    } catch (error) {
-      console.warn(error);
-    }
-
-    return pending;
-  }
-
-  private markCommandAwaitingFeedback(device: any, message: any) {
-    if (!device || !this.shouldTrackFeedback(message)) return;
-    const key = device.deviceName;
-    if (!key) return;
-
-    const feedbackKeys = this.extractFeedbackKeys(message);
-    if (feedbackKeys.length === 0) return;
-
-    const existing = this.pendingFeedbackTimers[key];
-    if (existing?.timer) {
-      clearTimeout(existing.timer);
-    }
-
-    const pendingKeys = Array.from(new Set([...(existing?.keys || []), ...feedbackKeys]));
-    const display = this.formatMonitorCommand(message);
-    this.recordFeedbackOrder(device, message);
-    const entry: any = {
-      keys: pendingKeys,
-      display
-    };
-    entry.timer = setTimeout(() => {
-      delete this.pendingFeedbackTimers[key];
-      const keyText = entry.keys?.length ? `(${entry.keys.join(',')}) ` : '';
-      this.send2debug(device, 'unknown', `[未反馈] ${keyText}${entry.display}`);
-    }, this.feedbackTimeoutMs);
-    this.pendingFeedbackTimers[key] = entry;
-  }
-
-  private clearCommandFeedback(device: any, data?: any) {
-    const key = device?.deviceName;
-    if (!key || !this.pendingFeedbackTimers[key]) return;
-
-    const entry = this.pendingFeedbackTimers[key];
-    if (!data || typeof data !== 'object' || Array.isArray(data)) {
-      clearTimeout(entry.timer);
-      delete this.pendingFeedbackTimers[key];
-      return;
-    }
-
-    const receivedKeys = Object.keys(data);
-    entry.keys = (entry.keys || []).filter((item: string) => receivedKeys.indexOf(item) < 0);
-    if (entry.keys.length === 0) {
-      clearTimeout(entry.timer);
-      delete this.pendingFeedbackTimers[key];
-    }
-  }
-
-  private shouldTrackFeedback(message: any) {
-    return this.extractFeedbackKeys(message).length > 0;
-  }
-
-  private extractFeedbackKeys(message: any): string[] {
-    let payload = message;
-    if (typeof message === 'string') {
-      try {
-        payload = JSON.parse(message);
-      } catch (error) {
-        return ['message'];
-      }
-    }
-
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return ['message'];
-    const keys = Object.keys(payload);
-    if (keys.length === 0) return [];
-    return keys.filter(key => key !== 'get' && key !== 'rt' && key !== 'tlv' && key !== 'c');
-  }
-
-  private recordFeedbackOrder(device: any, message: any) {
-    const deviceName = device?.deviceName;
-    if (!deviceName) return;
-
-    const orderedKeys = this.extractOrderedButtonFeedbackKeys(device, message);
-    if (orderedKeys.length < 2) return;
-
-    const now = Date.now();
-    const book = this.pendingFeedbackOrder[deviceName] || {};
-    orderedKeys.forEach(key => {
-      book[key] = {
-        order: this.feedbackOrderSeq++,
-        expiresAt: now + this.feedbackOrderTtlMs
-      };
-    });
-    this.pendingFeedbackOrder[deviceName] = book;
-  }
-
-  private extractOrderedButtonFeedbackKeys(device: BlinkerDevice, message: any): string[] {
-    let payload = message;
-    if (typeof message === 'string') {
-      try {
-        payload = JSON.parse(message);
-      } catch (error) {
-        return [];
-      }
-    }
-
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
-    return Object.keys(payload)
-      .filter(key => key !== 'get' && key !== 'rt' && key !== 'tlv' && key !== 'c')
-      .filter(key => this.isRegisteredButtonControl(device, key, payload[key]));
-  }
-
-  private isRegisteredButtonControl(device: BlinkerDevice, key: string, value: any): boolean {
-    const schema = this.deviceProtocolService.getCachedSchema(device);
-    const properties = Array.isArray(schema?.properties)
-      ? schema.properties.filter((property: any) => {
-        const widgetKey = String(property?.widgetKey || property?.name || '').split('.')[0];
-        return widgetKey === key;
-      })
-      : [];
-
-    if (properties.length > 0) {
-      return properties.some((property: any) => {
-        const widgetType = String(property?.widgetType || '').toLowerCase();
-        const propKey = String(property?.propKey || '').toLowerCase();
-        return widgetType === 'b'
-          || widgetType === 'btn'
-          || widgetType === 'button'
-          || widgetType === 'switch'
-          || widgetType === 'swi'
-          || propKey === 'swi'
-          || propKey === 'switch';
-      }) && this.isButtonControlValue(value);
-    }
-
-    // Legacy JSON devices have no schema, so retain the original value-based
-    // button detection instead of withholding visual feedback ordering.
-    return !schema?.properties?.length && this.isButtonControlValue(value);
-  }
-
-  private isButtonControlValue(value: any): boolean {
-    if (typeof value === 'string') {
-      return this.isButtonControlState(value);
-    }
-
-    if (typeof value === 'number') {
-      return value >= 0 && value <= 4 && Math.round(value) === value;
-    }
-
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      if (typeof value.swi !== 'undefined') return this.isButtonControlState(value.swi);
-      if (typeof value.switch !== 'undefined') return this.isButtonControlState(value.switch);
-    }
-
-    return false;
-  }
-
-  private isButtonControlState(value: any): boolean {
-    const state = String(value).trim().toLowerCase();
-    return state === 'off'
-      || state === 'on'
-      || state === 'tap'
-      || state === 'press'
-      || state === 'pressup';
-  }
-
-  private splitOrderedFeedbackData(device: any, data: any): any {
-    const deviceName = device?.deviceName;
-    if (!deviceName || !data || typeof data !== 'object' || Array.isArray(data)) return null;
-
-    const book = this.pendingFeedbackOrder[deviceName];
-    if (!book) return null;
-
-    const now = Date.now();
-    Object.keys(book).forEach(key => {
-      if (!book[key] || book[key].expiresAt <= now) {
-        delete book[key];
-      }
-    });
-
-    const orderedKeys = Object.keys(data)
-      .filter(key => !!book[key])
-      .sort((a, b) => book[a].order - book[b].order);
-
-    orderedKeys.forEach(key => delete book[key]);
-    if (Object.keys(book).length === 0) {
-      delete this.pendingFeedbackOrder[deviceName];
-    }
-
-    if (orderedKeys.length < 2) return null;
-
-    const orderedSet = new Set(orderedKeys);
-    const immediateData = {};
-    Object.keys(data).forEach(key => {
-      if (!orderedSet.has(key)) {
-        immediateData[key] = data[key];
-      }
-    });
-
-    return {
-      orderedKeys,
-      immediateData: Object.keys(immediateData).length > 0 ? immediateData : null
-    };
-  }
-
-  private applyIncomingDataFields(device: BlinkerDevice, data: any): boolean {
-    if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
-
-    let applied = false;
-    for (let key in data) {
-      if (key == "config" || key == "deviceName" || key == "deviceType") continue;
-      if (key == "notice" || key == "notify") {
-        this.toastService.show({
-          device: device,
-          message: data[key]
-        });
-      }
-      device.data[key] = this.deviceProtocolService.mergeIncomingValue(device.data[key], data[key]);
-      if (key == "vibrate")
-        this.nativeService.vibrate(data[key])
-      applied = true;
-    }
-
-    return applied;
-  }
-
-  private scheduleOrderedFeedbackReplay(device: BlinkerDevice, data: any, orderedKeys: string[]) {
-    orderedKeys.forEach((key, index) => {
-      window.setTimeout(() => {
-        if (!device || !device.data) return;
-        this.applyIncomingDataFields(device, { [key]: data[key] });
-        device.subject?.next({ key: 'loaded', dataKeys: [key] });
-      }, Math.round(index * this.feedbackReplayStepMs));
-    });
-  }
-
   private getBrokerConnected(device: any) {
     const broker = device?.config?.broker ? this.brokerDataDict[device.config.broker] : null;
     return !!broker?.connected?.value;
+  }
+
+  refreshCloudStatusAll(force: boolean = false): Promise<boolean> {
+    const now = Date.now();
+
+    if (!force && this.cloudStatusRefreshInFlight) {
+      return this.cloudStatusRefreshInFlight;
+    }
+
+    if (!force && now - this.lastCloudStatusRefreshAt < this.cloudStatusCooldownMs) {
+      return Promise.resolve(true);
+    }
+
+    this.cloudStatusRefreshInFlight = this.http.get(API.DEVICE.STATUS_ALL)
+      .toPromise()
+      .then((response: any) => {
+        const data = JSON.parse(JSON.stringify(response || {}));
+        if (data.message != 1000) {
+          return false;
+        }
+
+        const devices = data.detail?.devices || [];
+        devices.forEach(item => {
+          const device = this.resolveDevice(item.uuid);
+          if (device) {
+            this.applyCloudStatus(device, item, true);
+          }
+        });
+
+        return true;
+      })
+      .catch(error => {
+        console.warn('refresh cloud device status failed', error);
+        return false;
+      })
+      .finally(() => {
+        this.lastCloudStatusRefreshAt = Date.now();
+        this.cloudStatusRefreshInFlight = null;
+      });
+
+    return this.cloudStatusRefreshInFlight;
   }
 
   isDeviceAvailable(device: any) {
@@ -615,17 +311,11 @@ export class DeviceService {
         : 'red';
     }
 
-    if (this.isLocalTransportConnected(device)) {
+    if (this.islocalDevice(device)) {
       return 'blue';
     }
 
     const status = this.ensureOnlineStatus(device);
-    if (status.lastRequestResult === 'timeout') {
-      if (status.mqttOnline || this.hasRecentData(device)) return 'yellow';
-      if (status.httpAuthed) return 'orange';
-      return 'red';
-    }
-
     if (this.hasRecentData(device)) {
       return 'green';
     }
@@ -651,22 +341,14 @@ export class DeviceService {
   }
 
   getDeviceStatusDisplayMode() {
-    try {
-      const mode = localStorage.getItem(this.statusDisplayKey);
-      if (mode === 'text' || mode === 'off') return mode;
-    } catch (_error) {
-      return 'dot';
-    }
+    const mode = localStorage.getItem(this.statusDisplayKey);
+    if (mode === 'text' || mode === 'off') return mode;
     return 'dot';
   }
 
   setDeviceStatusDisplayMode(mode: string) {
     if (mode === 'text' || mode === 'off' || mode === 'dot') {
-      try {
-        localStorage.setItem(this.statusDisplayKey, mode);
-      } catch (_error) {
-        return;
-      }
+      localStorage.setItem(this.statusDisplayKey, mode);
     }
   }
 
@@ -679,7 +361,7 @@ export class DeviceService {
   }
 
   getDeviceStatusIcon(device: any) {
-    if (device?.config?.mode === 'ble' || this.isLocalTransportConnected(device)) {
+    if (device?.config?.mode === 'ble' || this.islocalDevice(device)) {
       return 'fal fa-exchange';
     }
     return 'fal fa-cloud';
@@ -695,7 +377,7 @@ export class DeviceService {
 
     const status = this.ensureOnlineStatus(device);
     const recentData = this.hasRecentData(device);
-    const localOnline = this.isLocalTransportConnected(device);
+    const localOnline = this.islocalDevice(device);
 
     if (localOnline) {
       if (status.lastRequestResult === 'pending') return '\u672c\u5730\u76f4\u8fde\u5728\u7ebf\uff0c\u6b63\u5728\u8bf7\u6c42\u6570\u636e';
@@ -734,14 +416,10 @@ export class DeviceService {
   }
 
   private readTimestamp(value: any): number | null {
-    if (typeof value === 'number' && isFinite(value) && value > 0) {
-      return value < 100000000000 ? value * 1000 : value;
-    }
+    if (typeof value === 'number' && isFinite(value) && value > 0) return value;
     if (typeof value === 'string') {
       const parsed = Number(value);
-      if (isFinite(parsed) && parsed > 0) {
-        return parsed < 100000000000 ? parsed * 1000 : parsed;
-      }
+      if (isFinite(parsed) && parsed > 0) return parsed;
     }
     return null;
   }
@@ -778,24 +456,12 @@ export class DeviceService {
     if (payload.protocol === 'tlv' && payload.schema) {
       device.data = device.data || {};
       device.data['tlvSchema'] = payload.schema;
-      this.ensureChartLocalStorage(device).catch(error => {
-        console.warn('chart local storage sync failed', error);
-      });
     }
 
     if (payload.control) {
       device.data = device.data || {};
       if (payload.schema) {
         device.data['tlvSchema'] = payload.schema;
-        this.ensureChartLocalStorage(device).catch(error => {
-          console.warn('chart local storage sync failed', error);
-        });
-      }
-      if (payload.data?.c?.t === 'o' || payload.data?.c?.type === 'onlineStatus') {
-        this.syncDeviceAvailability(device);
-      }
-      if (payload.data?.c?.t === 'lh' || payload.data?.c?.type === 'localHistory') {
-        this.trackDeviceDataReceived(device);
       }
       device.subject?.next({ key: 'loaded' });
       return;
@@ -810,7 +476,7 @@ export class DeviceService {
       fromDevice: device.deviceName,
       data: payload.data
     };
-    this.processMessage(message, false);
+    this.processMessage(message);
   }
 
   private applyCachedProtocolPayload(device: BlinkerDevice, payload: DecodedIncomingPayload) {
@@ -895,10 +561,11 @@ export class DeviceService {
     }
   }
 
+  closeCounter = 0;
+  closeTimer;
+  reconnectTimer
   connectMqttBroker(broker: BlinkerBroker) {
     try {
-      const reconnectKey = this.getMqttReconnectKey(broker);
-      this.intentionalMqttDisconnects.delete(reconnectKey);
       console.log('connectMqttBroker:' + broker.vender);
       let mqttClient = mqtt.connect(broker.host, broker.options)
       broker.client = mqttClient;
@@ -911,7 +578,6 @@ export class DeviceService {
           sendTopic: broker.topic?.send,
           clientId: broker.options?.clientId
         });
-        this.resetMqttReconnect(broker);
         broker.connected.next(true)
       });
       mqttClient.on('message', async (topic, message: any, packet) => {
@@ -924,11 +590,7 @@ export class DeviceService {
           topic,
           deviceName: device?.deviceName || null,
           bytes: message instanceof Uint8Array ? message.length : undefined,
-          text: typeof message === 'string'
-            ? message
-            : (message instanceof Uint8Array
-              ? `${Uint8Array2hex(message.subarray(0, 256))}${message.length > 256 ? '...<truncated>' : ''}`
-              : String(message))
+          text: typeof message === 'string' ? message : (message instanceof Uint8Array ? Uint8Array2hex(message) : String(message))
         });
         // 2019.1.2 鏆傛椂淇闃块噷MQTT鏀跺埌涓ゆ潯鏁版嵁鐨勯棶棰?        // console.log('r:', data);
         if (!device) return;
@@ -966,13 +628,19 @@ export class DeviceService {
       mqttClient.on('close', () => {
         console.log('mqtt close');
         this.pushAppDebug('warn', 'mqtt-close', broker.vender);
-        broker.connected.next(false);
-        this.scheduleMqttReconnect(broker);
+        this.closeCounter++;
+        clearTimeout(this.closeTimer)
+        this.closeTimer = setTimeout(() => {
+          this.closeCounter = 0
+        }, 3000);
+        if (this.closeCounter > 5) {
+          broker.connected.next(false)
+          this.dataService.authCheck.next(true)
+        }
       });
       mqttClient.on('offline', () => {
         console.log('mqtt offline');
         this.pushAppDebug('warn', 'mqtt-offline', broker.vender);
-        broker.connected.next(false);
       });
       //璁㈤槄topic
       mqttClient.subscribe(broker.topic.receive, { qos: 0 })
@@ -984,9 +652,6 @@ export class DeviceService {
   }
 
   reconnectMqttBroker(broker: BlinkerBroker) {
-    const reconnectKey = this.getMqttReconnectKey(broker);
-    this.intentionalMqttDisconnects.delete(reconnectKey);
-    this.clearMqttReconnectTimer(reconnectKey);
     broker.client.reconnect();
   }
 
@@ -998,14 +663,6 @@ export class DeviceService {
 
   disconnectMqttBroker(broker: BlinkerBroker): Promise<boolean> {
     return new Promise<boolean>((resolve, reject) => {
-      const reconnectKey = this.getMqttReconnectKey(broker);
-      this.intentionalMqttDisconnects.add(reconnectKey);
-      this.clearMqttReconnectTimer(reconnectKey);
-      if (!broker?.client) {
-        broker.connected?.next(false);
-        resolve(false);
-        return;
-      }
       broker.client.end(false, {}, () => {
         // broker.client = null;
         broker.connected.next(false);
@@ -1014,107 +671,15 @@ export class DeviceService {
     })
   }
 
-  private getMqttReconnectKey(broker: BlinkerBroker): string {
-    return String(
-      broker?.options?.clientId
-      || (broker as any)?.deviceName
-      || broker?.vender
-      || 'mqtt'
-    );
-  }
-
-  private clearMqttReconnectTimer(reconnectKey: string) {
-    const state = this.mqttReconnectStates[reconnectKey];
-    if (state?.timer) {
-      clearTimeout(state.timer);
-      state.timer = null;
-    }
-  }
-
-  private resetMqttReconnect(broker: BlinkerBroker) {
-    const reconnectKey = this.getMqttReconnectKey(broker);
-    this.clearMqttReconnectTimer(reconnectKey);
-    delete this.mqttReconnectStates[reconnectKey];
-    this.intentionalMqttDisconnects.delete(reconnectKey);
-  }
-
-  private scheduleMqttReconnect(broker: BlinkerBroker) {
-    const reconnectKey = this.getMqttReconnectKey(broker);
-    if (this.intentionalMqttDisconnects.has(reconnectKey)
-      || broker?.client?.connected) {
-      return;
-    }
-
-    const state = this.mqttReconnectStates[reconnectKey] || {
-      attempt: 0,
-      timer: null
-    };
-    if (state.timer) return;
-
-    state.attempt++;
-    const exponentialDelay = Math.min(
-      this.mqttReconnectMaxMs,
-      this.mqttReconnectBaseMs * Math.pow(2, Math.min(10, state.attempt - 1))
-    );
-    const delayMs = Math.min(
-      this.mqttReconnectMaxMs,
-      Math.max(
-        this.mqttReconnectBaseMs,
-        Math.round(exponentialDelay * (0.85 + Math.random() * 0.3))
-      )
-    );
-    state.timer = setTimeout(() => {
-      state.timer = null;
-      if (this.intentionalMqttDisconnects.has(reconnectKey)
-        || broker?.client?.connected) {
-        return;
-      }
-
-      this.pushAppDebug('info', 'mqtt-reconnect-attempt', broker.vender, {
-        clientId: broker?.options?.clientId,
-        attempt: state.attempt,
-        delayMs
-      });
-      try {
-        broker.client.reconnect();
-      } catch (error) {
-        this.pushAppDebug('warn', 'mqtt-reconnect-error', broker.vender, error);
-        this.scheduleMqttReconnect(broker);
-      }
-    }, delayMs);
-    this.mqttReconnectStates[reconnectKey] = state;
-
-    if (state.attempt >= 6
-      && Date.now() - this.lastMqttAuthRefreshAt >= this.mqttAuthRefreshCooldownMs) {
-      this.lastMqttAuthRefreshAt = Date.now();
-      this.dataService.authCheck.next(true);
-    }
-  }
-
-  pubMessage(device, message: string, transport: DeviceMessageTransport = 'auto') {
-    if (transport !== 'mqtt' && this.islocalDevice(device)) {
+  pubMessage(device, message: string) {
+    if (this.islocalDevice(device)) {
       if (this.lanDeviceList[device.deviceName].state == 'disconnected') {
         this.connectLocalDevice(device)
       } else {
-        this.deviceProtocolService.buildOutgoingPayload(device, message)
-          .then(tlvPayload => {
-            const client = this.lanDeviceList[device.deviceName]?.client;
-            if (!client || client.readyState !== WebSocket.OPEN) return;
-            const outgoing: any = tlvPayload || (
-              typeof message === 'object' ? JSON.stringify(message) : message
-            );
-            client.send(outgoing);
-            this.pushAppDebug('info', tlvPayload ? 'local-ws-tx-tlv' : 'local-ws-tx-json', device.deviceName, {
-              deviceName: device.deviceName,
-              bytes: tlvPayload?.length,
-              sourceMessage: message
-            });
-            this.send2debug(device, 'send', `[手机发送] ${this.formatMonitorCommand(message)}`)
-            this.markCommandAwaitingFeedback(device, message);
-          })
-          .catch(error => {
-            console.error('local websocket payload encode error', error);
-          });
+        if (typeof message == 'object')
+          message = JSON.stringify(message)
+        this.lanDeviceList[device.deviceName].client.send(message);
+        this.send2debug(device, 'send', message)
         return;
       }
     }
@@ -1131,9 +696,9 @@ export class DeviceService {
             hex: Uint8Array2hex(tlvPayload),
             sourceMessage: message
           });
+          this.send2debug(device, 'send', `[TLV HEX] ${Uint8Array2hex(tlvPayload)}`);
           broker.client.publish(broker.topic.send, tlvPayload, { qos: 0 })
-          this.send2debug(device, 'send', `[手机发送] ${this.formatMonitorCommand(message)}`);
-          this.markCommandAwaitingFeedback(device, message);
+          this.send2debug(device, 'send', message);
           return;
         }
 
@@ -1145,7 +710,7 @@ export class DeviceService {
         } catch (error) {
           mqttJson.data = message;
         }
-        if (DEBUG_MODE && JSON.stringify(mqttJson.data) != '{"get":"state"}')
+        if (JSON.stringify(mqttJson.data) != '{"get":"state"}')
           console.log(`mqtt send:\n${JSON.stringify(mqttJson)}`);
 
         this.pushAppDebug('info', 'mqtt-tx-json', device.deviceName, {
@@ -1154,211 +719,27 @@ export class DeviceService {
           payload: mqttJson
         });
         broker.client.publish(broker.topic.send, JSON.stringify(mqttJson), { qos: 0 })
-        this.send2debug(device, 'send', `[手机发送] ${this.formatMonitorCommand(message)}`);
-        this.markCommandAwaitingFeedback(device, message);
+        this.send2debug(device, 'send', message);
       })
       .catch(error => {
         console.error('mqtt payload encode error', error);
       });
-  }
-
-  sendTlvControl(device: BlinkerDevice, control: any) {
-    const message = JSON.stringify({ tlv: control });
-    this.pushAppDebug('info', 'tlv-control-save', device?.deviceName, {
-      deviceName: device?.deviceName,
-      bytes: message.length,
-      control
-    });
-    this.pubMessage(device, message, 'mqtt');
-  }
-
-  async ensureChartLocalStorage(device: BlinkerDevice, dataKeys?: string[]): Promise<boolean> {
-    if (!device) return false;
-    const deviceName = device.deviceName || device.id || '';
-    if (!deviceName) return false;
-    const requestedKeys = Array.isArray(dataKeys) && dataKeys.length > 0
-      ? dataKeys
-      : this.getChartDataKeys(device);
-    if (requestedKeys.length === 0) return false;
-
-    const pending = this.chartStoragePendingKeys[deviceName] || new Set<string>();
-    requestedKeys.forEach(key => {
-      const normalized = String(key || '').trim();
-      if (normalized) pending.add(normalized);
-    });
-    this.chartStoragePendingKeys[deviceName] = pending;
-
-    if (this.chartStorageSyncInFlight[deviceName]) {
-      return this.chartStorageSyncInFlight[deviceName];
+    return;
+    let mqttJson = JSON.parse(JSON.stringify(broker.dataTemplate));
+    mqttJson.toDevice = device.deviceName;
+    mqttJson.deviceType = ((device.deviceType == 'DiyArduino' || device.deviceType == 'DiyLinux') ? device.deviceType : 'ProDevice');
+    try {
+      mqttJson.data = JSON.parse(message);
+    } catch (error) {
+      mqttJson.data = message;
     }
+    if (JSON.stringify(mqttJson.data) != '{"get":"state"}')
+      console.log(`mqtt send:\n${JSON.stringify(mqttJson)}`);
 
-    const promise = this.drainChartLocalStorageSync(device, deviceName)
-      .finally(() => {
-        delete this.chartStorageSyncInFlight[deviceName];
-        delete this.chartStoragePendingKeys[deviceName];
-      });
-    this.chartStorageSyncInFlight[deviceName] = promise;
-    return promise;
-  }
+    // 
 
-  private async drainChartLocalStorageSync(
-    device: BlinkerDevice,
-    deviceName: string
-  ): Promise<boolean> {
-    let synchronized = false;
-    while (true) {
-      const pending = this.chartStoragePendingKeys[deviceName];
-      const batch = pending ? Array.from(pending) : [];
-      pending?.clear();
-      if (batch.length === 0) {
-        await Promise.resolve();
-        if (!this.chartStoragePendingKeys[deviceName]?.size) break;
-        continue;
-      }
-      synchronized = (await this.performChartLocalStorageSync(device, batch)) || synchronized;
-    }
-    return synchronized;
-  }
-
-  private async performChartLocalStorageSync(
-    device: BlinkerDevice,
-    dataKeys?: string[]
-  ): Promise<boolean> {
-    const deviceName = device.deviceName || device.id || '';
-    const chartKeys = Array.isArray(dataKeys) && dataKeys.length > 0
-      ? dataKeys
-      : this.getChartDataKeys(device);
-    if (chartKeys.length === 0) return false;
-
-    const rows = this.deviceProtocolService.buildDataConfigRows(device);
-    if (rows.length === 0) return false;
-    const availableFields = new Set(rows.map(row => row.name));
-    const requestedFields = Array.from(new Set(
-      chartKeys
-        .map(key => this.deviceProtocolService.resolveHistoryFieldName(device, key))
-        .filter(key => !!key && availableFields.has(key))
-    ));
-    if (requestedFields.length === 0) return false;
-
-    const config = this.deviceProtocolService.getDataSchemaConfig(device);
-    const fields = { ...(config?.fields || {}) };
-    let changed = false;
-
-    requestedFields.forEach(name => {
-      const current = fields[name] || {};
-      const currentTarget = String(current.storageTarget || '').toLowerCase();
-      if (current.mode === 'storage'
-        && (currentTarget === 'local' || currentTarget === 'both' || currentTarget === 'local+cloud')) {
-        return;
-      }
-
-      fields[name] = {
-        ...current,
-        mode: 'storage',
-        realtime: false,
-        storage: true,
-        storageTarget: currentTarget === 'cloud' ? 'both' : 'local'
-      };
-      changed = true;
-    });
-
-    if (!changed) return true;
-
-    const nextConfig: any = {
-      ...config,
-      updatedAt: Date.now(),
-      fields
-    };
-    const tlvControl = this.deviceProtocolService.buildTlvControlOverride(nextConfig);
-    const saved = await this.saveDeviceConfigLocal(device, {
-      dataSchemaConfig: nextConfig,
-      tlvControl
-    });
-    if (!saved) return false;
-
-    device.config.dataSchemaConfig = nextConfig;
-    device.config.tlvControl = tlvControl;
-    device.data = device.data || {};
-    device.data.tlvControl = {
-      ...(device.data.tlvControl || {}),
-      ...tlvControl
-    };
-    this.sendTlvControl(
-      device,
-      this.deviceProtocolService.buildCompactTlvControlOverride(tlvControl)
-    );
-    this.pushAppDebug('info', 'chart-local-storage-enabled', deviceName, {
-      deviceName,
-      fields: requestedFields
-    });
-    device.subject?.next({ key: 'dataSchemaConfig' });
-    return true;
-  }
-
-  private getChartDataKeys(device: BlinkerDevice): string[] {
-    let dashboard = device?.data?.layouterData?.dashboard;
-    if (!Array.isArray(dashboard)) {
-      const rawLayouter = device?.config?.layouter;
-      if (typeof rawLayouter === 'string' && rawLayouter.length > 0) {
-        try {
-          dashboard = JSON.parse(rawLayouter)?.dashboard;
-        } catch (error) {
-          dashboard = null;
-        }
-      } else if (rawLayouter && typeof rawLayouter === 'object') {
-        dashboard = (rawLayouter as any).dashboard;
-      }
-    }
-    if (!Array.isArray(dashboard)) return [];
-
-    const keys: string[] = [];
-    dashboard.forEach(widget => {
-      if (!widget || widget.type !== 'cha') return;
-      [widget.key0, widget.key1, widget.key2].forEach(key => {
-        const value = String(key || '').trim();
-        if (value) keys.push(value);
-      });
-    });
-    return Array.from(new Set(keys));
-  }
-
-  private getUnregisteredLayouterKeys(device: BlinkerDevice, data: any): string[] {
-    const schema = this.deviceProtocolService.getCachedSchema(device);
-    if (!schema?.properties?.length) return [];
-
-    let payload = data;
-    if (typeof data === 'string') {
-      try {
-        payload = JSON.parse(data);
-      } catch (error) {
-        return [];
-      }
-    }
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
-
-    let dashboard = device?.data?.layouterData?.dashboard;
-    if (!Array.isArray(dashboard)) {
-      const rawLayouter = device?.config?.layouter;
-      if (typeof rawLayouter === 'string' && rawLayouter.length > 0) {
-        try {
-          dashboard = JSON.parse(rawLayouter)?.dashboard;
-        } catch (error) {
-          dashboard = null;
-        }
-      } else if (rawLayouter && typeof rawLayouter === 'object') {
-        dashboard = (rawLayouter as any).dashboard;
-      }
-    }
-    if (!Array.isArray(dashboard)) return [];
-
-    const layouterKeys = new Set<string>();
-    dashboard.forEach(widget => {
-      const key = String(widget?.key || '').trim();
-      if (key) layouterKeys.add(key);
-    });
-
-    const outgoingWidgetKeys = Object.keys(payload).filter(key => layouterKeys.has(key));
-    return this.deviceProtocolService.getUnregisteredWidgetKeys(device, outgoingWidgetKeys);
+    broker.client.publish(broker.topic.send, JSON.stringify(mqttJson), { qos: 0 })
+    this.send2debug(device, 'send', message);
   }
 
   islocalDevice(device) {
@@ -1374,65 +755,44 @@ export class DeviceService {
 
   connectLocalDevice(device) {
     return new Promise<boolean>((resolve, reject) => {
-      let settled = false;
-      const finish = (connected: boolean) => {
-        if (settled) return;
-        settled = true;
-        resolve(connected);
-      };
       // if (this.lanDeviceList[device.deviceName].state == 'connected') resolve(true);
       try {
         this.lanDeviceList[device.deviceName].client = new WebSocket("ws://" + this.lanDeviceList[device.deviceName].ip + ":81");
-        this.lanDeviceList[device.deviceName].client.binaryType = 'arraybuffer';
       } catch (error) {
         console.log(error);
-        finish(false);
-        return;
+        resolve(false);
       }
       // this.lanDeviceList[device.deviceName].client = new WebSocket("ws://" + this.lanDeviceList[device.deviceName].ip + ":81");
-      this.lanDeviceList[device.deviceName].client.onmessage = async (event) => {
-        let data: any = event.data;
-        if (typeof data === 'string' && data.indexOf(`{"state":"connected"}`) > -1) {
+      this.lanDeviceList[device.deviceName].client.onmessage = (event) => {
+        // console.log(`mqtt device ${device.deviceName} ws receive:\n${event.data}`);
+        let data = event.data;
+        if (data.indexOf(`{"state":"connected"}`) > -1) {
           this.lanDeviceList[device.deviceName].state = 'connected';
-          this.syncDeviceAvailability(device, true);
-          return;
+          data = `{"state":"online"}`;
         }
-
+        let message = {};
+        message["fromDevice"] = device.deviceName;
         try {
-          if (typeof Blob !== 'undefined' && data instanceof Blob) {
-            data = await data.arrayBuffer();
-          }
-          const payload = await this.deviceProtocolService.decodeIncomingMessage(device, data);
-          if (!payload) return;
-          const targetDevice = this.resolvePayloadDevice(device, payload);
-          if (!targetDevice) return;
-          this.pushAppDebug('info', `local-ws-rx-${payload.protocol}`, targetDevice.deviceName, {
-            deviceName: targetDevice.deviceName,
-            protocol: payload.protocol,
-            schemaId: payload.schemaId,
-            mode: payload.mode,
-            alias: payload.alias,
-            data: payload.data
-          });
-          this.traceProtocolPayload(targetDevice, 'receive', payload);
-          this.applyProtocolPayload(targetDevice, payload);
-        } catch (error) {
-          console.error('local websocket payload parse error', error);
+          message["data"] = JSON.parse(data);
         }
+        catch (e) {
+          message["data"] = data;
+        }
+        this.processMessage(message);
       }
       this.lanDeviceList[device.deviceName].client.onopen = (event) => {
         // console.log(`mqtt device ${device.deviceName} ws open`);
-        finish(true);
+        // resolve(true);
       };
       this.lanDeviceList[device.deviceName].client.onerror = (event) => {
         // console.log(`mqtt device ${device.deviceName} ws error`);
         this.removeLocalDevice(device)
-        finish(false);
+        resolve(false);
       }
       this.lanDeviceList[device.deviceName].client.onclose = (event) => {
         // console.log(`mqtt device ${device.deviceName} ws close`);
         this.removeLocalDevice(device)
-        finish(false);
+        resolve(false);
       }
     })
   }
@@ -1443,7 +803,7 @@ export class DeviceService {
   }
 
   // 灏嗘秷鎭垎鍙戝埌璁惧瀵瑰簲鐨勬湰鍦板瓨鍌ㄤ笂
-  processMessage(message, writeDebug: boolean = true) {
+  processMessage(message) {
     // window.clearTimeout(this.timer[message.fromDevice]);
     // console.log('灏嗘秷鎭垎鍙戝埌缁勪欢:' + message.fromDevice)
     // 濡傛灉璇romDevice锛屼笉鍦ㄧ幇鏈夎澶囧垪琛ㄤ腑锛屽垯鍙兘鏄垰娣诲姞鐨勬柊璁惧
@@ -1455,7 +815,7 @@ export class DeviceService {
     }
     const targetDevice = this.deviceDataDict[deviceName2id(message.fromDevice)];
     if (!targetDevice) return;
-    this.message2Device(targetDevice, message.data, writeDebug);
+    this.message2Device(targetDevice, message.data);
   }
 
   private isDeviceActivityPayload(data: any) {
@@ -1491,7 +851,7 @@ export class DeviceService {
     device.subject?.next({ key: 'loaded' });
   }
 
-  message2Device(device: BlinkerDevice, data, writeDebug: boolean = true) {
+  message2Device(device: BlinkerDevice, data) {
     if (!device) return;
     if (this.isProtocolErrorPayload(data)) {
       this.handleProtocolErrorPayload(device, data.error);
@@ -1500,7 +860,6 @@ export class DeviceService {
 
     const countsAsActivity = this.isDeviceActivityPayload(data);
     if (countsAsActivity) {
-      this.clearCommandFeedback(device, data);
       this.trackDeviceDataReceived(device);
     }
     // 杩欐槸瀵规病鏈夋帴鏀跺埌蹇冭烦鍖呯殑琛ユ晳鏂瑰紡锛屽鏋滄帴鏀跺埌鏁版嵁锛屽垯灏嗚澶囪缃负鍦ㄧ嚎鎴栧凡杩炴帴
@@ -1515,7 +874,7 @@ export class DeviceService {
       device.data['enable'] = true
     }
     if (typeof (data) == 'string' || typeof (data) == "number" || typeof (data) == "boolean") {
-      if (writeDebug) this.send2debug(device, 'unknown', `[设备反馈] ${data.toString()}`)
+      this.send2debug(device, 'unknown', data.toString())
       if (countsAsActivity) {
         this.syncDeviceAvailability(device, true);
       }
@@ -1525,18 +884,22 @@ export class DeviceService {
       device.subject.next({ key: 'loaded' });
       return;
     }
-    const orderedReplay = this.splitOrderedFeedbackData(device, data);
-    let appliedNow = false;
-    let appliedDataKeys: string[] = [];
-    if (orderedReplay) {
-      if (orderedReplay.immediateData) {
-        appliedNow = this.applyIncomingDataFields(device, orderedReplay.immediateData);
-        appliedDataKeys = Object.keys(orderedReplay.immediateData);
+    // 澶勭悊鏀跺埌鐨刯son鏁版嵁
+    for (let key in data) {
+      // 淇濈暀鍏抽敭瀛椾笉鍏佽鐢ㄦ埛鏀瑰啓
+      if (key == "config" || key == "deviceName" || key == "deviceType") break;
+      // 鏈湴閫氱煡鍔熻兘
+      if (key == "notice" || key == "notify") {
+        // this.pusherService.localNotify(data[key])
+        this.toastService.show({
+          device: device,
+          message: data[key]
+        });
       }
-      this.scheduleOrderedFeedbackReplay(device, data, orderedReplay.orderedKeys);
-    } else {
-      appliedNow = this.applyIncomingDataFields(device, data);
-      appliedDataKeys = Object.keys(data);
+      //缂撳瓨鏁版嵁
+      device.data[key] = this.deviceProtocolService.mergeIncomingValue(device.data[key], data[key]);
+      if (key == "vibrate")
+        this.nativeService.vibrate(data[key])
     }
 
     // 鏀跺埌鍦ㄧ嚎鐘舵€佸悗閲嶇疆 30 绉掔绾垮畾鏃跺櫒
@@ -1545,10 +908,8 @@ export class DeviceService {
     }
 
     // 鏄剧ず鍒癲egbug绐楀彛
-    if (writeDebug) this.send2debug(device, 'receive', `[设备反馈] ${this.formatMonitorPayload(data)}`)
-    if (appliedNow || !orderedReplay) {
-      device.subject.next({ key: 'loaded', dataKeys: appliedDataKeys });
-    }
+    this.send2debug(device, 'receive', JSON.stringify(data))
+    device.subject.next({ key: 'loaded' });
   }
 
   searchLocalDevice() {
@@ -1634,44 +995,29 @@ export class DeviceService {
 
 
   // 查询设备是否在线
-  queryDevice(
-    device: BlinkerDevice,
-    scope: DeviceQueryScope = 'control',
-    homeBatchStartedAt = 0
-  ): boolean {
-    if (!device) return false;
-    if (scope === 'home' && homeBatchStartedAt > 0
-      && Number(this.lastHomeQueryAt[device.deviceName] || 0) >= homeBatchStartedAt) {
-      return true;
-    }
+  queryDevice(device: BlinkerDevice) {
+    if (!device) return;
+    void this.refreshCloudStatusAll();
 
     if (device.config.mode == "mqtt" && this.brokerDataList.indexOf(device.config.broker) > -1) {
       if (!this.getBrokerConnected(device)) {
         this.syncDeviceAvailability(device, true);
-        return false;
+        return;
       }
 
-      const request = this.buildDeviceStateRequest(scope);
-      this.beginDeviceDataRequest(device);
-      this.pubMessage(device, request);
-      if (scope === 'control') {
-        this.lastControlQueryAt[device.deviceName] = Date.now();
-      } else {
-        this.lastHomeQueryAt[device.deviceName] = Date.now();
-      }
-      return true;
+      const requestAt = this.beginDeviceDataRequest(device);
+      this.pubMessage(device, `{"get":"state"}`);
+      setTimeout(() => {
+        const status = this.ensureOnlineStatus(device);
+        if (status.lastRequestAt === requestAt && status.lastRequestResult === 'pending' && (status.mqttOnline || !status.httpAuthed)) {
+          this.pubMessage(device, `{"get":"state"}`);
+        }
+      }, 3000);
+      return;
     }
 
-    if (device.data.state == "connected") {
-      this.sendData(device, this.buildDeviceStateRequest(scope));
-      if (scope === 'control') {
-        this.lastControlQueryAt[device.deviceName] = Date.now();
-      } else {
-        this.lastHomeQueryAt[device.deviceName] = Date.now();
-      }
-      return true;
-    }
-    return false;
+    if (device.data.state == "connected")
+      this.sendData(device, `{"get":"state"}`);
   }
 
   // 查询实时数据
@@ -1682,307 +1028,15 @@ export class DeviceService {
       this.sendData(device, JSON.stringify({ "rt": realtimeKeys }));
   }
 
-  requestLocalTlvHistory(
-    device: BlinkerDevice,
-    limit: number = 256,
-    range: LocalTlvHistoryRange = {}
-  ): Promise<boolean> {
-    return this.requestTlvHistory('local', device, limit, range);
-  }
-
-  requestCloudTlvHistory(
-    device: BlinkerDevice,
-    limit: number = 256,
-    range: LocalTlvHistoryRange = {}
-  ): Promise<boolean> {
-    return this.requestTlvHistory('cloud', device, limit, range);
-  }
-
-  private requestTlvHistory(
-    source: TlvHistorySource,
-    device: BlinkerDevice,
-    limit: number = 256,
-    range: LocalTlvHistoryRange = {}
-  ): Promise<boolean> {
-    if (!device) return Promise.resolve(false);
-
-    const requestedLimit = Math.max(1, Math.min(50000, Math.round(Number(limit) || 256)));
-    const fromSec = Math.max(0, Math.round(Number(range?.fromSec) || 0));
-    const toSec = Math.max(fromSec, Math.round(Number(range?.toSec) || 0));
-    const dataKey = String(range?.dataKey || '').trim();
-    const deviceName = device.deviceName;
-    const requestBook = source === 'cloud'
-      ? this.cloudHistoryRequests
-      : this.localHistoryRequests;
-    const activeRequest = requestBook[deviceName];
-    if (activeRequest
-      && activeRequest.limit >= requestedLimit
-      && activeRequest.fromSec === fromSec
-      && activeRequest.toSec === toSec
-      && activeRequest.dataKey === dataKey) {
-      this.pushAppDebug('info', `${source}-history-request-coalesced`, deviceName, {
-        deviceName,
-        requestedLimit,
-        activeLimit: activeRequest.limit
-      });
-      return activeRequest.promise;
-    }
-
-    const promise = activeRequest
-      ? activeRequest.promise
-        .catch(() => false)
-        .then(() => this.performTlvHistoryRequest(source, device, requestedLimit, fromSec, toSec, dataKey))
-      : this.performTlvHistoryRequest(source, device, requestedLimit, fromSec, toSec, dataKey);
-    const request = { limit: requestedLimit, fromSec, toSec, dataKey, promise };
-    requestBook[deviceName] = request;
-    promise.finally(() => {
-      if (requestBook[deviceName] === request) {
-        delete requestBook[deviceName];
-      }
-    });
-    return promise;
-  }
-
-  private async performTlvHistoryRequest(
-    source: TlvHistorySource,
-    device: BlinkerDevice,
-    requestedLimit: number,
-    fromSec: number,
-    toSec: number,
-    dataKey: string
-  ): Promise<boolean> {
-    const requestAt = Date.now();
-    const requestId = `${requestAt.toString(36)}${Math.floor(Math.random() * 1000).toString(36)}`;
-    const requestedSchemaId = Number(
-      this.deviceProtocolService.getCachedSchema(device)?.schemaId || 0
-    );
-    const historyKey = source === 'cloud' ? 'cloudTlvHistory' : 'localTlvHistory';
-    const controlType = source === 'cloud' ? 'ch' : 'lh';
-    device.data = device.data || {};
-    device.data[historyKey] = {
-      ...(device.data[historyKey] || {}),
-      records: [],
-      loading: true,
-      requestId,
-      requestToken: this.deviceProtocolService.getLocalHistoryRequestToken(requestId),
-      requestedSchemaId,
-      requestedLimit,
-      requestedFromSec: fromSec,
-      requestedToSec: toSec,
-      requestedDataKey: dataKey,
-      requestedAt: requestAt,
-      updatedAt: requestAt,
-      timeoutAt: 0,
-      failureReason: '',
-      pageIndex: 0,
-      pagesCompleted: 0,
-      nextCursor: 0,
-      remaining: 0,
-      more: false
-    };
-    device.subject?.next({ key: 'loaded' });
-
-    let cursor = 0;
-    let remaining = 0;
-    let pageIndex = 0;
-    while ((device.data?.[historyKey]?.records?.length || 0) < requestedLimit) {
-      const history = device.data[historyKey];
-      pageIndex++;
-      const recordsNeeded = requestedLimit - (history.records?.length || 0);
-      const pageLimit = Math.max(
-        1,
-        Math.min(512, recordsNeeded, remaining > 0 ? remaining : recordsNeeded)
-      );
-      const pageStartedAt = Date.now();
-
-      history.loading = true;
-      history.pageIndex = pageIndex;
-      history.pageRequestedAt = pageStartedAt;
-      history.doneAt = 0;
-      history.timeoutAt = 0;
-      history.failureReason = '';
-      history.updatedAt = pageStartedAt;
-      device.subject?.next({ key: 'loaded' });
-
-      const control: any = {
-        t: controlType,
-        cmd: 'dump',
-        rid: requestId,
-        limit: pageLimit,
-        maxFrameBytes: 256
-      };
-      if (requestedSchemaId > 0) control.sid = requestedSchemaId;
-      if (fromSec > 0) control.from = fromSec;
-      if (toSec > 0) control.to = toSec;
-      if (dataKey) control.key = dataKey;
-      if (cursor > 0) {
-        control.cur = cursor;
-        control.rem = remaining;
-      }
-
-      this.pushAppDebug('info', `${source}-history-page-request`, device.deviceName, {
-        deviceName: device.deviceName,
-        requestId,
-        page: pageIndex,
-        limit: pageLimit,
-        cursor,
-        remaining,
-        fromSec,
-        toSec,
-        dataKey
-      });
-      // Local history is an MQTT control flow even when LAN discovery is active.
-      this.pubMessage(device, JSON.stringify({ c: control }), 'mqtt');
-
-      const pageDone = await this.waitForTlvHistoryPage(
-        source,
-        device,
-        requestId,
-        pageStartedAt,
-        pageLimit,
-        pageIndex
-      );
-      if (!pageDone) {
-        return false;
-      }
-
-      const completedHistory = device.data?.[historyKey];
-      const nextCursor = Number(completedHistory?.nextCursor || 0);
-      remaining = Math.max(0, Number(completedHistory?.remaining || 0));
-      const hasMore = completedHistory?.more === true && remaining > 0;
-      if (!hasMore || nextCursor <= 0) {
-        break;
-      }
-      if (cursor > 0 && nextCursor === cursor) {
-        completedHistory.failureReason = 'cursor-stalled';
-        this.pushAppDebug('warn', `${source}-history-cursor-stalled`, device.deviceName, {
-          deviceName: device.deviceName,
-          requestId,
-          page: pageIndex,
-          cursor
-        });
-        return false;
-      }
-      cursor = nextCursor;
-    }
-
-    const completedHistory = device.data?.[historyKey];
-    this.pushAppDebug('info', `${source}-history-complete`, device.deviceName, {
-      deviceName: device.deviceName,
-      requestId,
-      pages: completedHistory?.pagesCompleted || pageIndex,
-      records: completedHistory?.records?.length || 0,
-      requestedLimit,
-      fromSec,
-      toSec,
-      dataKey
-    });
-    return true;
-  }
-
-  private waitForTlvHistoryPage(
-    source: TlvHistorySource,
-    device: BlinkerDevice,
-    requestId: string,
-    pageStartedAt: number,
-    requestedPageLimit: number,
-    pageIndex: number
-  ): Promise<boolean> {
-    return new Promise(resolve => {
-      const startedAt = Date.now();
-      const timeoutMs = Math.max(8000, Math.min(60000, 5000 + requestedPageLimit * 35));
-      const historyKey = source === 'cloud' ? 'cloudTlvHistory' : 'localTlvHistory';
-      const timer = setInterval(() => {
-        const history = device.data?.[historyKey];
-        const cancelled = history && history.requestId !== requestId;
-        const done = history
-          && history.requestId === requestId
-          && history.loading === false
-          && Number(history.doneAt || 0) >= pageStartedAt;
-        const failed = !!history?.failureReason;
-        const timeout = Date.now() - startedAt > timeoutMs;
-
-        if (!cancelled && !done && !failed && !timeout) return;
-
-        clearInterval(timer);
-        if (cancelled) {
-          resolve(false);
-          return;
-        }
-        if (failed) {
-          if (history && history.requestId === requestId) {
-            history.loading = false;
-            history.updatedAt = Date.now();
-            device.subject?.next({ key: 'loaded' });
-          }
-          this.pushAppDebug('warn', `${source}-history-page-failed`, device.deviceName, {
-            deviceName: device.deviceName,
-            requestId,
-            page: pageIndex,
-            reason: history?.failureReason
-          });
-        } else if (!done && timeout) {
-          if (history && history.requestId === requestId) {
-            history.loading = false;
-            history.timeoutAt = Date.now();
-            history.failureReason = 'timeout';
-            history.updatedAt = history.timeoutAt;
-            device.subject?.next({ key: 'loaded' });
-          }
-          this.pushAppDebug('warn', `${source}-history-timeout`, device.deviceName, {
-            deviceName: device.deviceName,
-            requestId,
-            page: pageIndex,
-            timeoutMs
-          });
-        } else {
-          this.pushAppDebug('info', `${source}-history-page-complete`, device.deviceName, {
-            deviceName: device.deviceName,
-            requestId,
-            page: pageIndex,
-            records: history?.records?.length || 0,
-            remaining: history?.remaining || 0
-          });
-        }
-        resolve(!!done && !failed);
-      }, 200);
-    });
-  }
-
-  queryDevices(
-    scope: DeviceQueryScope = 'home',
-    homeBatchStartedAt = 0
-  ): number {
-    let pending = 0;
+  queryDevices() {
     try {
+      void this.refreshCloudStatusAll();
       for (let deviceName in this.deviceDataDict) {
-        const device = this.deviceDataDict[deviceName];
-        if (scope === 'home' && !this.shouldQueryHomeDevice(device)) {
-          continue;
-        }
-        if (!this.queryDevice(
-          device,
-          scope,
-          homeBatchStartedAt
-        )) {
-          pending++;
-        }
+        this.queryDevice(this.deviceDataDict[deviceName]);
       }
     } catch (error) {
       console.warn(error);
     }
-    return pending;
-  }
-
-  private shouldQueryHomeDevice(device: BlinkerDevice): boolean {
-    if (!device) return false;
-    if (device.config?.mode === 'ble') {
-      return this.islocalDevice(device);
-    }
-    if (this.islocalDevice(device)) return true;
-
-    const status = this.ensureOnlineStatus(device);
-    return status.mqttOnline === true || this.hasRecentData(device);
   }
 
   connectDeviceTimer;
@@ -2017,49 +1071,50 @@ export class DeviceService {
 
   sendTimerList = {};
   fullMqttDateList = {};
+  appTimeSyncLastSent = {};
+  private readonly appTimeSyncIntervalMs = 60000;
 
-  sendData(device, data, options: DeviceSendOptions = {}) {
-    const unregisteredKeys = this.getUnregisteredLayouterKeys(device, data);
-    if (unregisteredKeys.length > 0) {
-      const names = unregisteredKeys.map(key => `“${key}”`).join('、');
-      const message = unregisteredKeys.length === 1
-        ? `设备端未注册此组件键名${names}`
-        : `设备端未注册这些组件键名：${names}`;
-      this.send2debug(device, 'unknown', `[未发送] ${message}`);
-      this.pushAppDebug('warn', 'unregistered-widget-blocked', message, {
-        deviceName: device?.deviceName,
-        keys: unregisteredKeys
-      });
-      return;
+  private appendAppServerTime(device, data) {
+    if (!device || !isJson(data)) return data;
+
+    const now = Date.now();
+    const key = device.deviceName || 'unknown';
+    const lastSent = this.appTimeSyncLastSent[key] || 0;
+    if (lastSent && now - lastSent < this.appTimeSyncIntervalMs) return data;
+
+    try {
+      const payload = JSON.parse(data);
+      if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+        payload.serverTime = now;
+        this.appTimeSyncLastSent[key] = now;
+        return JSON.stringify(payload);
+      }
+    } catch (error) {
+      return data;
     }
 
+    return data;
+  }
+
+  sendData(device, data) {
     // MQTT鍙戦€侊紝甯﹀悎骞舵暟鎹姛鑳斤紝濡傛灉涓嶉渶瑕佸悎骞舵暟鎹紝鐩存帴浣跨敤pubMessage
     if (device.config.mode == "mqtt") {
       if (isJson(data)) {
-        if (options.realtime) {
-          if (typeof this.realtimeMqttDataList[device.deviceName] == 'undefined') {
-            this.realtimeMqttDataList[device.deviceName] = '';
-          }
-          const queued = this.realtimeMqttDataList[device.deviceName] == ''
-            ? {}
-            : JSON.parse(this.realtimeMqttDataList[device.deviceName]);
-          const next = JSON.parse(data);
-          this.realtimeMqttDataList[device.deviceName] = JSON.stringify(
-            Object.assign(queued, next)
-          );
-          this.scheduleRealtimeMqttSend(device);
-          return;
-        }
         if (typeof this.fullMqttDateList[device.deviceName] == 'undefined') this.fullMqttDateList[device.deviceName] = '';
         let ob = this.fullMqttDateList[device.deviceName] == '' ? {} : JSON.parse(this.fullMqttDateList[device.deviceName]);
         let ob2 = JSON.parse(data)
         this.fullMqttDateList[device.deviceName] = JSON.stringify(Object.assign(ob, ob2))
+        if (typeof this.sendTimerList[device.deviceName] != 'undefined') window.clearTimeout(this.sendTimerList[device.deviceName]);
         let deviceInLocal = false;
         if (this.islocalDevice(device)) {
           if (this.lanDeviceList[device.deviceName].state == 'connected')
             deviceInLocal = true
         }
-        this.scheduleQueuedMqttSend(device, deviceInLocal);
+        this.sendTimerList[device.deviceName] = setTimeout(() => {
+          this.pubMessage(device, this.fullMqttDateList[device.deviceName]);
+          this.fullMqttDateList[device.deviceName] = '';
+          delete this.sendTimerList[device.deviceName];
+        }, deviceInLocal ? 100 : 300)
       } else {
         this.pubMessage(device, data);
       }
@@ -2217,65 +1272,18 @@ export class DeviceService {
     }
 
     if (payload.protocol === 'tlv') {
-      const label = direction === 'send' ? '[手机发送]' : '[设备反馈]';
-      this.send2debug(device, direction, `${label} ${this.formatMonitorPayload(payload.data)}`);
+      this.send2debug(device, direction, JSON.stringify(payload.data));
       return;
     }
+
+    if (!DEBUG_MODE) return;
 
     if (typeof payload.raw === 'string') {
-      const label = direction === 'send' ? '[手机发送]' : '[设备反馈]';
-      this.send2debug(device, direction, `${label} ${payload.raw}`);
+      this.send2debug(device, direction, payload.raw);
       return;
     }
 
-    const label = direction === 'send' ? '[手机发送]' : '[设备反馈]';
-    this.send2debug(device, direction, `${label} ${this.formatMonitorPayload(payload.data)}`);
-  }
-
-  private formatMonitorCommand(message: any) {
-    if (typeof message === 'string') return message.trim();
-    try {
-      return JSON.stringify(message);
-    } catch (error) {
-      return String(message);
-    }
-  }
-
-  private formatMonitorPayload(data: any) {
-    try {
-      return JSON.stringify(this.compactMonitorPayload(data, 0));
-    } catch (error) {
-      return String(data);
-    }
-  }
-
-  private compactMonitorPayload(value: any, depth: number): any {
-    if (Array.isArray(value)) {
-      return value.map(item => this.compactMonitorPayload(item, depth + 1));
-    }
-
-    if (!value || typeof value !== 'object' || value instanceof Uint8Array) {
-      return value;
-    }
-
-    const keys = Object.keys(value);
-    if (depth > 0 && keys.length === 1 && this.isPrimaryMonitorProp(keys[0])) {
-      return value[keys[0]];
-    }
-
-    const compacted = {};
-    keys.forEach(key => {
-      compacted[key] = this.compactMonitorPayload(value[key], depth + 1);
-    });
-    return compacted;
-  }
-
-  private isPrimaryMonitorProp(key: string) {
-    return key === 'swi'
-      || key === 'switch'
-      || key === 'val'
-      || key === 'value'
-      || key === 'tex';
+    this.send2debug(device, direction, JSON.stringify(payload.data, null, 2));
   }
 
   //saveDeviceConfig鍚庨渶瑕佽皟鐢╨oadConifg鏇存柊鏈湴鐨刢onfig
@@ -2364,26 +1372,32 @@ export class DeviceService {
     })
   }
 
-  async checkDeviceVersion(device): Promise<boolean> {
-    if (!device?.data) return false;
-
-    if (typeof device.data.version == 'undefined') {
-      this.pubMessage(device, `{"get":"version"}`);
-      await new Promise(resolve => setTimeout(resolve, 2500));
-    }
-
-    if (typeof device.data.version == 'undefined') {
-      return false;
-    }
-
-    return this.checkDeviceNewVersion(device);
+  checkDeviceVersion(device): Promise<boolean> {
+    return new Promise<boolean>((resolve, reject) => {
+      if (typeof device.data.version == "undefined") {
+        this.pubMessage(device, `{"get":"version"}`);
+        setTimeout(() => {
+          if (typeof device.data.version != 'undefined') {
+            this.checkDeviceNewVersion(device);
+            return device.data.version
+          } else {
+            return '0.0.0'
+          }
+        }, 2500);
+      } else {
+        setTimeout(() => {
+          this.checkDeviceNewVersion(device);
+          return device.data.version
+        });
+      }
+    })
   }
 
   // 鏌ヨ璁惧鏈€鏂扮増鏈彿
   checkDeviceNewVersion(device): Promise<boolean> {
     if (typeof device.data.version == 'undefined') {
       console.log('no found version info');
-      return Promise.resolve(false);
+      return new Promise((resolve, reject) => { resolve(false) })
     }
     if (device.data.version != '0.0.0' && typeof device.data.newVersion == 'undefined')
       return this.http.get(API.DEVICE.NEW_VERSION, {
@@ -2409,11 +1423,7 @@ export class DeviceService {
           } else
             return false;
         })
-        .catch(error => {
-          this.handleError(error);
-          return false;
-        });
-    return Promise.resolve(false);
+        .catch(this.handleError);
   }
 
   checkDeviceUpdate(device) {

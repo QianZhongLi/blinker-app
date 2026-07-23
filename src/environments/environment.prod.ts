@@ -7,7 +7,7 @@ export const environment = {
   devAuthBypass: true,
   showLoadTestDevices: false,
   // 高德地图 Key（用于 Web 端 JSAPI 定位与逆地理编码）
-  amapKey: '',
+  amapKey: '909a829e6f5c16791c929e8872b995c0',
   // 高德地图安全密钥（JSAPI 2.0 必填）
-  amapSecurityKey: ''
+  amapSecurityKey: '78dfc8eae191e0d0e3941ca2d1c5e879'
 };

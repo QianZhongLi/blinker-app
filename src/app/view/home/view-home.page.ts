@@ -4,11 +4,10 @@ import {
   ChangeDetectorRef,
 } from '@angular/core';
 import { DeviceService } from 'src/app/core/services/device.service';
-import { NavigationEnd, Router } from '@angular/router';
+import { Router } from '@angular/router';
 import { Platform } from '@ionic/angular';
 import { ViewService } from '../../core/services/view.service';
 import { DataService } from 'src/app/core/services/data.service';
-import { Subscription } from 'rxjs';
 
 @Component({
   selector: 'view-home',
@@ -57,12 +56,6 @@ export class ViewHomePage {
   sortableMode = false;
 
   userDataLoader;
-  private routerEventsSub: Subscription;
-  private lastHomeStateQueryAt = 0;
-  private homeQueryRetryTimer: any;
-  private homeStatePollTimer: any;
-  private homeQueryBatchStartedAt = 0;
-  private readonly homeQueryRetryDelays = [0, 1000, 2000, 4000];
 
   constructor(
     private deviceService: DeviceService,
@@ -77,33 +70,13 @@ export class ViewHomePage {
     this.userDataLoader = this.dataService.userDataLoader.subscribe(state => {
       if (state) {
         this.loaded = true;
-        this.queryHomeDeviceStates();
+        this.deviceService.queryDevices();
       }
     })
-    this.routerEventsSub = this.router.events.subscribe(event => {
-      if (!(event instanceof NavigationEnd) || !this.loaded) return;
-      const path = String(event.urlAfterRedirects || event.url || '').split('?')[0];
-      if (path === '/view/home' || path === '/view/home/') {
-        this.queryHomeDeviceStates();
-      }
-    });
-    this.homeStatePollTimer = setInterval(() => {
-      if (!this.loaded || !this.isHomeRoute()) return;
-      this.deviceService.queryHomeDevicesIfDue();
-    }, 1000);
-  }
-
-  ionViewDidEnter() {
-    if (this.loaded) {
-      this.queryHomeDeviceStates();
-    }
   }
 
   ngOnDestroy() {
-    if (this.userDataLoader) this.userDataLoader.unsubscribe();
-    if (this.routerEventsSub) this.routerEventsSub.unsubscribe();
-    clearTimeout(this.homeQueryRetryTimer);
-    clearInterval(this.homeStatePollTimer);
+    this.userDataLoader.unsubscribe()
   }
 
   ngAfterViewInit() {
@@ -112,31 +85,6 @@ export class ViewHomePage {
 
   goto(page) {
     this.router.navigate([page])
-  }
-
-  private queryHomeDeviceStates() {
-    const now = Date.now();
-    if (now - this.lastHomeStateQueryAt < 1000) return;
-    this.lastHomeStateQueryAt = now;
-    this.homeQueryBatchStartedAt = now;
-    clearTimeout(this.homeQueryRetryTimer);
-    this.runHomeQueryAttempt(0, now);
-  }
-
-  private isHomeRoute() {
-    const path = String(this.router.url || '').split('?')[0];
-    return path === '/view/home' || path === '/view/home/';
-  }
-
-  private runHomeQueryAttempt(index: number, batchStartedAt: number) {
-    if (batchStartedAt !== this.homeQueryBatchStartedAt) return;
-    const pending = this.deviceService.queryDevices('home', batchStartedAt);
-    if (pending === 0 || index >= this.homeQueryRetryDelays.length - 1) return;
-
-    const delay = this.homeQueryRetryDelays[index + 1];
-    this.homeQueryRetryTimer = setTimeout(() => {
-      this.runHomeQueryAttempt(index + 1, batchStartedAt);
-    }, delay);
   }
 
   // 弹出视图模式菜单

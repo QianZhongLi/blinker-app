@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<widget id="iot.clz.me" version="3.0.0" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0">
+<widget id="iot.clz.me" version="2.5.8" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0">
     <name>点灯·blinker</name>
     <description>点灯物联网解决方案</description>
     <author email="clz@clz.me" href="https://diandeng.tech/">DianDeng Tech</author>

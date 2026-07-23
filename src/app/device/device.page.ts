@@ -28,7 +28,6 @@ export class DevicePage implements OnInit {
   id;
 
   initCompleted: Subscription;
-  routeParamsSub: Subscription;
   deviceConfigLoadedSub: Subscription;
   layoutActionSub: Subscription;
   layoutConfigSub: Subscription;
@@ -45,10 +44,6 @@ export class DevicePage implements OnInit {
   heartbeatTimer;
   clickTime = 0;
   timer;
-  private initialLoadTimer;
-  private headerStyleTimer;
-  private versionCheckTimer;
-  private initialQueryTimer;
 
   @ViewChild('deviceView', { read: ViewContainerRef, static: false }) deviceViewContainer: ViewContainerRef;
 
@@ -80,7 +75,7 @@ export class DevicePage implements OnInit {
   ) { }
 
   ngOnInit() {
-    this.routeParamsSub = this.activatedRoute.params.subscribe(params => {
+    this.activatedRoute.params.subscribe(params => {
       this.id = params['id']
       console.log('load device:' + this.id);
     })
@@ -89,14 +84,8 @@ export class DevicePage implements OnInit {
       if (!state) return;
 
       this.device = this.dataService.device.dict[this.id]
-      if (!this.device) {
-        this.loaded = false;
-        console.warn(`device not found: ${this.id}`);
-        return;
-      }
       this.loaded = state;
-      clearTimeout(this.initialLoadTimer);
-      this.initialLoadTimer = setTimeout(() => {
+      setTimeout(() => {
         this.loadDevice();
         this.initConnect();
       }, 20);
@@ -123,8 +112,7 @@ export class DevicePage implements OnInit {
       if (typeof this.device.data['layouterData'] == 'undefined') return;
       if (typeof this.device.data['layouterData']['config'] == 'undefined') return;
 
-      clearTimeout(this.headerStyleTimer);
-      this.headerStyleTimer = setTimeout(() => {
+      setTimeout(() => {
         this.headerStyle = this.device.data['layouterData']['config'].headerStyle
       })
     })
@@ -132,16 +120,10 @@ export class DevicePage implements OnInit {
 
   ngOnDestroy() {
     if (this.initCompleted) this.initCompleted.unsubscribe();
-    if (this.routeParamsSub) this.routeParamsSub.unsubscribe();
     if (this.deviceConfigLoadedSub) this.deviceConfigLoadedSub.unsubscribe();
     if (this.layoutActionSub) this.layoutActionSub.unsubscribe();
     if (this.layoutConfigSub) this.layoutConfigSub.unsubscribe();
     if (this.deviceSubject) this.deviceSubject.unsubscribe();
-    clearTimeout(this.initialLoadTimer);
-    clearTimeout(this.headerStyleTimer);
-    clearTimeout(this.versionCheckTimer);
-    clearTimeout(this.initialQueryTimer);
-    clearTimeout(this.timer);
 
     this.disconnectDevice();
     this.debugService.end();
@@ -161,8 +143,7 @@ export class DevicePage implements OnInit {
     if (this.isSharedDevice) return;
     if (this.device.deviceType.indexOf('Diy') > -1) return;
     if (this.device.config.mode == 'mqtt') {
-      clearTimeout(this.versionCheckTimer);
-      this.versionCheckTimer = setTimeout(() => {
+      setTimeout(() => {
         this.deviceService.checkDeviceVersion(this.device)
       }, 2000);
     }
@@ -186,9 +167,6 @@ export class DevicePage implements OnInit {
     this.deviceComponent = typeof this.deviceConfig == 'undefined'
       ? 'Layouter2'
       : this.deviceConfig.component;
-    if (typeof this.deviceComponent !== 'string' || !this.deviceComponent) {
-      this.deviceComponent = 'Layouter2';
-    }
 
     if (this.device.deviceType && this.device.deviceType.indexOf('Diy') > -1) {
       await this.deviceProtocolService.prepareDevice(this.device);
@@ -208,11 +186,7 @@ export class DevicePage implements OnInit {
     }
     this.deviceViewContainer.clear();
 
-    let factoryClass = deviceComponentDict[this.deviceComponent] || deviceComponentDict['Layouter2']
-    if (!factoryClass) {
-      console.error(`unsupported device component: ${this.deviceComponent}`);
-      return;
-    }
+    let factoryClass = deviceComponentDict[this.deviceComponent]
     let componentFactory = this.componentFactoryResolver.resolveComponentFactory(factoryClass);
     this.deviceComponentRef = this.deviceViewContainer.createComponent(componentFactory);
     this.deviceComponentRef.instance.device = this.device;
@@ -240,21 +214,19 @@ export class DevicePage implements OnInit {
     }
 
     clearInterval(this.heartbeatTimer);
-    clearTimeout(this.initialQueryTimer);
-    this.initialQueryTimer = setTimeout(() => {
+    setTimeout(() => {
       this.deviceService.queryDevice(this.device);
     }, this.device.config.mode == 'mqtt' ? 10 : 1000)
 
     this.heartbeatTimer = window.setInterval(() => {
-      this.deviceService.queryDeviceIfDue(this.device);
-    }, 1000)
+      this.deviceService.queryDevice(this.device);
+    }, this.device.config.mode == 'mqtt' ? 59001 : 29001)
   }
 
   disconnectDevice() {
     if (!this.device) return;
     this.deviceService.disconnectDevice(this.device);
     clearInterval(this.heartbeatTimer);
-    clearTimeout(this.initialQueryTimer);
   }
 
   lock() {
@@ -269,12 +241,12 @@ export class DevicePage implements OnInit {
     this.oldLayouterData = JSON.stringify(this.device.data['layouterData']);
   }
 
-  async saveLayouterData(): Promise<boolean> {
+  saveLayouterData() {
     let data = JSON.stringify(this.device.data['layouterData']);
     if (this.deviceComponentRef && this.deviceComponentRef.instance && typeof this.deviceComponentRef.instance.prepareSaveState === 'function') {
       const preparedLayouter = this.deviceComponentRef.instance.prepareSaveState(this.oldLayouterData);
       if (preparedLayouter == null) {
-        return false;
+        return;
       }
       data = preparedLayouter;
     }
@@ -288,22 +260,22 @@ export class DevicePage implements OnInit {
       console.warn('auto generate actions failed', error);
     }
 
-    if (this.oldLayouterData == data) return true;
+    if (this.oldLayouterData == data) return;
     const serverLayouterData = localLayouter
       ? JSON.stringify(this.deviceActionConfigService.stripActions(localLayouter))
       : data;
     let layouterConfig = {
       layouter: serverLayouterData
     }
-    const result = await this.deviceService.saveDeviceConfig(this.device, layouterConfig);
-    if (result) {
-      this.oldLayouterData = data;
-      this.device.config.layouter = data;
-      if (localLayouter) {
-        await this.deviceActionConfigService.cacheLocalLayouter(this.device, localLayouter);
+    this.deviceService.saveDeviceConfig(this.device, layouterConfig).then(result => {
+      if (result) {
+        this.oldLayouterData = data;
+        this.device.config.layouter = data;
+        if (localLayouter) {
+          this.deviceActionConfigService.cacheLocalLayouter(this.device, localLayouter);
+        }
       }
-    }
-    return !!result;
+    });
   }
 
   editBackground() {
@@ -314,16 +286,15 @@ export class DevicePage implements OnInit {
     this.layouterService.cleanWidgets()
   }
 
-  canDeactivate(): Observable<boolean> | Promise<boolean> | boolean {
+  canDeactivate(): Observable<boolean> | boolean {
     if (!this.editMode) return true;
     if (!this.deviceComponentRef?.instance?.isChanged) return true;
     return this.confirm();
   }
 
-  confirm(message?: string): Observable<boolean> | Promise<boolean> {
-    const shouldSave = window.confirm('是否保存？');
-    if (shouldSave) return this.saveLayouterData();
-    return of(window.confirm('确认丢弃未保存的修改？'));
+  confirm(message?: string): Observable<boolean> {
+    const confirmation = window.confirm('界面布局未保存，是否放弃保存并退出？');
+    return of(confirmation);
   };
 
   enterDebug() {

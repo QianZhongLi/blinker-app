@@ -130,13 +130,6 @@
   font-size: 13px;
 }
 
-.interval-hint {
-  margin: -2px 0 4px;
-  color: #8a8a8a;
-  font-size: 11px;
-  line-height: 1.4;
-}
-
 ion-range {
   --bar-background: #e5e5e5;
   --bar-background-active: #389bee;
@@ -319,40 +312,6 @@ ion-range {
   margin-top: 14px;
 }
 
-.local-history-box {
-  margin-bottom: 18px;
-  padding: 12px;
-  border: 1px solid #ececec;
-  border-radius: 8px;
-  background: #fff;
-}
-
-.local-history-box pre {
-  margin: 0 0 12px;
-  color: #666;
-  font-size: 12px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-word;
-  user-select: text;
-  -webkit-user-select: text;
-}
-
-.local-history-button {
-  width: 100%;
-  height: 40px;
-  border: 0;
-  border-radius: 8px;
-  background: #389bee;
-  color: #fff;
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.local-history-button:disabled {
-  opacity: 0.65;
-}
-
 .storage-dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -387,7 +346,7 @@ ion-range {
 
 .storage-target-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, 1fr);
   margin-top: 14px;
   overflow: hidden;
   border: 1px solid #389bee;
@@ -395,25 +354,12 @@ ion-range {
 }
 
 .storage-target-tabs button {
-  min-height: 54px;
-  padding: 6px 4px;
+  height: 36px;
   border: 0;
   border-right: 1px solid #389bee;
   background: #fff;
   color: #389bee;
   font-size: 13px;
-  line-height: 1.2;
-}
-
-.storage-target-tabs button span,
-.storage-target-tabs button small {
-  display: block;
-}
-
-.storage-target-tabs button small {
-  margin-top: 4px;
-  font-size: 11px;
-  white-space: normal;
 }
 
 .storage-target-tabs button:last-child {

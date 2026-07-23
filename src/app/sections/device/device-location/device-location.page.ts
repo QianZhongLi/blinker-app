@@ -22,7 +22,7 @@ export class DeviceLocationPage implements OnInit {
   device;
 
   get isDiyDevice() {
-    return this.device?.config?.isDiy
+    return this.device.config.isDiy
   }
 
   get latitude() {
@@ -130,11 +130,10 @@ export class DeviceLocationPage implements OnInit {
   }
 
   get publicMode() {
-    return this.device?.config?.public != 0
+    return this.device.config.public != 0
   }
 
   set publicMode(val) {
-    if (!this.device?.config) return;
     this.device.config.public = val ? 1 : 0;
   }
 
@@ -147,9 +146,9 @@ export class DeviceLocationPage implements OnInit {
 
   canDeactivate(): Observable<boolean> | Promise<boolean> | boolean {
     if (this.btnDisabled) return true;
-    const shouldSave = window.confirm('是否保存？');
-    if (shouldSave) return this.saveGeolocation(false);
-    return of(window.confirm('确认丢弃未保存的修改？'));
+    const shouldSave = window.confirm('地理位置尚未保存，是否保存？\n确定保存并退出，取消放弃保存并退出。');
+    if (!shouldSave) return of(true);
+    return this.saveGeolocation(false);
   }
 
 }

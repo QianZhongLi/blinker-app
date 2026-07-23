@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { Platform } from '@ionic/angular';
 import { Zeroconf } from '@awesome-cordova-plugins/zeroconf/ngx';
 import { BLE } from '@awesome-cordova-plugins/ble/ngx';
-import { deviceName2id, isJson } from '../functions/func';
+import { deviceName2id } from '../functions/func';
 import { DataService } from './data.service';
 import { HttpClient } from '@angular/common/http';
 import { API } from 'src/app/configs/api.config';
@@ -20,7 +20,6 @@ import { Storage } from '@ionic/storage';
 import { parse as zipsonParse, stringify as zipsonStringify } from 'zipson';
 
 declare var mqtt;
-const DEBUG_MODE = false;
 
 @Injectable({
   providedIn: 'root'
@@ -71,16 +70,6 @@ export class DeviceService {
   userUrl: string;
 
   newDeviceSubject = new Subject;
-  private readonly cloudMqttSendIntervalMs = 1000;
-  private readonly feedbackTimeoutMs = 5000;
-  private readonly feedbackOrderTtlMs = 3000;
-  private readonly feedbackReplayStepMs = 333;
-  private feedbackOrderSeq = 0;
-  private queuedMqttDataList = {};
-  private queuedMqttTimerList = {};
-  private lastCloudMqttSentAt = {};
-  private pendingFeedbackTimers = {};
-  private pendingFeedbackOrder = {};
 
   constructor(
     private http: HttpClient,
@@ -97,233 +86,6 @@ export class DeviceService {
     private deviceProtocolService: DeviceProtocolService,
     private storage: Storage
   ) { }
-
-  private scheduleQueuedMqttSend(device: any) {
-    const key = device?.deviceName;
-    if (!key || typeof this.queuedMqttTimerList[key] != 'undefined') return;
-
-    this.queuedMqttTimerList[key] = setTimeout(() => {
-      this.flushQueuedMqttSend(device);
-    }, this.cloudMqttSendIntervalMs);
-  }
-
-  private flushQueuedMqttSend(device: any) {
-    const key = device?.deviceName;
-    if (!key) return;
-
-    const data = this.queuedMqttDataList[key];
-    this.queuedMqttDataList[key] = '';
-    delete this.queuedMqttTimerList[key];
-    if (!data) return;
-
-    this.publishMessageNow(device, data);
-  }
-
-  private markCloudMqttPublished(device: any) {
-    const key = device?.deviceName;
-    if (!key) return;
-    this.lastCloudMqttSentAt[key] = Date.now();
-  }
-
-  private markCommandAwaitingFeedback(device: any, message: any) {
-    if (!device || !this.shouldTrackFeedback(message)) return;
-    const key = device.deviceName;
-    if (!key) return;
-
-    const feedbackKeys = this.extractFeedbackKeys(message);
-    if (feedbackKeys.length === 0) return;
-
-    const existing = this.pendingFeedbackTimers[key];
-    if (existing?.timer) {
-      clearTimeout(existing.timer);
-    }
-
-    const pendingKeys = Array.from(new Set([...(existing?.keys || []), ...feedbackKeys]));
-    const display = this.formatMonitorCommand(message);
-    this.recordFeedbackOrder(device, message);
-    const entry: any = {
-      keys: pendingKeys,
-      display
-    };
-    entry.timer = setTimeout(() => {
-      delete this.pendingFeedbackTimers[key];
-      const keyText = entry.keys?.length ? `(${entry.keys.join(',')}) ` : '';
-      this.send2debug(device, 'unknown', `[未反馈] ${keyText}${entry.display}`);
-    }, this.feedbackTimeoutMs);
-    this.pendingFeedbackTimers[key] = entry;
-  }
-
-  private clearCommandFeedback(device: any, data?: any) {
-    const key = device?.deviceName;
-    if (!key || !this.pendingFeedbackTimers[key]) return;
-
-    const entry = this.pendingFeedbackTimers[key];
-    if (!data || typeof data !== 'object' || Array.isArray(data)) {
-      clearTimeout(entry.timer);
-      delete this.pendingFeedbackTimers[key];
-      return;
-    }
-
-    const receivedKeys = Object.keys(data);
-    entry.keys = (entry.keys || []).filter((item: string) => receivedKeys.indexOf(item) < 0);
-    if (entry.keys.length === 0) {
-      clearTimeout(entry.timer);
-      delete this.pendingFeedbackTimers[key];
-    }
-  }
-
-  private shouldTrackFeedback(message: any) {
-    return this.extractFeedbackKeys(message).length > 0;
-  }
-
-  private extractFeedbackKeys(message: any): string[] {
-    let payload = message;
-    if (typeof message === 'string') {
-      try {
-        payload = JSON.parse(message);
-      } catch (error) {
-        return ['message'];
-      }
-    }
-
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return ['message'];
-    const keys = Object.keys(payload);
-    if (keys.length === 0) return [];
-    return keys.filter(key => key !== 'get' && key !== 'rt' && key !== 'tlv' && key !== 'c');
-  }
-
-  private recordFeedbackOrder(device: any, message: any) {
-    const deviceName = device?.deviceName;
-    if (!deviceName) return;
-
-    const orderedKeys = this.extractOrderedButtonFeedbackKeys(message);
-    if (orderedKeys.length < 2) return;
-
-    const now = Date.now();
-    const book = this.pendingFeedbackOrder[deviceName] || {};
-    orderedKeys.forEach(key => {
-      book[key] = {
-        order: this.feedbackOrderSeq++,
-        expiresAt: now + this.feedbackOrderTtlMs
-      };
-    });
-    this.pendingFeedbackOrder[deviceName] = book;
-  }
-
-  private extractOrderedButtonFeedbackKeys(message: any): string[] {
-    let payload = message;
-    if (typeof message === 'string') {
-      try {
-        payload = JSON.parse(message);
-      } catch (error) {
-        return [];
-      }
-    }
-
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
-    return Object.keys(payload)
-      .filter(key => key !== 'get' && key !== 'rt' && key !== 'tlv' && key !== 'c')
-      .filter(key => this.isButtonControlValue(payload[key]));
-  }
-
-  private isButtonControlValue(value: any): boolean {
-    if (typeof value === 'string') {
-      return this.isButtonControlState(value);
-    }
-
-    if (typeof value === 'number') {
-      return value >= 0 && value <= 4 && Math.round(value) === value;
-    }
-
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      if (typeof value.swi !== 'undefined') return this.isButtonControlState(value.swi);
-      if (typeof value.switch !== 'undefined') return this.isButtonControlState(value.switch);
-    }
-
-    return false;
-  }
-
-  private isButtonControlState(value: any): boolean {
-    const state = String(value).trim().toLowerCase();
-    return state === 'off'
-      || state === 'on'
-      || state === 'tap'
-      || state === 'press'
-      || state === 'pressup';
-  }
-
-  private splitOrderedFeedbackData(device: any, data: any): any {
-    const deviceName = device?.deviceName;
-    if (!deviceName || !data || typeof data !== 'object' || Array.isArray(data)) return null;
-
-    const book = this.pendingFeedbackOrder[deviceName];
-    if (!book) return null;
-
-    const now = Date.now();
-    Object.keys(book).forEach(key => {
-      if (!book[key] || book[key].expiresAt <= now) {
-        delete book[key];
-      }
-    });
-
-    const orderedKeys = Object.keys(data)
-      .filter(key => !!book[key])
-      .sort((a, b) => book[a].order - book[b].order);
-
-    orderedKeys.forEach(key => delete book[key]);
-    if (Object.keys(book).length === 0) {
-      delete this.pendingFeedbackOrder[deviceName];
-    }
-
-    if (orderedKeys.length < 2) return null;
-
-    const orderedSet = new Set(orderedKeys);
-    const immediateData = {};
-    Object.keys(data).forEach(key => {
-      if (!orderedSet.has(key)) {
-        immediateData[key] = data[key];
-      }
-    });
-
-    return {
-      orderedKeys,
-      immediateData: Object.keys(immediateData).length > 0 ? immediateData : null
-    };
-  }
-
-  private applyIncomingDataFields(device: BlinkerDevice, data: any): boolean {
-    if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
-
-    let applied = false;
-    Object.keys(data || {}).forEach(key => {
-      if (key === 'config' || key === 'deviceName' || key === 'deviceType') return;
-      if (key === 'notice' || key === 'notify') {
-        if (localStorage.getItem('blinker.allowNotice') === '1') {
-          this.webAdapter.showNotification(device?.config?.customName || device?.deviceName || '点灯通知', {
-            body: String(data[key])
-          });
-        }
-        this.toastService.show({
-          device,
-          message: String(data[key])
-        });
-      }
-      device.data[key] = this.deviceProtocolService.mergeIncomingValue(device.data[key], data[key]);
-      applied = true;
-    });
-
-    return applied;
-  }
-
-  private scheduleOrderedFeedbackReplay(device: BlinkerDevice, data: any, orderedKeys: string[]) {
-    orderedKeys.forEach((key, index) => {
-      window.setTimeout(() => {
-        if (!device || !device.data) return;
-        this.applyIncomingDataFields(device, { [key]: data[key] });
-        device.subject?.next({ key: 'loaded' });
-      }, Math.round(index * this.feedbackReplayStepMs));
-    });
-  }
 
   init() {
     this.dataService.initCompleted.subscribe(loaded => {
@@ -362,12 +124,10 @@ export class DeviceService {
             const targetDevice = this.resolvePayloadDevice(device, payload);
             if (!targetDevice) return;
 
-            if (DEBUG_MODE) {
-              if (typeof payload.raw === 'string') {
-                console.log('mqtt receive:\n' + payload.raw);
-              } else {
-                console.log('mqtt receive:', payload.protocol, payload);
-              }
+            if (typeof payload.raw === 'string') {
+              console.log('mqtt receive:\n' + payload.raw);
+            } else {
+              console.log('mqtt receive:', payload.protocol, payload);
             }
 
             this.traceProtocolPayload(targetDevice, 'receive', payload);
@@ -409,20 +169,6 @@ export class DeviceService {
   }
 
   sendData(device, message) {
-    if (device?.config?.mode == 'mqtt' && isJson(message)) {
-      const key = device.deviceName;
-      if (typeof this.queuedMqttDataList[key] == 'undefined') this.queuedMqttDataList[key] = '';
-      const previous = this.queuedMqttDataList[key] == '' ? {} : JSON.parse(this.queuedMqttDataList[key]);
-      const next = JSON.parse(message);
-      this.queuedMqttDataList[key] = JSON.stringify(Object.assign(previous, next));
-      this.scheduleQueuedMqttSend(device);
-      return;
-    }
-
-    this.publishMessageNow(device, message);
-  }
-
-  private publishMessageNow(device, message) {
     if (typeof device?.config?.broker == 'undefined') return;
     const broker: BlinkerBroker = this.brokerDataDict[device.config.broker];
     if (typeof broker == 'undefined' || !broker.client) return;
@@ -430,11 +176,9 @@ export class DeviceService {
     this.deviceProtocolService.buildOutgoingPayload(device, message)
       .then(tlvPayload => {
         if (tlvPayload && broker.topic && broker.topic.send) {
-          if (DEBUG_MODE) console.log('mqtt send tlv:', tlvPayload);
+          console.log('mqtt send tlv:', tlvPayload);
+          this.send2debug(device, 'send', `[TLV HEX] ${this.bytesToHex(tlvPayload)}`);
           broker.client.publish(broker.topic.send, tlvPayload, { qos: 0 });
-          this.markCloudMqttPublished(device);
-          this.send2debug(device, 'send', `[手机发送] ${this.formatMonitorCommand(message)}`);
-          this.markCommandAwaitingFeedback(device, message);
           return;
         }
 
@@ -452,14 +196,13 @@ export class DeviceService {
           }
         }
 
-        if (DEBUG_MODE && JSON.stringify(mqttJson.data) != '{"get":"state"}')
+        if (JSON.stringify(mqttJson.data) != '{"get":"state"}')
           console.log(`mqtt send:\n${JSON.stringify(mqttJson)}`);
+
+        this.send2debug(device, 'send', JSON.stringify(mqttJson));
 
         if (broker.topic && broker.topic.send) {
           broker.client.publish(broker.topic.send, JSON.stringify(mqttJson), { qos: 0 });
-          this.markCloudMqttPublished(device);
-          this.send2debug(device, 'send', `[手机发送] ${this.formatMonitorCommand(message)}`);
-          this.markCommandAwaitingFeedback(device, message);
         }
       })
       .catch(error => {
@@ -486,9 +229,6 @@ export class DeviceService {
 
     const nextData = payload.data;
     const countsAsActivity = this.isDeviceActivityPayload(nextData);
-    if (countsAsActivity) {
-      this.clearCommandFeedback(device, nextData);
-    }
     if (JSON.stringify(nextData) == '{"message":"Registration successful"}') {
       this.newDeviceSubject.next(device.id || deviceName2id(device.deviceName));
       return;
@@ -571,24 +311,26 @@ export class DeviceService {
       return;
     }
 
-    const orderedReplay = this.splitOrderedFeedbackData(device, data);
-    let appliedNow = false;
-    if (orderedReplay) {
-      if (orderedReplay.immediateData) {
-        appliedNow = this.applyIncomingDataFields(device, orderedReplay.immediateData);
+    Object.keys(data || {}).forEach(key => {
+      if (key === 'notice' || key === 'notify') {
+        if (localStorage.getItem('blinker.allowNotice') === '1') {
+          this.webAdapter.showNotification(device?.config?.customName || device?.deviceName || '点灯通知', {
+            body: String(data[key])
+          });
+        }
+        this.toastService.show({
+          device,
+          message: String(data[key])
+        });
       }
-      this.scheduleOrderedFeedbackReplay(device, data, orderedReplay.orderedKeys);
-    } else {
-      appliedNow = this.applyIncomingDataFields(device, data);
-    }
+      device.data[key] = this.deviceProtocolService.mergeIncomingValue(device.data[key], data[key]);
+    });
 
     if (typeof device.data.state != 'undefined' && device.data.state == 'offline') {
       device.state = 'offline';
     }
 
-    if (appliedNow || !orderedReplay) {
-      device.subject?.next({ key: 'loaded' });
-    }
+    device.subject?.next({ key: 'loaded' });
   }
 
   private traceProtocolPayload(device: BlinkerDevice, direction: 'send' | 'receive', payload: DecodedIncomingPayload) {
@@ -603,70 +345,21 @@ export class DeviceService {
     }
 
     if (payload.protocol === 'tlv') {
-      const label = direction === 'send' ? '[手机发送]' : '[设备反馈]';
-      this.send2debug(device, direction, `${label} ${this.formatMonitorPayload(payload.data)}`);
+      this.send2debug(device, direction, JSON.stringify(payload.data));
       return;
     }
 
     if (typeof payload.raw === 'string') {
-      const label = direction === 'send' ? '[手机发送]' : '[设备反馈]';
-      this.send2debug(device, direction, `${label} ${payload.raw}`);
+      this.send2debug(device, direction, payload.raw);
       return;
     }
 
-    const label = direction === 'send' ? '[手机发送]' : '[设备反馈]';
-    this.send2debug(device, direction, `${label} ${this.formatMonitorPayload(payload.data)}`);
+    this.send2debug(device, direction, JSON.stringify(payload.data, null, 2));
   }
 
   private send2debug(device, type, data) {
     if (this.debugService.enable)
       this.debugService.update({ deviceName: device.deviceName, type: type, data: data });
-  }
-
-  private formatMonitorCommand(message: any) {
-    if (typeof message === 'string') return message.trim();
-    try {
-      return JSON.stringify(message);
-    } catch (error) {
-      return String(message);
-    }
-  }
-
-  private formatMonitorPayload(data: any) {
-    try {
-      return JSON.stringify(this.compactMonitorPayload(data, 0));
-    } catch (error) {
-      return String(data);
-    }
-  }
-
-  private compactMonitorPayload(value: any, depth: number): any {
-    if (Array.isArray(value)) {
-      return value.map(item => this.compactMonitorPayload(item, depth + 1));
-    }
-
-    if (!value || typeof value !== 'object' || value instanceof Uint8Array) {
-      return value;
-    }
-
-    const keys = Object.keys(value);
-    if (depth > 0 && keys.length === 1 && this.isPrimaryMonitorProp(keys[0])) {
-      return value[keys[0]];
-    }
-
-    const compacted = {};
-    keys.forEach(key => {
-      compacted[key] = this.compactMonitorPayload(value[key], depth + 1);
-    });
-    return compacted;
-  }
-
-  private isPrimaryMonitorProp(key: string) {
-    return key === 'swi'
-      || key === 'switch'
-      || key === 'val'
-      || key === 'value'
-      || key === 'tex';
   }
 
   private bytesToHex(bytes: Uint8Array) {

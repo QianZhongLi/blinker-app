@@ -87,9 +87,9 @@ export class DeviceActionComponent implements OnInit {
 
   canDeactivate(): Observable<boolean> | Promise<boolean> | boolean {
     if (this.configData === this.baseline) return true;
-    const shouldSave = window.confirm('是否保存？');
-    if (shouldSave) return this.saveData(true);
-    return of(window.confirm('确认丢弃未保存的修改？'));
+    const shouldSave = window.confirm('动作配置尚未保存，是否保存？\n确定保存并退出，取消放弃保存并退出。');
+    if (!shouldSave) return of(true);
+    return this.saveData(true);
   }
 
   private setConfigData(value: string) {

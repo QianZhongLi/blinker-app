@@ -53,16 +53,12 @@ export class EditlayouterPage implements OnInit {
     this.saveLayouterData();
   }
 
-  saveLayouterData(): Promise<boolean> {
+  saveLayouterData() {
     let data = JSON.stringify(this.device.data['layouterData']);
     let layouterConfig = {
       "layouter": data
     }
-    return this.devcenterService.setProDeviceConfig(this.deviceType, layouterConfig)
-      .then(result => {
-        if (result) this.editMode = false;
-        return !!result;
-      });
+    this.devcenterService.setProDeviceConfig(this.deviceType, layouterConfig)
   }
 
   unlock() {
@@ -78,15 +74,14 @@ export class EditlayouterPage implements OnInit {
     this.LayouterService.cleanWidgets()
   }
 
-  canDeactivate(): Observable<boolean> | Promise<boolean> | boolean {
+  canDeactivate(): Observable<boolean> | boolean {
     if (!this.editMode) return true;
     return this.confirm();
   }
 
-  confirm(message?: string): Observable<boolean> | Promise<boolean> {
-    const shouldSave = window.confirm('是否保存？');
-    if (shouldSave) return this.saveLayouterData();
-    return of(window.confirm('确认丢弃未保存的修改？'));
+  confirm(message?: string): Observable<boolean> {
+    const confirmation = window.confirm("界面布局未保存，是否放弃保存并退出？");
+    return of(confirmation);
   };
 
   gotoIeConfig() {

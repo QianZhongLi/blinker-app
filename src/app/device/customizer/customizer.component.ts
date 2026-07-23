@@ -18,7 +18,6 @@ export class Customizer implements OnInit {
   headerHeight;
   deviceSubject;
   el: any;
-  private customizerOrigin = '*';
   @Input() device: BlinkerDevice;
   @Input() customizerUrl;
   @ViewChild('iframeBox', { read: ElementRef, static: false }) iframeBox: ElementRef;
@@ -32,12 +31,6 @@ export class Customizer implements OnInit {
 
   ngOnInit() {
     this.url = this.sanitizer.bypassSecurityTrustResourceUrl(this.customizerUrl);
-    try {
-      const parsed = new URL(String(this.customizerUrl || ''), window.location.href);
-      this.customizerOrigin = parsed.origin && parsed.origin !== 'null' ? parsed.origin : '*';
-    } catch (_error) {
-      this.customizerOrigin = '*';
-    }
   }
 
   ngAfterViewInit() {
@@ -45,9 +38,8 @@ export class Customizer implements OnInit {
   }
 
   ngOnDestroy() {
-    clearTimeout(this.failTimer);
-    this.deviceSubject?.unsubscribe();
-    if (typeof this.unlistenMessage === 'function') this.unlistenMessage();
+    this.deviceSubject.unsubscribe()
+    this.unlistenMessage();
   }
 
   unlistenMessage: Function;
@@ -61,9 +53,6 @@ export class Customizer implements OnInit {
       this.isFailed = true;
     }, 10000);
     this.unlistenMessage = this.render.listen(window, "message", e => {
-      const iframeWindow = this.iframeBox?.nativeElement?.contentWindow;
-      if (!iframeWindow || e.source !== iframeWindow) return;
-      if (this.customizerOrigin !== '*' && e.origin !== this.customizerOrigin) return;
       console.log(e.data);
       let message = e.data;
       let messageString = JSON.stringify(e.data);
@@ -73,7 +62,7 @@ export class Customizer implements OnInit {
         this.hideLoading();
       } else
         // 获取历史数据
-        if (message && typeof message === 'object' && typeof message.get != 'undefined') {
+        if (typeof message.get != 'undefined') {
           if (message.get == "history") {
             this.getDataFromCloud(message.key, message.quickCode)
           }
@@ -91,9 +80,7 @@ export class Customizer implements OnInit {
   sendHeaderHeight() {
     let headerlist = document.querySelectorAll('ion-header')
     this.el = headerlist[headerlist.length - 1];
-    if (this.el) {
-      this.send2iframe({ headerHeight: this.el.offsetTop + this.el.offsetHeight })
-    }
+    this.send2iframe({ headerHeight: this.el.offsetTop + this.el.offsetHeight })
   }
 
   send2device(data) {
@@ -101,9 +88,7 @@ export class Customizer implements OnInit {
   }
 
   send2iframe(data) {
-    const contentWindow = this.iframeBox?.nativeElement?.contentWindow;
-    if (!contentWindow) return;
-    contentWindow.postMessage(data, this.customizerOrigin)
+    this.iframeBox.nativeElement.contentWindow.postMessage(data, '*')
   }
 
   sendDeviceData() {
@@ -125,13 +110,15 @@ export class Customizer implements OnInit {
     if (typeof selectedKey != 'undefined')
       return this.cloudStorageService.getTimeSeriesData(this.device, selectedKey, quickCode)
         .then(result => {
-          const records = result
-            ? (this.device?.data?.['history']?.[selectedKey]?.[quickCode] || [])
-            : [];
-          this.data = records.map(element => ({
-            date: new Date(element.date * 1000),
-            value: element.value
-          }));
+          if (result) {
+            if (this.device.data['history'][selectedKey][quickCode].length > 0) {
+              this.data = [];
+              this.device.data['history'][selectedKey][quickCode].forEach(element => {
+                let date = new Date(element.date * 1000);
+                this.data.push({ date: date, value: element.value })
+              });
+            }
+          }
           this.send2iframe(this.data)
           return this.data
         });

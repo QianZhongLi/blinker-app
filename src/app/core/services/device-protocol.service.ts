@@ -1344,6 +1344,18 @@ export class DeviceProtocolService {
           nextPos: end
         };
       }
+      case 0x06:
+        if (pos + 1 > bytes.length) throw new Error('TLV int8 truncated');
+        return {
+          value: view.getInt8(pos),
+          nextPos: pos + 1
+        };
+      case 0x07:
+        if (pos + 8 > bytes.length) throw new Error('TLV double truncated');
+        return {
+          value: view.getFloat64(pos, false),
+          nextPos: pos + 8
+        };
       default:
         throw new Error(`unknown TLV type ${type}`);
     }
@@ -1788,6 +1800,16 @@ export class DeviceProtocolService {
       };
     }
 
+    if (type === 'int8' || type === 'byte' || type === 'char') {
+      const numericValue = this.readNumber(scalarValue);
+      if (numericValue == null) return null;
+      const value = Math.max(-128, Math.min(127, Math.round(numericValue)));
+      return {
+        type: 0x06,
+        bytes: [value & 0xff]
+      };
+    }
+
     if (type === 'int32' || type === 'integer') {
       const numericValue = this.readNumber(scalarValue);
       if (numericValue == null) return null;
@@ -1799,6 +1821,26 @@ export class DeviceProtocolService {
           (value >> 16) & 0xff,
           (value >> 8) & 0xff,
           value & 0xff
+        ]
+      };
+    }
+
+    if (type === 'double') {
+      const numericValue = this.readNumber(scalarValue);
+      if (numericValue == null) return null;
+      const view = new DataView(new ArrayBuffer(8));
+      view.setFloat64(0, numericValue, false);
+      return {
+        type: 0x07,
+        bytes: [
+          view.getUint8(0),
+          view.getUint8(1),
+          view.getUint8(2),
+          view.getUint8(3),
+          view.getUint8(4),
+          view.getUint8(5),
+          view.getUint8(6),
+          view.getUint8(7)
         ]
       };
     }
@@ -2338,6 +2380,10 @@ export class DeviceProtocolService {
         return 'bool';
       case 0x05:
         return 'bytes';
+      case 0x06:
+        return 'int8';
+      case 0x07:
+        return 'double';
       default:
         return 'string';
     }

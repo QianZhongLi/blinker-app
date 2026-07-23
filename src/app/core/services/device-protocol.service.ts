@@ -298,6 +298,9 @@ export class DeviceProtocolService {
     if (!this.appToDeviceTlvEnabled) {
       return null;
     }
+    if (this.isOutgoingMqttControlMessage(payloadObject)) {
+      return null;
+    }
 
     const schema = this.getCachedSchema(device);
     const schemaId = schema?.schemaId ?? 0;
@@ -354,12 +357,31 @@ export class DeviceProtocolService {
       && (
         (parsed.tlv && typeof parsed.tlv === 'object')
         || (parsed.tlvSchema && typeof parsed.tlvSchema === 'object')
+        || (parsed.schema && typeof parsed.schema === 'object')
+        || (parsed.c && typeof parsed.c === 'object')
+      )
+    );
+  }
+
+  private isOutgoingMqttControlMessage(parsed: any): boolean {
+    return !!(
+      parsed
+      && typeof parsed === 'object'
+      && !Array.isArray(parsed)
+      && (
+        (parsed.tlv && typeof parsed.tlv === 'object')
+        || (parsed.tlvSchema && typeof parsed.tlvSchema === 'object')
+        || (parsed.schema && typeof parsed.schema === 'object')
+        || (parsed.c && typeof parsed.c === 'object')
       )
     );
   }
 
   private extractSchemaFromControl(parsed: any): DeviceSchema | null {
-    const schemaNode = parsed?.tlv?.schema || parsed?.tlvSchema;
+    const compactSchema = parsed?.c && typeof parsed.c === 'object' && (parsed.c.t === 's' || parsed.c.t === 'schema' || parsed.c.t === 'tlvSchema')
+      ? parsed.c
+      : null;
+    const schemaNode = parsed?.tlv?.schema || parsed?.tlvSchema || parsed?.schema || compactSchema;
     return this.normalizeSchema(schemaNode);
   }
 
@@ -369,6 +391,9 @@ export class DeviceProtocolService {
 
     if (parsed?.tlv && typeof parsed.tlv === 'object') {
       device.data['tlvControl'] = parsed.tlv;
+    }
+    if (parsed?.c && typeof parsed.c === 'object' && !(parsed.c.t === 's' || parsed.c.t === 'schema' || parsed.c.t === 'tlvSchema')) {
+      device.data['tlvControl'] = parsed.c;
     }
 
     if (schema) {

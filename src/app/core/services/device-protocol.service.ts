@@ -2152,7 +2152,48 @@ export class DeviceProtocolService {
 
   private buildDataRows(device: BlinkerDevice, schema: DeviceSchema | null) {
     const rows: Array<{ name: string; value: string; unit: string; type: string }> = [];
-    const reservedKeys = new Set([
+
+    const deviceData = device?.data || {};
+    const schemaKeys = new Set<string>();
+
+    if (schema && Array.isArray(schema.properties)) {
+      schema.properties.forEach(property => {
+        const displayName = this.getPropertyDisplayName(property);
+        const widgetKey = this.getPropertyWidgetKey(property);
+        if (this.isReservedDataKey(displayName) || this.isReservedDataKey(property.name) || this.isReservedDataKey(widgetKey)) {
+          return;
+        }
+
+        schemaKeys.add(property.name);
+        if (widgetKey) schemaKeys.add(widgetKey);
+        rows.push({
+          name: displayName,
+          value: this.formatDisplayValue(this.getDataValueForProperty(deviceData, property)),
+          unit: this.readUnit(this.getDataValueForProperty(deviceData, property), property.unit),
+          type: property.type
+        });
+      });
+    }
+
+    Object.keys(deviceData).forEach(key => {
+      if (this.isReservedDataKey(key) || schemaKeys.has(key)) {
+        return;
+      }
+
+      rows.push({
+        name: key,
+        value: this.formatDisplayValue(deviceData[key]),
+        unit: this.readUnit(deviceData[key], ''),
+        type: this.inferValueType(deviceData[key])
+      });
+    });
+
+    return rows;
+  }
+
+  private isReservedDataKey(key: string | undefined): boolean {
+    if (!key) return false;
+    return [
       'get',
       'state',
       'switch',
@@ -2169,39 +2210,7 @@ export class DeviceProtocolService {
       'onlineStatus',
       'lastProtocolError',
       'value'
-    ]);
-
-    const deviceData = device?.data || {};
-    const schemaKeys = new Set<string>();
-
-    if (schema && Array.isArray(schema.properties)) {
-      schema.properties.forEach(property => {
-        schemaKeys.add(property.name);
-        const widgetKey = this.getPropertyWidgetKey(property);
-        if (widgetKey) schemaKeys.add(widgetKey);
-        rows.push({
-          name: this.getPropertyDisplayName(property),
-          value: this.formatDisplayValue(this.getDataValueForProperty(deviceData, property)),
-          unit: this.readUnit(this.getDataValueForProperty(deviceData, property), property.unit),
-          type: property.type
-        });
-      });
-    }
-
-    Object.keys(deviceData).forEach(key => {
-      if (reservedKeys.has(key) || schemaKeys.has(key)) {
-        return;
-      }
-
-      rows.push({
-        name: key,
-        value: this.formatDisplayValue(deviceData[key]),
-        unit: this.readUnit(deviceData[key], ''),
-        type: this.inferValueType(deviceData[key])
-      });
-    });
-
-    return rows;
+    ].indexOf(key) !== -1;
   }
 
   private getDataValueForProperty(deviceData: any, property: DeviceSchemaProperty) {

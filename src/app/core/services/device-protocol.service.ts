@@ -27,8 +27,8 @@ const MISSING_SCHEMA_COOLDOWN_MS = 15000;
  * [fieldId, widgetKey, propCode, widgetCode, valueType, unitOrLength?]
  *
  * propCode expands to Layouter2/old-library property keys:
- * - s=swi, v=val, t=tex, n=tex1, x/y=joystick axis
- * - r/g/b/w=RGB/RGBW channel, $=$value for attachVar scalar values
+ * - s=swi, v=val, t=tex, n=tex1, i=ico, c=clr, o=con, q=tco, u=uni
+ * - x/y=joystick axis, r/g/b/w=RGB/RGBW channel, $=$value for attachVar scalar values
  *
  * widgetCode expands to APP widgets:
  * - b=button/switch, s=range/slider, n=number, t=text, j=joystick, c=color/RGB
@@ -2360,6 +2360,16 @@ export class DeviceProtocolService {
         return 'tex';
       case 'n':
         return 'tex1';
+      case 'i':
+        return 'ico';
+      case 'c':
+        return 'clr';
+      case 'o':
+        return 'con';
+      case 'q':
+        return 'tco';
+      case 'u':
+        return 'uni';
       case '$':
         return '$value';
       default:

@@ -1805,6 +1805,26 @@ export class DeviceProtocolService {
   private encodePropertyValue(property: DeviceSchemaProperty, rawValue: any): { type: number; bytes: number[] } | null {
     const type = property?.type || 'string';
     const scalarValue = this.extractScalarValue(rawValue);
+    const propKey = this.getPropertyPropKey(property);
+
+    if (propKey === 'swi' || propKey === 'switch') {
+      const commandCode = this.toButtonCommandCode(scalarValue);
+      if (commandCode != null) {
+        return {
+          type: 0x06,
+          bytes: [commandCode & 0xff]
+        };
+      }
+
+      if (typeof scalarValue === 'string') {
+        const bytes = this.textEncoder.encode(scalarValue);
+        if (bytes.length > 255) return null;
+        return {
+          type: 0x00,
+          bytes: [bytes.length, ...Array.from(bytes)]
+        };
+      }
+    }
 
     if (type === 'bool') {
       const normalized = this.toBooleanValue(scalarValue);
@@ -1937,6 +1957,34 @@ export class DeviceProtocolService {
       }
       if (normalized === 'false' || normalized === '0' || normalized === 'off' || normalized === 'pressup') {
         return false;
+      }
+    }
+
+    return null;
+  }
+
+  private toButtonCommandCode(value: any): number | null {
+    if (typeof value === 'boolean') {
+      return value ? 1 : 0;
+    }
+
+    if (typeof value === 'number') {
+      const code = Math.round(value);
+      return code >= 0 && code <= 4 ? code : null;
+    }
+
+    if (typeof value === 'string') {
+      switch (value.trim().toLowerCase()) {
+        case 'off':
+          return 0;
+        case 'on':
+          return 1;
+        case 'tap':
+          return 2;
+        case 'press':
+          return 3;
+        case 'pressup':
+          return 4;
       }
     }
 

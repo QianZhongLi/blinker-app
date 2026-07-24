@@ -32,11 +32,7 @@ export class WidgetButtonComponent implements Layouter2Widget {
   }
 
   get state() {
-    this.device.data[this.key] 
-    if (typeof this.device.data[this.key] == 'string') {
-      return this.device.data[this.key]
-    }
-    return this.getValue(['swi', 'switch'])
+    return this.normalizeState(this.readStateValue())
   }
 
   get mode() {
@@ -56,6 +52,48 @@ export class WidgetButtonComponent implements Layouter2Widget {
         return this.widget[valueKey]
     };
     return
+  }
+
+  readStateValue(): any {
+    const deviceData = this.device && this.device.data ? this.device.data[this.key] : undefined;
+    if (typeof deviceData == 'string' || typeof deviceData == 'number' || typeof deviceData == 'boolean') {
+      return deviceData;
+    }
+
+    if (deviceData && typeof deviceData == 'object') {
+      for (let valueKey of ['swi', 'switch', 'state', 'value', 'val']) {
+        if (typeof deviceData[valueKey] != 'undefined') {
+          return deviceData[valueKey];
+        }
+      }
+    }
+
+    for (let valueKey of ['swi', 'switch', 'state']) {
+      if (typeof this.widget[valueKey] != 'undefined') {
+        return this.widget[valueKey];
+      }
+    }
+
+    return undefined;
+  }
+
+  normalizeState(value: any): string {
+    if (typeof value == 'boolean') {
+      return value ? 'on' : 'off';
+    }
+
+    if (typeof value == 'number') {
+      return value == 1 ? 'on' : 'off';
+    }
+
+    if (typeof value == 'string') {
+      const normalized = value.trim().toLowerCase();
+      if (normalized == 'on' || normalized == 'true' || normalized == '1') return 'on';
+      if (normalized == 'off' || normalized == 'false' || normalized == '0') return 'off';
+      return normalized;
+    }
+
+    return 'off';
   }
 
   _lstyle

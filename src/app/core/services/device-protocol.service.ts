@@ -19,8 +19,8 @@ const MISSING_SCHEMA_COOLDOWN_MS = 15000;
 /*
  * MQTT TLV schema/control short-code map.
  *
- * Compact schema root:
- * - c: control wrapper, t: control type ("s" = schema), v: version,
+ * Compact control root:
+ * - c: control wrapper, t: control type ("s" = schema, "a" = alias), v: version,
  *   sid: schemaId, a: alias, f: field tuple list.
  *
  * Field tuple:
@@ -392,13 +392,22 @@ export class DeviceProtocolService {
     if (parsed?.tlv && typeof parsed.tlv === 'object') {
       device.data['tlvControl'] = parsed.tlv;
     }
-    if (parsed?.c && typeof parsed.c === 'object' && !(parsed.c.t === 's' || parsed.c.t === 'schema' || parsed.c.t === 'tlvSchema')) {
-      device.data['tlvControl'] = parsed.c;
+    if (parsed?.c && typeof parsed.c === 'object') {
+      if (this.isAliasControl(parsed.c)) {
+        device.data['tlvAlias'] = parsed.c;
+      } else if (!(parsed.c.t === 's' || parsed.c.t === 'schema' || parsed.c.t === 'tlvSchema')) {
+        device.data['tlvControl'] = parsed.c;
+      }
     }
 
     if (schema) {
       device.data['tlvSchema'] = schema;
     }
+  }
+
+  private isAliasControl(control: any): boolean {
+    if (!control || typeof control !== 'object') return false;
+    return control.t === 'a' || control.t === 'alias' || control.type === 'alias';
   }
 
   buildDataConfigSnapshot(device: BlinkerDevice, viewMode: DeviceDataViewMode = 'visual') {
@@ -2279,6 +2288,7 @@ export class DeviceProtocolService {
       'layouterData',
       'tlvSchema',
       'tlvControl',
+      'tlvAlias',
       'tlvMeta',
       'onlineStatus',
       'lastProtocolError',

@@ -66,6 +66,46 @@ async function main() {
   });
   assert.strictEqual(compactControlPayload, null, 'compact MQTT control must stay JSON so broker can save it');
 
+  const compactControlResult = await service.decodeIncomingMessage(device, JSON.stringify({
+    c: {
+      p: 'change-only',
+      i: { storage: 60000, normal: 1000, realtime: 50 },
+      sid: 1
+    }
+  }));
+  assert.strictEqual(compactControlResult?.control, true, 'compact control should be treated as MQTT control');
+  assert.strictEqual(device.data.tlvControl.p, 'change-only', 'compact control should be cached separately from schema');
+
+  const aliasControlPayload = await service.buildOutgoingPayload(device, {
+    c: {
+      t: 'a',
+      v: 1,
+      self: 2,
+      items: [
+        [0, '*', 'broadcast', 'online'],
+        [1, 'TEST_DEVICE', 'device', 'online']
+      ],
+      ts: 123
+    }
+  });
+  assert.strictEqual(aliasControlPayload, null, 'alias MQTT control must stay JSON so broker can save it');
+
+  const aliasControlResult = await service.decodeIncomingMessage(device, JSON.stringify({
+    c: {
+      t: 'a',
+      v: 1,
+      self: 2,
+      items: [
+        [0, '*', 'broadcast', 'online'],
+        [1, 'TEST_DEVICE', 'device', 'online']
+      ],
+      ts: 123
+    }
+  }));
+  assert.strictEqual(aliasControlResult?.control, true, 'alias control should be treated as MQTT control');
+  assert.strictEqual(device.data.tlvAlias.self, 2, 'alias control should be cached as tlvAlias');
+  assert.strictEqual(device.data.tlvControl.p, 'change-only', 'alias control must not overwrite tlvControl');
+
   const getStatePayload = await service.buildOutgoingPayload(device, { get: 'state' });
   assert.ok(getStatePayload instanceof Uint8Array, 'get state should be encoded as TLV');
   assert.strictEqual(getStatePayload[0], 0xaa);

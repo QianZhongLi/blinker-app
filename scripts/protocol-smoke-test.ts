@@ -1,7 +1,43 @@
 import * as assert from 'assert';
 import { DeviceProtocolService } from '../src/app/core/services/device-protocol.service';
 
+function installBrowserStubs() {
+  (global as any).window = {
+    setTimeout: () => 0,
+    clearTimeout: () => undefined
+  };
+}
+
+function stringBytes(value: string): number[] {
+  return [value.length, ...Array.from(value).map(char => char.charCodeAt(0))];
+}
+
+function int16Bytes(value: number): number[] {
+  return [(value >> 8) & 0xff, value & 0xff];
+}
+
+function int32Bytes(value: number): number[] {
+  return [
+    (value >> 24) & 0xff,
+    (value >> 16) & 0xff,
+    (value >> 8) & 0xff,
+    value & 0xff
+  ];
+}
+
+function includesSequence(payload: Uint8Array, sequence: number[]): boolean {
+  const bytes = Array.from(payload);
+  for (let index = 0; index <= bytes.length - sequence.length; index++) {
+    if (sequence.every((value, offset) => bytes[index + offset] === value)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function main() {
+  installBrowserStubs();
+
   const service = new DeviceProtocolService(null as any);
   const device: any = {
     deviceName: 'TEST_DEVICE',
@@ -34,6 +70,68 @@ async function main() {
   assert.ok(getStatePayload instanceof Uint8Array, 'get state should be encoded as TLV');
   assert.strictEqual(getStatePayload[0], 0xaa);
   assert.strictEqual(getStatePayload[3], 0xf0);
+
+  const schemaControl = {
+    c: {
+      t: 's',
+      sid: 9,
+      v: 2,
+      f: [
+        [1, 'b1', 's', 'b', 'B'],
+        [2, 's1', 'v', 's', 'I'],
+        [3, 't1', 't', 't', 'S'],
+        [4, 'rgb1', 'r', 'c', 'h'],
+        [5, 'rgb1', 'g', 'c', 'h'],
+        [6, 'rgb1', 'b', 'c', 'h'],
+        [7, 'rgb1', 'w', 'c', 'h'],
+        [8, 'joy1', 'x', 'j', 'h'],
+        [9, 'joy1', 'y', 'j', 'h']
+      ]
+    }
+  };
+
+  const controlResult = await service.decodeIncomingMessage(device, JSON.stringify(schemaControl));
+  assert.strictEqual(controlResult?.control, true, 'compact schema should be treated as MQTT control');
+  assert.strictEqual(device.data.tlvSchema.schemaId, 9, 'schema should be cached on device data');
+
+  const incoming = new Uint8Array([
+    0xaa, 0x02, 0x09,
+    1, 0x04, 1,
+    2, 0x02, ...int32Bytes(42),
+    3, 0x00, ...stringBytes('hello'),
+    4, 0x01, ...int16Bytes(36),
+    5, 0x01, ...int16Bytes(255),
+    6, 0x01, ...int16Bytes(66),
+    7, 0x01, ...int16Bytes(246),
+    8, 0x01, ...int16Bytes(128),
+    9, 0x01, ...int16Bytes(64)
+  ]);
+  const decoded = await service.decodeIncomingMessage(device, incoming);
+  assert.strictEqual(decoded?.protocol, 'tlv');
+  assert.deepStrictEqual(decoded?.data.b1, { swi: 'on' });
+  assert.deepStrictEqual(decoded?.data.s1, { val: 42 });
+  assert.deepStrictEqual(decoded?.data.t1, { tex: 'hello' });
+  assert.deepStrictEqual(decoded?.data.rgb1, [36, 255, 66, 246]);
+  assert.deepStrictEqual(decoded?.data.joy1, [128, 64]);
+
+  const buttonPayload = await service.buildOutgoingPayload(device, { b1: 'on' });
+  assert.ok(buttonPayload instanceof Uint8Array, 'button command should be TLV');
+  assert.ok(includesSequence(buttonPayload, [1, 0x06, 1]), 'button on should use compact command code 1');
+
+  const sliderPayload = await service.buildOutgoingPayload(device, { s1: 42 });
+  assert.ok(sliderPayload instanceof Uint8Array, 'slider command should be TLV');
+  assert.ok(includesSequence(sliderPayload, [2, 0x02, ...int32Bytes(42)]), 'slider value should encode field 2 as int32');
+
+  const rgbPayload = await service.buildOutgoingPayload(device, { rgb1: [36, 255, 66, 246] });
+  assert.ok(rgbPayload instanceof Uint8Array, 'RGB command should be TLV');
+  assert.ok(includesSequence(rgbPayload, [4, 0x01, ...int16Bytes(36)]), 'RGB red should encode as field 4');
+  assert.ok(includesSequence(rgbPayload, [7, 0x01, ...int16Bytes(246)]), 'RGB brightness should encode as field 7');
+
+  const joyPayload = await service.buildOutgoingPayload(device, { joy1: [128, 64] });
+  assert.ok(joyPayload instanceof Uint8Array, 'joystick command should be TLV');
+  assert.strictEqual(joyPayload[1], 0x03, 'joystick command should use realtime mode');
+  assert.ok(includesSequence(joyPayload, [8, 0x01, ...int16Bytes(128)]), 'joystick x should encode as field 8');
+  assert.ok(includesSequence(joyPayload, [9, 0x01, ...int16Bytes(64)]), 'joystick y should encode as field 9');
 }
 
 main()

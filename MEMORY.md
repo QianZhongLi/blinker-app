@@ -15,6 +15,7 @@ Read this before changing the PWA/APP code.
 - MQTT control packets such as schema/rate/alias stay as MQTT JSON control, not legacy TLV.
 - Alias control `c.t="a"` is cached separately as `device.data.tlvAlias`; do not overwrite `tlvControl`.
 - `tlvControl`, `tlvSchema`, `tlvAlias`, `tlvMeta`, and `onlineStatus` are metadata and should not appear as user data fields.
+- Data config local flash storage is carried in TLV control as `ls:{e,mb,mm}`. `storageTarget=local/flash` must not be treated as cloud timeseries storage.
 
 ## Layouter2 Rules
 
@@ -34,6 +35,12 @@ Useful protocol test:
 
 ```powershell
 npm run test:protocol
+```
+
+Angular 12/webpack on Node 20 needs legacy OpenSSL for full builds:
+
+```powershell
+$env:NODE_OPTIONS='--openssl-legacy-provider'; npm run build
 ```
 
 Avoid unnecessary elevated permission prompts. Use workspace-local commands and existing scripts first.

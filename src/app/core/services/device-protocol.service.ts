@@ -593,6 +593,12 @@ export class DeviceProtocolService {
   }
 
   buildTlvControlOverride(config: DeviceDataSchemaConfig) {
+    const fields = config.fields || {};
+    const hasLocalStorage = Object.keys(fields).some(name => {
+      const field = fields[name] || {};
+      return field.mode === 'storage' && field.storageTarget === 'local';
+    });
+
     return {
       policy: config.policy || 'change-only',
       intervals: config.intervals || {
@@ -601,8 +607,13 @@ export class DeviceProtocolService {
         realtime: 50
       },
       fullSnapshotMs: config.fullSnapshotMs || 120000,
-      fields: config.fields || {},
-      schemaId: config.schemaId ?? undefined
+      fields,
+      schemaId: config.schemaId ?? undefined,
+      ls: {
+        e: hasLocalStorage,
+        mb: 1048576,
+        mm: 0x02
+      }
     };
   }
 

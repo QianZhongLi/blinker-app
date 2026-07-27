@@ -13,9 +13,9 @@
 </ion-header>
 
 <ion-content padding>
-  <p>配置方式可见</p>
-  <p>https://diandeng.tech/doc/actions-and-triggers</p>
-  <p></p>
+  <div class="action-note">
+    动作配置由本机自动生成并缓存，不随设备界面配置上传。默认取按钮名称生成开/关指令，取滑块最小值和最大值生成归零/拉满指令；如需滑块移动到具体位置，可直接修改配置里的数字。
+  </div>
   <textarea class="configzone" [(ngModel)]="configData"></textarea>
   <div class="btnbox">
     <div fullbtn class="btn40" (click)="saveData()">保存配置</div>

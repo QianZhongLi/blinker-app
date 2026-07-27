@@ -1,4 +1,14 @@
 @import "../device-trigger/device-trigger.component.scss";
+.action-note {
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: #fff;
+    color: #666;
+    font-size: 13px;
+    line-height: 1.6;
+}
+
 .btnbox {
     display: flex;
     flex-direction: column;

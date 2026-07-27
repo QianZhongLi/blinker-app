@@ -27,6 +27,7 @@ export class BChartComponent implements OnInit {
     if (this.quickCode == '1h') return 'HH:mm'
     if (this.quickCode == '1d') return 'HH:mm'
     if (this.quickCode == '1w') return 'M.D HH:mm'
+    if (this.quickCode == '1m') return 'M.D'
   }
 
   data;
@@ -65,6 +66,7 @@ export class BChartComponent implements OnInit {
     if (this.quickCode == '1h') this.times = this.times.slice(this.times.length - 21, this.times.length - 1);
     if (this.quickCode == '1d') this.times = this.times.slice(this.times.length - 13, this.times.length - 1);
     if (this.quickCode == '1w') this.times = this.times.slice(this.times.length - 24, this.times.length - 1);
+    if (this.quickCode == '1m') this.times = this.times.slice(this.times.length - 30, this.times.length - 1);
 
   }
 

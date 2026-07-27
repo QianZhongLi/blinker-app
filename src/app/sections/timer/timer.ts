@@ -75,13 +75,13 @@ export class TimerPage {
 
   private async maybeGenerateLocalActions() {
     if (!this.device || !this.isDiy) return;
-    if (!this.deviceActionConfigService.hasButtonWidgets(this.device)) return;
+    if (!this.deviceActionConfigService.hasSchedulableWidgets(this.device)) return;
 
     const promptKey = `blinker.timerActionPrompt:${this.device.deviceName || this.deviceId}`;
     if (sessionStorage.getItem(promptKey) === '1') return;
     sessionStorage.setItem(promptKey, '1');
 
-    const shouldGenerate = window.confirm('是否拉取按钮生成动作配置以便定时控制？');
+    const shouldGenerate = window.confirm('是否拉取按钮/滑块生成动作配置以便定时控制？');
     if (!shouldGenerate) return;
 
     const count = await this.deviceActionConfigService.ensureLocalActions(this.device);

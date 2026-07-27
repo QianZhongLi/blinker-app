@@ -29,15 +29,19 @@ export class DeviceActionConfigService {
   }
 
   hasButtonWidgets(device: BlinkerDevice): boolean {
+    return this.hasSchedulableWidgets(device);
+  }
+
+  hasSchedulableWidgets(device: BlinkerDevice): boolean {
     const layouter = this.getLayouter(device);
     return Array.isArray(layouter?.dashboard)
-      && layouter.dashboard.some(widget => widget?.type === 'btn');
+      && layouter.dashboard.some(widget => this.isButtonWidget(widget) || this.isSliderWidget(widget));
   }
 
   generateActions(layouter: any): Array<{ cmd: Record<string, string>; text: string }> {
     const dashboard = Array.isArray(layouter?.dashboard) ? layouter.dashboard.slice() : [];
-    const buttons = dashboard
-      .filter(widget => widget?.type === 'btn' && widget?.key)
+    const widgets = dashboard
+      .filter(widget => (this.isButtonWidget(widget) || this.isSliderWidget(widget)) && widget?.key)
       .sort((left, right) => {
         const yDiff = Number(left.y || 0) - Number(right.y || 0);
         if (yDiff !== 0) return yDiff;
@@ -46,17 +50,33 @@ export class DeviceActionConfigService {
 
     const actions: Array<{ cmd: Record<string, string>; text: string }> = [];
 
-    buttons.forEach((widget, index) => {
+    widgets.forEach((widget, index) => {
+      if (this.isSliderWidget(widget)) {
+        const title = this.getSliderTitle(widget, index + 1);
+        const min = this.normalizeSliderValue(widget?.min, 0);
+        const max = this.normalizeSliderValue(widget?.max, 100);
+
+        actions.push({
+          cmd: { [widget.key]: String(max) },
+          text: `滑动${widget.key}${title}到${max}`
+        });
+        actions.push({
+          cmd: { [widget.key]: String(min) },
+          text: `滑动${widget.key}${title}到${min}`
+        });
+        return;
+      }
+
       const title = this.getButtonTitle(widget, index + 1);
 
       if (Number(widget.mode || 0) === 1) {
         actions.push({
           cmd: { [widget.key]: 'on' },
-          text: `打开${title}`
+          text: `打开${widget.key}${title}`
         });
         actions.push({
           cmd: { [widget.key]: 'off' },
-          text: `关闭${title}`
+          text: `关闭${widget.key}${title}`
         });
         return;
       }
@@ -64,7 +84,7 @@ export class DeviceActionConfigService {
       const command = widget.custom || widget.cus || 'tap';
       actions.push({
         cmd: { [widget.key]: command },
-        text: title
+        text: `${widget.key}${title}`
       });
     });
 
@@ -120,9 +140,32 @@ export class DeviceActionConfigService {
     return `按钮${index}`;
   }
 
+  private getSliderTitle(widget: any, index: number) {
+    const rawTitle = String(widget?.t0 || widget?.tex || widget?.text || '').trim();
+    if (rawTitle && !this.isPlaceholderTitle(rawTitle)) {
+      return rawTitle;
+    }
+    return `滑块${index}`;
+  }
+
+  private normalizeSliderValue(value: any, fallback: number) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return fallback;
+    return num;
+  }
+
+  private isButtonWidget(widget: any) {
+    return widget?.type === 'btn';
+  }
+
+  private isSliderWidget(widget: any) {
+    return widget?.type === 'ran' || widget?.type === 'slider' || widget?.type === 'range';
+  }
+
   private isPlaceholderTitle(title: string) {
     return /^文本\d*$/.test(title)
       || /^按钮\d*$/.test(title) && title === '按钮'
+      || title === '滑动条'
       || title === '点我'
       || title === '点我开关灯';
   }

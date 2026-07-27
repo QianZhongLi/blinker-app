@@ -24,10 +24,18 @@ export class WidgetChartComponent implements Layouter2Widget {
   showChart = false;
 
   get isHidden() {
-    if (this.quickCode == 'rt')
-      return this.data.length == 0
-    else
-      return this.showNoData
+    if (this.quickCode == 'rt') return false
+    return this.showNoData
+  }
+
+  get noticeText() {
+    if (this.quickCode == 'rt' && !this.isRealtimeEnabled()) {
+      return '数据配置中启用实时以减小间隔'
+    }
+    if (this.quickCode != 'rt' && this.showNoData) {
+      return '暂无数据'
+    }
+    return ''
   }
 
   quickCode = '1h';
@@ -36,6 +44,7 @@ export class WidgetChartComponent implements Layouter2Widget {
     if (this.quickCode == '1h') return 'HH:mm'
     if (this.quickCode == '1d') return 'HH:mm'
     if (this.quickCode == '1w') return 'M.D'
+    if (this.quickCode == '1m') return 'M.D'
   }
 
   data = [];
@@ -54,6 +63,7 @@ export class WidgetChartComponent implements Layouter2Widget {
   selectedKey;
 
   get key() {
+    // widget.key identifies the chart widget itself; key0/key1/key2 are the data keys rendered in the chart.
     return this.widget.key;
   }
 
@@ -250,7 +260,32 @@ export class WidgetChartComponent implements Layouter2Widget {
       return;
     }
     if (typeof this.selectedKey == 'undefined') return
+    if (!this.isRealtimeEnabled()) {
+      clearInterval(this.updateTimer)
+      this.data = []
+      return
+    }
     this.updateData();
+  }
+
+  private isRealtimeEnabled() {
+    const policy = this.getFieldPolicy(this.selectedKey);
+    if (!policy) return false;
+    return policy.mode === 'realtime' || policy.realtime === true;
+  }
+
+  private getFieldPolicy(key: string) {
+    if (!key || !this.device?.config?.dataSchemaConfig) return null;
+    let config = this.device.config.dataSchemaConfig;
+    if (typeof config === 'string') {
+      try {
+        config = JSON.parse(config);
+      } catch (error) {
+        return null;
+      }
+    }
+    const fields = config?.fields || {};
+    return fields[key] || fields[`${key}.val`] || fields[`${key}.$value`] || null;
   }
 
   updateTimer;

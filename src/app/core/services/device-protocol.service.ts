@@ -168,9 +168,7 @@ export type DeviceDataViewMode = 'visual' | 'pretty' | 'compact';
 export class DeviceProtocolService {
   private schemaCache = new Map<string, DeviceSchema | null>();
   private schemaIdCache = new Map<number, DeviceSchema>();
-  private schemaRequests = new Map<string, Promise<DeviceSchema | null>>();
   private missingSchemaAt = new Map<string, number>();
-  private missingSchemaIdAt = new Map<string, number>();
   private autoSaveTimers: Record<string, number> = {};
   private readonly textDecoder = new TextDecoder('utf-8');
   private readonly textEncoder = new TextEncoder();
@@ -222,13 +220,8 @@ export class DeviceProtocolService {
     if (!deviceName) return null;
 
     if (force) {
-      this.schemaRequests.delete(deviceName);
       this.schemaCache.delete(deviceName);
       this.missingSchemaAt.delete(deviceName);
-    }
-
-    if (!force && this.schemaRequests.has(deviceName)) {
-      return this.schemaRequests.get(deviceName)!;
     }
 
     const cached = this.getCachedSchema(device);
@@ -236,6 +229,8 @@ export class DeviceProtocolService {
       return cached;
     }
 
+    // Schema/control sync is MQTT-only now. Missing schemas are cooled down here
+    // so TLV decode does not accidentally revive the old HTTP schema polling path.
     const missingAt = this.missingSchemaAt.get(deviceName) || 0;
     if (!force && missingAt > 0 && (Date.now() - missingAt) < MISSING_SCHEMA_COOLDOWN_MS) {
       return null;
@@ -1196,25 +1191,6 @@ export class DeviceProtocolService {
       cached: !!cacheTimeEntry,
       publishedAt
     };
-  }
-
-  private async fetchSchemaForDecodedId(device: BlinkerDevice, schemaId: number, fallback: DeviceSchema | null): Promise<DeviceSchema | null> {
-    const deviceName = this.getDeviceName(device);
-    const missKey = `${deviceName || 'unknown'}:${schemaId}`;
-    const missAt = this.missingSchemaIdAt.get(missKey) || 0;
-
-    if (missAt > 0 && (Date.now() - missAt) < MISSING_SCHEMA_COOLDOWN_MS) {
-      return fallback;
-    }
-
-    const fetched = await this.fetchSchema(device, true);
-    if (fetched && fetched.schemaId === schemaId) {
-      this.missingSchemaIdAt.delete(missKey);
-      return fetched;
-    }
-
-    this.missingSchemaIdAt.set(missKey, Date.now());
-    return fetched || fallback;
   }
 
   private tryDecodeForwardedTlv(bytes: Uint8Array): DecodedTlvPayload | null {

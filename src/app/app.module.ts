@@ -75,6 +75,12 @@ import { WebAdapterService } from './core/services/web-adapter.service';
 import { OfflineService } from './core/services/offline.service';
 
 declare var Hammer: any;
+
+const enableServiceWorker = environment.production
+  && typeof window !== 'undefined'
+  && window.location.hostname !== 'localhost'
+  && window.location.hostname !== '127.0.0.1';
+
 @Injectable()
 export class MyHammerConfig extends HammerGestureConfig {
   overrides = <any>{
@@ -121,7 +127,7 @@ export class MyHammerConfig extends HammerGestureConfig {
     BlinkerFeedbackModule,
     HammerModule,
     ServiceWorkerModule.register('ngsw-worker.js', {
-      enabled: environment.production,
+      enabled: enableServiceWorker,
       registrationStrategy: 'registerWhenStable:30000'
     })
   ],

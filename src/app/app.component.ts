@@ -94,11 +94,25 @@ export class AppComponent {
     if (typeof window === 'undefined' || !window.location) return;
     const host = window.location.hostname;
     if (host !== 'localhost' && host !== '127.0.0.1') return;
-    if (!('serviceWorker' in navigator)) return;
-
-    navigator.serviceWorker.getRegistrations()
-      .then(registrations => registrations.forEach(registration => registration.unregister()))
-      .catch(error => console.warn('service worker unregister failed', error));
+    const tasks: Promise<any>[] = [];
+    if ('serviceWorker' in navigator) {
+      tasks.push(
+        navigator.serviceWorker.getRegistrations()
+          .then(registrations => Promise.all(registrations.map(registration => registration.unregister())))
+      );
+    }
+    if ('caches' in window) {
+      tasks.push(
+        caches.keys().then(names => Promise.all(
+          names
+            .filter(name => name.indexOf('ngsw') > -1 || name.indexOf('blinker') > -1)
+            .map(name => caches.delete(name))
+        ))
+      );
+    }
+    if (tasks.length) {
+      Promise.all(tasks).catch(error => console.warn('local cache cleanup failed', error));
+    }
   }
 
   async initService() {
@@ -129,4 +143,3 @@ export class AppComponent {
   }
 
 }
-

@@ -40,16 +40,42 @@
   <meta name="msapplication-TileImage" content="assets/icons/icon-144x144.png">
   <meta name="msapplication-TileColor" content="#1976d2">
 
-  <!-- 清理旧版 Service Worker，避免缓存老代码 -->
+  <!-- 清理本地调试 Service Worker，避免 localhost 继续吃旧缓存 -->
   <script>
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.getRegistrations().then(function(registrations) {
-        registrations.forEach(function(registration) {
-          console.log('[SW] unregister old service worker');
-          registration.unregister();
+    (function () {
+      var host = window.location && window.location.hostname;
+      if (host !== 'localhost' && host !== '127.0.0.1') return;
+
+      var tasks = [];
+      if ('serviceWorker' in navigator) {
+        tasks.push(navigator.serviceWorker.getRegistrations().then(function (registrations) {
+          return Promise.all(registrations.map(function (registration) {
+            console.log('[SW] unregister local service worker');
+            return registration.unregister();
+          }));
+        }));
+      }
+
+      if ('caches' in window) {
+        tasks.push(caches.keys().then(function (names) {
+          return Promise.all(names
+            .filter(function (name) {
+              return name.indexOf('ngsw') > -1 || name.indexOf('blinker') > -1;
+            })
+            .map(function (name) {
+              console.log('[SW] delete local cache', name);
+              return caches.delete(name);
+            }));
+        }));
+      }
+
+      if (tasks.length && !sessionStorage.getItem('blinker-local-cache-cleaned')) {
+        sessionStorage.setItem('blinker-local-cache-cleaned', '1');
+        Promise.all(tasks).then(function () {
+          window.location.reload();
         });
-      });
-    }
+      }
+    })();
   </script>
 </head>
 

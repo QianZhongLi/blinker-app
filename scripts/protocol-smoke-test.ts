@@ -154,6 +154,36 @@ async function main() {
   assert.deepStrictEqual(decoded?.data.rgb1, [36, 255, 66, 246]);
   assert.deepStrictEqual(decoded?.data.joy1, [128, 64]);
 
+  const boolPackDevice: any = {
+    deviceName: 'BOOL_PACK_DEVICE',
+    config: {
+      deviceName: 'BOOL_PACK_DEVICE',
+      customName: 'BOOL_PACK_DEVICE'
+    },
+    data: {}
+  };
+  const boolPackSchemaResult = await service.decodeIncomingMessage(boolPackDevice, JSON.stringify({
+    c: {
+      t: 's',
+      sid: 10,
+      v: 2,
+      f: [
+        [1, 'b1', 's', 'b', 'B'],
+        [2, 'b2', 's', 'b', 'B'],
+        [3, 'b3', 's', 'b', 'B']
+      ]
+    }
+  }));
+  assert.strictEqual(boolPackSchemaResult?.control, true, 'bool-pack schema should be accepted');
+  const boolPackIncoming = new Uint8Array([
+    0xaa, 0x02, 0x0a,
+    1, 0x08, 3, 0b00000101
+  ]);
+  const boolPackDecoded = await service.decodeIncomingMessage(boolPackDevice, boolPackIncoming);
+  assert.deepStrictEqual(boolPackDecoded?.data.b1, { swi: 'on' });
+  assert.deepStrictEqual(boolPackDecoded?.data.b2, { swi: 'off' });
+  assert.deepStrictEqual(boolPackDecoded?.data.b3, { swi: 'on' });
+
   const buttonPayload = await service.buildOutgoingPayload(device, { b1: 'on' });
   assert.ok(buttonPayload instanceof Uint8Array, 'button command should be TLV');
   assert.ok(includesSequence(buttonPayload, [1, 0x06, 1]), 'button on should use compact command code 1');

@@ -11,6 +11,7 @@ const TLV_FIELD_GET = 0xf0;
 const TLV_FIELD_RT = 0xf1;
 const TLV_FIELD_SERVER_TIME = 0xfd;
 const TLV_FIELD_CACHE_TIME = 0xfe;
+const TLV_TYPE_BOOL_PACK = 0x08;
 const GRID_COLS = 8;
 const MAX_WIDGET_ROWS = 8;
 const MAX_GRID_ROWS = 200;
@@ -36,6 +37,9 @@ const MISSING_SCHEMA_COOLDOWN_MS = 15000;
  *
  * valueType:
  * - S=string, c=char/int8/byte, h=int16, I=int32, F=float32, D=float64, B=bool, X=bytes
+ *
+ * Binary transport-only type:
+ * - 0x08 BOOL_PACK: [count][bitset], fieldId is the first consecutive bool field.
  *
  * The matching design note lives at 3输出文档/双向Schema设计.md.
  */
@@ -1309,6 +1313,19 @@ export class DeviceProtocolService {
 
       const fieldId = bytes[pos++];
       const type = bytes[pos++];
+      if (type === TLV_TYPE_BOOL_PACK) {
+        const result = this.readBoolPackValue(bytes, pos);
+        pos = result.nextPos;
+        result.values.forEach((value, index) => {
+          entries.push({
+            fieldId: fieldId + index,
+            type: 0x04,
+            value
+          });
+        });
+        continue;
+      }
+
       const result = this.readTlvValue(view, bytes, pos, type);
       pos = result.nextPos;
       entries.push({
@@ -1319,6 +1336,29 @@ export class DeviceProtocolService {
     }
 
     return entries;
+  }
+
+  private readBoolPackValue(bytes: Uint8Array, pos: number): { values: boolean[]; nextPos: number } {
+    const count = bytes[pos++];
+    if (typeof count === 'undefined' || count <= 0) {
+      throw new Error('TLV bool-pack count invalid');
+    }
+
+    const byteCount = Math.ceil(count / 8);
+    if (pos + byteCount > bytes.length) {
+      throw new Error('TLV bool-pack truncated');
+    }
+
+    const values: boolean[] = [];
+    for (let index = 0; index < count; index++) {
+      const mask = bytes[pos + Math.floor(index / 8)] || 0;
+      values.push((mask & (1 << (index % 8))) !== 0);
+    }
+
+    return {
+      values,
+      nextPos: pos + byteCount
+    };
   }
 
   private readTlvValue(view: DataView, bytes: Uint8Array, pos: number, type: number) {

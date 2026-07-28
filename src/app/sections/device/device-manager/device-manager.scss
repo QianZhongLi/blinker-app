@@ -1,0 +1,17 @@
+.device-manager-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  padding-right: 32px;
+  line-height: 1.35;
+}
+
+.device-manager-meta .device-id,
+.device-manager-meta .auth-key-inline {
+  word-break: break-all;
+}
+
+.device-manager-meta .auth-key-inline {
+  color: #959595;
+}

@@ -122,8 +122,12 @@ ion-content {
       justify-content: center;
       margin-left: auto;
 
-      img {
-        height: 2vh;
+      .menu-arrow-chevron {
+        width: 9px;
+        height: 9px;
+        border-top: 2px solid rgba(255, 255, 255, 0.8);
+        border-right: 2px solid rgba(255, 255, 255, 0.8);
+        transform: rotate(45deg);
       }
     }
   }

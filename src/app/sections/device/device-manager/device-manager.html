@@ -5,7 +5,7 @@
     </ion-buttons>
     <ion-title>{{'MENU.DEVICE_MANAGER' | translate}}</ion-title>
     <ion-buttons slot="end">
-      <ion-button fill="clear" size="small" (click)="showAuthKeyList()">授权码</ion-button>
+      <ion-button fill="clear" size="small" (click)="showAuthKeyOptions()">授权码</ion-button>
     </ion-buttons>
   </ion-toolbar>
 </ion-header>
@@ -22,7 +22,10 @@
           <span class="device-status-text" *ngIf="deviceService.shouldShowDeviceStatusText()" [ngClass]="deviceService.getDeviceStatusTone(deviceDataDict[deviceName])">{{deviceService.getDeviceStatusShortText(deviceDataDict[deviceName])}}</span>
           <span class="device-title-label">{{deviceDataDict[deviceName].config.customName}}</span>
         </div>
-        <div class="other">{{deviceName}}</div>
+        <div class="other device-manager-meta">
+          <span class="device-id">{{deviceName}}</span>
+          <span class="auth-key-inline" selectable (click)="stopInlineAuthClick($event)">授权码：{{getAuthKeyText(deviceDataDict[deviceName])}}</span>
+        </div>
       </div>
     </b-item>
   </b-item-list>

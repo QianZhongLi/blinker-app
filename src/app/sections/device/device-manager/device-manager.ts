@@ -13,6 +13,7 @@ export class DeviceManagerPage {
 
   loaded = false;
   confirm;
+  showAuthKeys = false;
 
   get deviceDataList() {
     return this.dataService.device.list
@@ -40,7 +41,7 @@ export class DeviceManagerPage {
       this.confirm.dismiss();
   }
 
-  async showAuthKeyList() {
+  async showAuthKeyOptions() {
     const confirm = await this.alertCtrl.create({
       header: '查看授权码',
       message: '授权码可用于设备接入。不要截图防止泄露。',
@@ -50,29 +51,33 @@ export class DeviceManagerPage {
           role: 'cancel'
         },
         {
-          text: '继续查看',
-          role: 'confirm'
+          text: this.showAuthKeys ? '隐藏列表' : '列表显示',
+          handler: () => {
+            this.showAuthKeys = !this.showAuthKeys;
+          }
+        },
+        {
+          text: '批量复制',
+          handler: () => {
+            setTimeout(() => this.presentAuthKeyList(), 0);
+          }
         }
       ]
     });
 
     this.confirm = confirm;
     await confirm.present();
-    const result = await confirm.onDidDismiss();
+    await confirm.onDidDismiss();
     if (this.confirm === confirm) this.confirm = undefined;
-
-    if (result.role === 'confirm') {
-      await this.presentAuthKeyList();
-    }
   }
 
   private async presentAuthKeyList() {
-    const text = this.buildAuthKeyText();
+    const text = this.buildAuthKeyTsv();
     const rows = Math.max(4, Math.min(14, text.split('\n').length));
 
     const alert = await this.alertCtrl.create({
-      header: '设备授权码',
-      message: '可拖选复制，使用后及时关闭。',
+      header: '批量授权码',
+      message: '每行格式：设备名、设备ID、授权码，字段用 tab 分隔。',
       inputs: [
         {
           name: 'authKeys',
@@ -99,15 +104,24 @@ export class DeviceManagerPage {
     if (this.confirm === alert) this.confirm = undefined;
   }
 
-  private buildAuthKeyText() {
+  getAuthKeyText(device) {
+    if (!device?.config?.authKey) return '-';
+    return this.showAuthKeys ? device.config.authKey : '*************';
+  }
+
+  stopInlineAuthClick(event) {
+    event.stopPropagation();
+  }
+
+  private buildAuthKeyTsv() {
     const rows = this.deviceDataList
       .map(deviceName => this.deviceDataDict[deviceName])
       .filter(device => device?.config?.authKey && !device?.config?.isShared)
       .map(device => {
         const name = device.config.customName || device.deviceName;
-        return `${name}\n设备ID: ${device.deviceName}\n授权码: ${device.config.authKey}`;
+        return [name, device.deviceName, device.config.authKey].join('\t');
       });
 
-    return rows.length ? rows.join('\n\n') : '当前没有可显示的授权码。';
+    return rows.length ? rows.join('\n') : '当前没有可显示的授权码。';
   }
 }

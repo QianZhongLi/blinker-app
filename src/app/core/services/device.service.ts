@@ -117,8 +117,12 @@ export class DeviceService {
   private recentDataTimers = {};
   private readonly cloudMqttSendIntervalMs = 1000;
   private readonly feedbackTimeoutMs = 5000;
+  private readonly feedbackOrderTtlMs = 3000;
+  private readonly feedbackReplayStepMs = 333;
+  private feedbackOrderSeq = 0;
   private lastCloudMqttSentAt = {};
   private pendingFeedbackTimers = {};
+  private pendingFeedbackOrder = {};
 
   private ensureOnlineStatus(device: any) {
     if (!device) {
@@ -320,6 +324,7 @@ export class DeviceService {
 
     const pendingKeys = Array.from(new Set([...(existing?.keys || []), ...feedbackKeys]));
     const display = this.formatMonitorCommand(message);
+    this.recordFeedbackOrder(device, message);
     const entry: any = {
       keys: pendingKeys,
       display
@@ -369,6 +374,136 @@ export class DeviceService {
     const keys = Object.keys(payload);
     if (keys.length === 0) return [];
     return keys.filter(key => key !== 'get' && key !== 'rt' && key !== 'tlv' && key !== 'c');
+  }
+
+  private recordFeedbackOrder(device: any, message: any) {
+    const deviceName = device?.deviceName;
+    if (!deviceName) return;
+
+    const orderedKeys = this.extractOrderedButtonFeedbackKeys(message);
+    if (orderedKeys.length < 2) return;
+
+    const now = Date.now();
+    const book = this.pendingFeedbackOrder[deviceName] || {};
+    orderedKeys.forEach(key => {
+      book[key] = {
+        order: this.feedbackOrderSeq++,
+        expiresAt: now + this.feedbackOrderTtlMs
+      };
+    });
+    this.pendingFeedbackOrder[deviceName] = book;
+  }
+
+  private extractOrderedButtonFeedbackKeys(message: any): string[] {
+    let payload = message;
+    if (typeof message === 'string') {
+      try {
+        payload = JSON.parse(message);
+      } catch (error) {
+        return [];
+      }
+    }
+
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
+    return Object.keys(payload)
+      .filter(key => key !== 'get' && key !== 'rt' && key !== 'tlv' && key !== 'c')
+      .filter(key => this.isButtonControlValue(payload[key]));
+  }
+
+  private isButtonControlValue(value: any): boolean {
+    if (typeof value === 'string') {
+      return this.isButtonControlState(value);
+    }
+
+    if (typeof value === 'number') {
+      return value >= 0 && value <= 4 && Math.round(value) === value;
+    }
+
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      if (typeof value.swi !== 'undefined') return this.isButtonControlState(value.swi);
+      if (typeof value.switch !== 'undefined') return this.isButtonControlState(value.switch);
+    }
+
+    return false;
+  }
+
+  private isButtonControlState(value: any): boolean {
+    const state = String(value).trim().toLowerCase();
+    return state === 'off'
+      || state === 'on'
+      || state === 'tap'
+      || state === 'press'
+      || state === 'pressup';
+  }
+
+  private splitOrderedFeedbackData(device: any, data: any): any {
+    const deviceName = device?.deviceName;
+    if (!deviceName || !data || typeof data !== 'object' || Array.isArray(data)) return null;
+
+    const book = this.pendingFeedbackOrder[deviceName];
+    if (!book) return null;
+
+    const now = Date.now();
+    Object.keys(book).forEach(key => {
+      if (!book[key] || book[key].expiresAt <= now) {
+        delete book[key];
+      }
+    });
+
+    const orderedKeys = Object.keys(data)
+      .filter(key => !!book[key])
+      .sort((a, b) => book[a].order - book[b].order);
+
+    orderedKeys.forEach(key => delete book[key]);
+    if (Object.keys(book).length === 0) {
+      delete this.pendingFeedbackOrder[deviceName];
+    }
+
+    if (orderedKeys.length < 2) return null;
+
+    const orderedSet = new Set(orderedKeys);
+    const immediateData = {};
+    Object.keys(data).forEach(key => {
+      if (!orderedSet.has(key)) {
+        immediateData[key] = data[key];
+      }
+    });
+
+    return {
+      orderedKeys,
+      immediateData: Object.keys(immediateData).length > 0 ? immediateData : null
+    };
+  }
+
+  private applyIncomingDataFields(device: BlinkerDevice, data: any): boolean {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+
+    let applied = false;
+    for (let key in data) {
+      if (key == "config" || key == "deviceName" || key == "deviceType") break;
+      if (key == "notice" || key == "notify") {
+        this.toastService.show({
+          device: device,
+          message: data[key]
+        });
+      }
+      device.data[key] = this.deviceProtocolService.mergeIncomingValue(device.data[key], data[key]);
+      if (key == "vibrate")
+        this.nativeService.vibrate(data[key])
+      applied = true;
+    }
+
+    return applied;
+  }
+
+  private scheduleOrderedFeedbackReplay(device: BlinkerDevice, data: any, orderedKeys: string[]) {
+    orderedKeys.forEach((key, index) => {
+      window.setTimeout(() => {
+        if (!device || !device.data) return;
+        this.applyIncomingDataFields(device, { [key]: data[key] });
+        device.subject?.next({ key: 'loaded' });
+      }, Math.round(index * this.feedbackReplayStepMs));
+    });
   }
 
   private getBrokerConnected(device: any) {
@@ -1013,22 +1148,15 @@ export class DeviceService {
       device.subject.next({ key: 'loaded' });
       return;
     }
-    // 澶勭悊鏀跺埌鐨刯son鏁版嵁
-    for (let key in data) {
-      // 淇濈暀鍏抽敭瀛椾笉鍏佽鐢ㄦ埛鏀瑰啓
-      if (key == "config" || key == "deviceName" || key == "deviceType") break;
-      // 鏈湴閫氱煡鍔熻兘
-      if (key == "notice" || key == "notify") {
-        // this.pusherService.localNotify(data[key])
-        this.toastService.show({
-          device: device,
-          message: data[key]
-        });
+    const orderedReplay = this.splitOrderedFeedbackData(device, data);
+    let appliedNow = false;
+    if (orderedReplay) {
+      if (orderedReplay.immediateData) {
+        appliedNow = this.applyIncomingDataFields(device, orderedReplay.immediateData);
       }
-      //缂撳瓨鏁版嵁
-      device.data[key] = this.deviceProtocolService.mergeIncomingValue(device.data[key], data[key]);
-      if (key == "vibrate")
-        this.nativeService.vibrate(data[key])
+      this.scheduleOrderedFeedbackReplay(device, data, orderedReplay.orderedKeys);
+    } else {
+      appliedNow = this.applyIncomingDataFields(device, data);
     }
 
     // 鏀跺埌鍦ㄧ嚎鐘舵€佸悗閲嶇疆 30 绉掔绾垮畾鏃跺櫒
@@ -1038,7 +1166,9 @@ export class DeviceService {
 
     // 鏄剧ず鍒癲egbug绐楀彛
     if (writeDebug) this.send2debug(device, 'receive', `[设备反馈] ${this.formatMonitorPayload(data)}`)
-    device.subject.next({ key: 'loaded' });
+    if (appliedNow || !orderedReplay) {
+      device.subject.next({ key: 'loaded' });
+    }
   }
 
   searchLocalDevice() {

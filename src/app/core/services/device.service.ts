@@ -580,6 +580,12 @@ export class DeviceService {
     }
 
     const status = this.ensureOnlineStatus(device);
+    if (status.lastRequestResult === 'timeout') {
+      if (status.mqttOnline || this.hasRecentData(device)) return 'yellow';
+      if (status.httpAuthed) return 'orange';
+      return 'red';
+    }
+
     if (this.hasRecentData(device)) {
       return 'green';
     }

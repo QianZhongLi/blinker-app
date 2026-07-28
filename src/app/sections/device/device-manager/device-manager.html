@@ -4,6 +4,9 @@
       <ion-back-button text=""></ion-back-button>
     </ion-buttons>
     <ion-title>{{'MENU.DEVICE_MANAGER' | translate}}</ion-title>
+    <ion-buttons slot="end">
+      <ion-button fill="clear" size="small" (click)="showAuthKeyList()">授权码</ion-button>
+    </ion-buttons>
   </ion-toolbar>
 </ion-header>
 <ion-content>

@@ -42,12 +42,13 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
   saving = false;
   isChanged = false;
   storageDialogOpen = false;
-  storageDialogTarget: 'local' | 'cloud' = 'cloud';
-  storageDialogApplyAllNumeric = false;
+  storageDialogTarget: 'local' | 'cloud' | 'both' = 'local';
+  storageDialogApplyLocalForSession = false;
   storageDialogRow: DeviceDataConfigRow | null = null;
 
   private deviceSub: Subscription;
   private baselineSignature = '';
+  private preferLocalStorageForThisEdit = false;
 
   constructor(
     private activatedRoute: ActivatedRoute,
@@ -113,16 +114,30 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
   }
 
   openStorageConfig(row: DeviceDataConfigRow) {
+    if (this.preferLocalStorageForThisEdit) {
+      row.storageTarget = 'local';
+      this.applyRowMode(row, 'storage');
+      this.updateFieldConfigText();
+      this.syncChangedState();
+      return;
+    }
+
     this.storageDialogRow = row;
-    this.storageDialogTarget = row.storageTarget || 'cloud';
-    this.storageDialogApplyAllNumeric = false;
+    this.storageDialogTarget = row.storageTarget || 'local';
+    this.storageDialogApplyLocalForSession = false;
     this.storageDialogOpen = true;
   }
 
   closeStorageDialog() {
     this.storageDialogOpen = false;
     this.storageDialogRow = null;
-    this.storageDialogApplyAllNumeric = false;
+    this.storageDialogApplyLocalForSession = false;
+  }
+
+  onStorageLocalForSessionChange() {
+    if (this.storageDialogApplyLocalForSession) {
+      this.storageDialogTarget = 'local';
+    }
   }
 
   confirmStorageDialog() {
@@ -131,13 +146,14 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
       return;
     }
 
-    const applyAll = this.storageDialogApplyAllNumeric && this.isNumericRow(this.storageDialogRow);
-    const targetRows = applyAll ? this.rows.filter(row => this.isNumericRow(row)) : [this.storageDialogRow];
+    this.storageDialogRow.storageTarget = this.storageDialogApplyLocalForSession
+      ? 'local'
+      : this.storageDialogTarget;
+    this.applyRowMode(this.storageDialogRow, 'storage');
 
-    targetRows.forEach(row => {
-      row.storageTarget = this.storageDialogTarget;
-      this.applyRowMode(row, 'storage');
-    });
+    if (this.storageDialogApplyLocalForSession) {
+      this.preferLocalStorageForThisEdit = true;
+    }
 
     this.updateFieldConfigText();
     this.syncChangedState();
@@ -258,7 +274,9 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
 
   getStorageTargetLabel(row: DeviceDataConfigRow) {
     if (row.mode !== 'storage') return '';
-    return row.storageTarget === 'local' ? '本地' : '云端';
+    if (row.storageTarget === 'cloud') return '云端';
+    if (row.storageTarget === 'both') return '双存';
+    return '本地';
   }
 
   isNumericRow(row: DeviceDataConfigRow) {
@@ -314,7 +332,7 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
     row.realtime = mode === 'realtime';
     row.storage = mode === 'storage';
     if (row.storage && !row.storageTarget) {
-      row.storageTarget = 'cloud';
+      row.storageTarget = 'local';
     }
   }
 

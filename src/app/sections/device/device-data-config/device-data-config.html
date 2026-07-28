@@ -209,7 +209,7 @@
   </div>
 
   <div class="hint-box">
-    <div>默认普速刷新；实时不入库；存储字段会写入云端 TLV 历史。</div>
+    <div>默认普速刷新；实时不入库；存储字段按本地、云端或双存写入 TLV 历史。</div>
     <div>保存后会同步当前频率限制到设备。</div>
   </div>
 
@@ -219,18 +219,24 @@
     <div class="dialog-subtitle">{{storageDialogRow?.label || storageDialogRow?.name}}</div>
     <div class="storage-target-tabs">
       <button type="button" [class.active]="storageDialogTarget === 'local'" (click)="storageDialogTarget = 'local'">
-        本地存储
+        <span>本地存储</span>
+        <small>便于导出</small>
       </button>
       <button type="button" [class.active]="storageDialogTarget === 'cloud'" (click)="storageDialogTarget = 'cloud'">
-        云端存储
+        <span>云端存储</span>
+        <small>便于查看不常开机的低功耗设备</small>
+      </button>
+      <button type="button" [class.active]="storageDialogTarget === 'both'" (click)="storageDialogTarget = 'both'">
+        <span>本地+云端</span>
+        <small>本地可导出，云端可画图</small>
       </button>
     </div>
     <div class="dialog-note">
-      本地存储免费写入 ESP32 flash；云端存储写入点灯云，后续接入专业版检测。
+      本地存储写入 ESP32/ESP8266 flash；云端存储写入点灯云，后续接入专业版检测。
     </div>
     <label class="dialog-checkbox" *ngIf="storageDialogRow && isNumericRow(storageDialogRow)">
-      <input type="checkbox" [(ngModel)]="storageDialogApplyAllNumeric">
-      <span>应用到全部数值数据</span>
+      <input type="checkbox" [(ngModel)]="storageDialogApplyLocalForSession" (change)="onStorageLocalForSessionChange()">
+      <span>后续全部存本地</span>
     </label>
     <div class="dialog-note warn" *ngIf="storageDialogRow && !isNumericRow(storageDialogRow)">
       当前字段不是数值类型，仅应用到当前字段。

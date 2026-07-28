@@ -346,7 +346,7 @@ ion-range {
 
 .storage-target-tabs {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   margin-top: 14px;
   overflow: hidden;
   border: 1px solid #389bee;
@@ -354,12 +354,25 @@ ion-range {
 }
 
 .storage-target-tabs button {
-  height: 36px;
+  min-height: 54px;
+  padding: 6px 4px;
   border: 0;
   border-right: 1px solid #389bee;
   background: #fff;
   color: #389bee;
   font-size: 13px;
+  line-height: 1.2;
+}
+
+.storage-target-tabs button span,
+.storage-target-tabs button small {
+  display: block;
+}
+
+.storage-target-tabs button small {
+  margin-top: 4px;
+  font-size: 11px;
+  white-space: normal;
 }
 
 .storage-target-tabs button:last-child {

@@ -30,6 +30,7 @@ import { parse as zipsonParse, stringify as zipsonStringify } from 'zipson';
 declare var mqtt;
 
 const DEBUG_MODE = false
+type DeviceQueryScope = 'home' | 'snapshot';
 
 @Injectable({
   providedIn: 'root'
@@ -256,6 +257,10 @@ export class DeviceService {
     return requestAt;
   }
 
+  private buildDeviceStateRequest(scope: DeviceQueryScope = 'snapshot') {
+    return scope === 'home' ? `{"get":"state"}` : `{"get":"snapshot"}`;
+  }
+
   private probeDeviceBeforeRecentDataExpires(device: any) {
     if (!device || device.config?.mode !== 'mqtt') {
       this.syncDeviceAvailability(device, true);
@@ -264,7 +269,7 @@ export class DeviceService {
 
     if (this.getBrokerConnected(device)) {
       this.beginDeviceDataRequest(device);
-      this.pubMessage(device, `{"get":"state"}`);
+      this.pubMessage(device, this.buildDeviceStateRequest('snapshot'));
       return;
     }
 
@@ -1254,7 +1259,7 @@ export class DeviceService {
 
 
   // 查询设备是否在线
-  queryDevice(device: BlinkerDevice) {
+  queryDevice(device: BlinkerDevice, scope: DeviceQueryScope = 'snapshot') {
     if (!device) return;
 
     if (device.config.mode == "mqtt" && this.brokerDataList.indexOf(device.config.broker) > -1) {
@@ -1264,12 +1269,13 @@ export class DeviceService {
         return;
       }
 
+      const request = this.buildDeviceStateRequest(scope);
       const requestAt = this.beginDeviceDataRequest(device);
-      this.pubMessage(device, `{"get":"state"}`);
+      this.pubMessage(device, request);
       setTimeout(() => {
         const status = this.ensureOnlineStatus(device);
         if (status.lastRequestAt === requestAt && status.lastRequestResult === 'pending' && (status.mqttOnline || !status.httpAuthed)) {
-          this.pubMessage(device, `{"get":"state"}`);
+          this.pubMessage(device, request);
         }
       }, 3000);
       return;
@@ -1287,11 +1293,11 @@ export class DeviceService {
       this.sendData(device, JSON.stringify({ "rt": realtimeKeys }));
   }
 
-  queryDevices() {
+  queryDevices(scope: DeviceQueryScope = 'home') {
     try {
       void this.refreshCloudStatusAll();
       for (let deviceName in this.deviceDataDict) {
-        this.queryDevice(this.deviceDataDict[deviceName]);
+        this.queryDevice(this.deviceDataDict[deviceName], scope);
       }
     } catch (error) {
       console.warn(error);

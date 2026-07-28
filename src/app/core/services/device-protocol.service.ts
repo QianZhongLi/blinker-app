@@ -100,7 +100,7 @@ export interface DeviceDataFieldPolicy {
   mode?: 'realtime' | 'normal' | 'storage';
   realtime?: boolean;
   storage?: boolean;
-  storageTarget?: 'local' | 'cloud';
+  storageTarget?: 'local' | 'cloud' | 'both';
 }
 
 export interface DeviceDataSchemaConfig {
@@ -129,7 +129,7 @@ export interface DeviceDataConfigRow {
   mode: 'realtime' | 'normal' | 'storage';
   realtime: boolean;
   storage: boolean;
-  storageTarget?: 'local' | 'cloud';
+  storageTarget?: 'local' | 'cloud' | 'both';
 }
 
 export interface DeviceSchemaDebugRow {
@@ -447,7 +447,7 @@ export class DeviceProtocolService {
       const realtime = mode === 'realtime';
       const storage = mode === 'storage';
       const property = schema?.properties?.find(item => this.getPropertyDisplayName(item) === row.name || item.name === row.name);
-      const storageTarget = this.normalizeStorageTarget(fieldPolicy.storageTarget) || 'cloud';
+      const storageTarget = this.normalizeStorageTarget(fieldPolicy.storageTarget) || 'local';
 
       return {
         ...row,
@@ -527,7 +527,7 @@ export class DeviceProtocolService {
         mode,
         realtime,
         storage: mode === 'storage',
-        storageTarget: mode === 'storage' ? (storageTarget || 'cloud') : undefined
+        storageTarget: mode === 'storage' ? (storageTarget || 'local') : undefined
       };
     });
 
@@ -563,7 +563,7 @@ export class DeviceProtocolService {
         mode,
         realtime,
         storage: mode === 'storage',
-        storageTarget: mode === 'storage' ? (this.normalizeStorageTarget(row.storageTarget) || 'cloud') : undefined
+        storageTarget: mode === 'storage' ? (this.normalizeStorageTarget(row.storageTarget) || 'local') : undefined
       };
     });
 
@@ -596,7 +596,7 @@ export class DeviceProtocolService {
     const fields = config.fields || {};
     const hasLocalStorage = Object.keys(fields).some(name => {
       const field = fields[name] || {};
-      return field.mode === 'storage' && field.storageTarget === 'local';
+      return field.mode === 'storage' && this.storageTargetIncludesLocal(field.storageTarget);
     });
 
     return {
@@ -860,10 +860,16 @@ export class DeviceProtocolService {
     return null;
   }
 
-  private normalizeStorageTarget(target: any): 'local' | 'cloud' | null {
+  private normalizeStorageTarget(target: any): 'local' | 'cloud' | 'both' | null {
     if (target === 'local' || target === 'flash' || target === 0) return 'local';
     if (target === 'cloud' || target === 'server' || target === 1) return 'cloud';
+    if (target === 'both' || target === 'local+cloud' || target === 'cloud+local' || target === 2) return 'both';
     return null;
+  }
+
+  private storageTargetIncludesLocal(target: any): boolean {
+    const normalized = this.normalizeStorageTarget(target);
+    return normalized === 'local' || normalized === 'both';
   }
 
   private readPolicyLabel(policy: any) {

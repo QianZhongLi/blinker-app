@@ -56,6 +56,7 @@ export class ViewHomePage {
   sortableMode = false;
 
   userDataLoader;
+  private lastHomeStateQueryAt = 0;
 
   constructor(
     private deviceService: DeviceService,
@@ -70,9 +71,15 @@ export class ViewHomePage {
     this.userDataLoader = this.dataService.userDataLoader.subscribe(state => {
       if (state) {
         this.loaded = true;
-        this.deviceService.queryDevices();
+        this.queryHomeDeviceStates();
       }
     })
+  }
+
+  ionViewDidEnter() {
+    if (this.loaded) {
+      this.queryHomeDeviceStates();
+    }
   }
 
   ngOnDestroy() {
@@ -85,6 +92,13 @@ export class ViewHomePage {
 
   goto(page) {
     this.router.navigate([page])
+  }
+
+  private queryHomeDeviceStates() {
+    const now = Date.now();
+    if (now - this.lastHomeStateQueryAt < 1000) return;
+    this.lastHomeStateQueryAt = now;
+    this.deviceService.queryDevices('home');
   }
 
   // 弹出视图模式菜单

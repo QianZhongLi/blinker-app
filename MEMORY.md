@@ -17,7 +17,8 @@ Read this before changing the PWA/APP code.
 - MQTT control packets such as schema/rate/alias stay as MQTT JSON control, not legacy TLV.
 - Alias control `c.t="a"` is cached separately as `device.data.tlvAlias`; do not overwrite `tlvControl`.
 - `tlvControl`, `tlvSchema`, `tlvAlias`, `tlvMeta`, and `onlineStatus` are metadata and should not appear as user data fields.
-- Data config local flash storage is carried in TLV control as `ls:{e,mb,mm}`. `storageTarget=local/flash` must not be treated as cloud timeseries storage.
+- Home/return-home bulk refresh uses light `{"get":"state"}`. Device control pages use `{"get":"snapshot"}` for full Layouter2 data.
+- Data config local flash storage is carried in TLV control as `ls:{e,mb,mm}`. `storageTarget=local/flash` must not be treated as cloud timeseries storage; `storageTarget=both` means local flash plus cloud TLV history.
 
 ## Layouter2 Rules
 

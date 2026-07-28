@@ -110,6 +110,7 @@ export class WidgetButtonComponent implements Layouter2Widget {
   }
 
   pressed = false;
+  private lastHammerTapAt = 0;
 
   @ViewChild("button", { read: ElementRef, static: true }) button: ElementRef;
 
@@ -155,6 +156,16 @@ export class WidgetButtonComponent implements Layouter2Widget {
   }
 
   tap(event) {
+    this.lastHammerTapAt = Date.now();
+    this.sendTapCommand();
+  }
+
+  click(event) {
+    if (Date.now() - this.lastHammerTapAt < 700) return;
+    this.sendTapCommand();
+  }
+
+  private sendTapCommand() {
     let data;
     if (this.mode == 0) {
       data = `{"${this.key}":"tap"}`;

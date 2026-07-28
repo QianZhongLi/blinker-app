@@ -6,7 +6,8 @@
   "scripts": {
     "ng": "ng",
     "start": "ionic cordova run android",
-    "build": "ng build",
+    "build": "npm run build:ng && node scripts/sync-www-to-dist.js",
+    "build:ng": "ng build",
     "ios": "ionic cordova build ios --configuration production --release",
     "android": "ionic cordova build android --configuration production --release",
     "test": "ng test",

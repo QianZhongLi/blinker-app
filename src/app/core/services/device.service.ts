@@ -115,6 +115,10 @@ export class DeviceService {
   private lastCloudStatusRefreshAt = 0;
   private dataRequestTimers = {};
   private recentDataTimers = {};
+  private readonly cloudMqttSendIntervalMs = 1000;
+  private readonly feedbackTimeoutMs = 5000;
+  private lastCloudMqttSentAt = {};
+  private pendingFeedbackTimers = {};
 
   private ensureOnlineStatus(device: any) {
     if (!device) {
@@ -217,8 +221,8 @@ export class DeviceService {
       clearTimeout(this.recentDataTimers[device.deviceName]);
     }
     this.recentDataTimers[device.deviceName] = setTimeout(() => {
-      this.syncDeviceAvailability(device, true);
-    }, this.recentDataWindowMs + 100);
+      this.probeDeviceBeforeRecentDataExpires(device);
+    }, Math.max(1000, this.recentDataWindowMs - this.dataRequestTimeoutMs));
 
     this.syncDeviceAvailability(device);
   }
@@ -239,12 +243,132 @@ export class DeviceService {
       const liveStatus = this.ensureOnlineStatus(device);
       if (liveStatus.lastRequestAt === requestAt && liveStatus.lastRequestResult === 'pending') {
         liveStatus.lastRequestResult = 'timeout';
-        this.syncDeviceAvailability(device, true);
+        void this.refreshCloudStatusAll(true)
+          .finally(() => this.syncDeviceAvailability(device, true));
       }
     }, this.dataRequestTimeoutMs);
 
     this.syncDeviceAvailability(device, true);
     return requestAt;
+  }
+
+  private probeDeviceBeforeRecentDataExpires(device: any) {
+    if (!device || device.config?.mode !== 'mqtt') {
+      this.syncDeviceAvailability(device, true);
+      return;
+    }
+
+    if (this.getBrokerConnected(device)) {
+      this.beginDeviceDataRequest(device);
+      this.pubMessage(device, `{"get":"state"}`);
+      return;
+    }
+
+    void this.refreshCloudStatusAll(true)
+      .finally(() => this.syncDeviceAvailability(device, true));
+  }
+
+  private scheduleQueuedMqttSend(device: any, deviceInLocal: boolean) {
+    const key = device?.deviceName;
+    if (!key) return;
+
+    if (deviceInLocal) {
+      if (typeof this.sendTimerList[key] != 'undefined') window.clearTimeout(this.sendTimerList[key]);
+      this.sendTimerList[key] = setTimeout(() => {
+        this.flushQueuedMqttSend(device);
+      }, 100);
+      return;
+    }
+
+    if (typeof this.sendTimerList[key] != 'undefined') return;
+
+    this.sendTimerList[key] = setTimeout(() => {
+      this.flushQueuedMqttSend(device);
+    }, this.cloudMqttSendIntervalMs);
+  }
+
+  private flushQueuedMqttSend(device: any) {
+    const key = device?.deviceName;
+    if (!key) return;
+
+    const data = this.fullMqttDateList[key];
+    this.fullMqttDateList[key] = '';
+    delete this.sendTimerList[key];
+    if (!data) return;
+
+    this.pubMessage(device, data);
+  }
+
+  private markCloudMqttPublished(device: any) {
+    const key = device?.deviceName;
+    if (!key) return;
+    this.lastCloudMqttSentAt[key] = Date.now();
+  }
+
+  private markCommandAwaitingFeedback(device: any, message: any) {
+    if (!device || !this.shouldTrackFeedback(message)) return;
+    const key = device.deviceName;
+    if (!key) return;
+
+    const feedbackKeys = this.extractFeedbackKeys(message);
+    if (feedbackKeys.length === 0) return;
+
+    const existing = this.pendingFeedbackTimers[key];
+    if (existing?.timer) {
+      clearTimeout(existing.timer);
+    }
+
+    const pendingKeys = Array.from(new Set([...(existing?.keys || []), ...feedbackKeys]));
+    const display = this.formatMonitorCommand(message);
+    const entry: any = {
+      keys: pendingKeys,
+      display
+    };
+    entry.timer = setTimeout(() => {
+      delete this.pendingFeedbackTimers[key];
+      const keyText = entry.keys?.length ? `(${entry.keys.join(',')}) ` : '';
+      this.send2debug(device, 'unknown', `[未反馈] ${keyText}${entry.display}`);
+    }, this.feedbackTimeoutMs);
+    this.pendingFeedbackTimers[key] = entry;
+  }
+
+  private clearCommandFeedback(device: any, data?: any) {
+    const key = device?.deviceName;
+    if (!key || !this.pendingFeedbackTimers[key]) return;
+
+    const entry = this.pendingFeedbackTimers[key];
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      clearTimeout(entry.timer);
+      delete this.pendingFeedbackTimers[key];
+      return;
+    }
+
+    const receivedKeys = Object.keys(data);
+    entry.keys = (entry.keys || []).filter((item: string) => receivedKeys.indexOf(item) < 0);
+    if (entry.keys.length === 0) {
+      clearTimeout(entry.timer);
+      delete this.pendingFeedbackTimers[key];
+    }
+  }
+
+  private shouldTrackFeedback(message: any) {
+    return this.extractFeedbackKeys(message).length > 0;
+  }
+
+  private extractFeedbackKeys(message: any): string[] {
+    let payload = message;
+    if (typeof message === 'string') {
+      try {
+        payload = JSON.parse(message);
+      } catch (error) {
+        return ['message'];
+      }
+    }
+
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return ['message'];
+    const keys = Object.keys(payload);
+    if (keys.length === 0) return [];
+    return keys.filter(key => key !== 'get' && key !== 'rt' && key !== 'tlv' && key !== 'c');
   }
 
   private getBrokerConnected(device: any) {
@@ -476,7 +600,7 @@ export class DeviceService {
       fromDevice: device.deviceName,
       data: payload.data
     };
-    this.processMessage(message);
+    this.processMessage(message, false);
   }
 
   private applyCachedProtocolPayload(device: BlinkerDevice, payload: DecodedIncomingPayload) {
@@ -679,7 +803,8 @@ export class DeviceService {
         if (typeof message == 'object')
           message = JSON.stringify(message)
         this.lanDeviceList[device.deviceName].client.send(message);
-        this.send2debug(device, 'send', message)
+        this.send2debug(device, 'send', `[手机发送] ${this.formatMonitorCommand(message)}`)
+        this.markCommandAwaitingFeedback(device, message);
         return;
       }
     }
@@ -696,9 +821,10 @@ export class DeviceService {
             hex: Uint8Array2hex(tlvPayload),
             sourceMessage: message
           });
-          this.send2debug(device, 'send', `[TLV HEX] ${Uint8Array2hex(tlvPayload)}`);
           broker.client.publish(broker.topic.send, tlvPayload, { qos: 0 })
-          this.send2debug(device, 'send', message);
+          this.markCloudMqttPublished(device);
+          this.send2debug(device, 'send', `[手机发送] ${this.formatMonitorCommand(message)}`);
+          this.markCommandAwaitingFeedback(device, message);
           return;
         }
 
@@ -719,7 +845,9 @@ export class DeviceService {
           payload: mqttJson
         });
         broker.client.publish(broker.topic.send, JSON.stringify(mqttJson), { qos: 0 })
-        this.send2debug(device, 'send', message);
+        this.markCloudMqttPublished(device);
+        this.send2debug(device, 'send', `[手机发送] ${this.formatMonitorCommand(message)}`);
+        this.markCommandAwaitingFeedback(device, message);
       })
       .catch(error => {
         console.error('mqtt payload encode error', error);
@@ -803,7 +931,7 @@ export class DeviceService {
   }
 
   // 灏嗘秷鎭垎鍙戝埌璁惧瀵瑰簲鐨勬湰鍦板瓨鍌ㄤ笂
-  processMessage(message) {
+  processMessage(message, writeDebug: boolean = true) {
     // window.clearTimeout(this.timer[message.fromDevice]);
     // console.log('灏嗘秷鎭垎鍙戝埌缁勪欢:' + message.fromDevice)
     // 濡傛灉璇romDevice锛屼笉鍦ㄧ幇鏈夎澶囧垪琛ㄤ腑锛屽垯鍙兘鏄垰娣诲姞鐨勬柊璁惧
@@ -815,7 +943,7 @@ export class DeviceService {
     }
     const targetDevice = this.deviceDataDict[deviceName2id(message.fromDevice)];
     if (!targetDevice) return;
-    this.message2Device(targetDevice, message.data);
+    this.message2Device(targetDevice, message.data, writeDebug);
   }
 
   private isDeviceActivityPayload(data: any) {
@@ -851,7 +979,7 @@ export class DeviceService {
     device.subject?.next({ key: 'loaded' });
   }
 
-  message2Device(device: BlinkerDevice, data) {
+  message2Device(device: BlinkerDevice, data, writeDebug: boolean = true) {
     if (!device) return;
     if (this.isProtocolErrorPayload(data)) {
       this.handleProtocolErrorPayload(device, data.error);
@@ -860,6 +988,7 @@ export class DeviceService {
 
     const countsAsActivity = this.isDeviceActivityPayload(data);
     if (countsAsActivity) {
+      this.clearCommandFeedback(device, data);
       this.trackDeviceDataReceived(device);
     }
     // 杩欐槸瀵规病鏈夋帴鏀跺埌蹇冭烦鍖呯殑琛ユ晳鏂瑰紡锛屽鏋滄帴鏀跺埌鏁版嵁锛屽垯灏嗚澶囪缃负鍦ㄧ嚎鎴栧凡杩炴帴
@@ -874,7 +1003,7 @@ export class DeviceService {
       device.data['enable'] = true
     }
     if (typeof (data) == 'string' || typeof (data) == "number" || typeof (data) == "boolean") {
-      this.send2debug(device, 'unknown', data.toString())
+      if (writeDebug) this.send2debug(device, 'unknown', `[设备反馈] ${data.toString()}`)
       if (countsAsActivity) {
         this.syncDeviceAvailability(device, true);
       }
@@ -908,7 +1037,7 @@ export class DeviceService {
     }
 
     // 鏄剧ず鍒癲egbug绐楀彛
-    this.send2debug(device, 'receive', JSON.stringify(data))
+    if (writeDebug) this.send2debug(device, 'receive', `[设备反馈] ${this.formatMonitorPayload(data)}`)
     device.subject.next({ key: 'loaded' });
   }
 
@@ -997,11 +1126,11 @@ export class DeviceService {
   // 查询设备是否在线
   queryDevice(device: BlinkerDevice) {
     if (!device) return;
-    void this.refreshCloudStatusAll();
 
     if (device.config.mode == "mqtt" && this.brokerDataList.indexOf(device.config.broker) > -1) {
       if (!this.getBrokerConnected(device)) {
-        this.syncDeviceAvailability(device, true);
+        void this.refreshCloudStatusAll(true)
+          .finally(() => this.syncDeviceAvailability(device, true));
         return;
       }
 
@@ -1104,17 +1233,12 @@ export class DeviceService {
         let ob = this.fullMqttDateList[device.deviceName] == '' ? {} : JSON.parse(this.fullMqttDateList[device.deviceName]);
         let ob2 = JSON.parse(data)
         this.fullMqttDateList[device.deviceName] = JSON.stringify(Object.assign(ob, ob2))
-        if (typeof this.sendTimerList[device.deviceName] != 'undefined') window.clearTimeout(this.sendTimerList[device.deviceName]);
         let deviceInLocal = false;
         if (this.islocalDevice(device)) {
           if (this.lanDeviceList[device.deviceName].state == 'connected')
             deviceInLocal = true
         }
-        this.sendTimerList[device.deviceName] = setTimeout(() => {
-          this.pubMessage(device, this.fullMqttDateList[device.deviceName]);
-          this.fullMqttDateList[device.deviceName] = '';
-          delete this.sendTimerList[device.deviceName];
-        }, deviceInLocal ? 100 : 300)
+        this.scheduleQueuedMqttSend(device, deviceInLocal);
       } else {
         this.pubMessage(device, data);
       }
@@ -1272,18 +1396,65 @@ export class DeviceService {
     }
 
     if (payload.protocol === 'tlv') {
-      this.send2debug(device, direction, JSON.stringify(payload.data));
+      const label = direction === 'send' ? '[手机发送]' : '[设备反馈]';
+      this.send2debug(device, direction, `${label} ${this.formatMonitorPayload(payload.data)}`);
       return;
     }
-
-    if (!DEBUG_MODE) return;
 
     if (typeof payload.raw === 'string') {
-      this.send2debug(device, direction, payload.raw);
+      const label = direction === 'send' ? '[手机发送]' : '[设备反馈]';
+      this.send2debug(device, direction, `${label} ${payload.raw}`);
       return;
     }
 
-    this.send2debug(device, direction, JSON.stringify(payload.data, null, 2));
+    const label = direction === 'send' ? '[手机发送]' : '[设备反馈]';
+    this.send2debug(device, direction, `${label} ${this.formatMonitorPayload(payload.data)}`);
+  }
+
+  private formatMonitorCommand(message: any) {
+    if (typeof message === 'string') return message.trim();
+    try {
+      return JSON.stringify(message);
+    } catch (error) {
+      return String(message);
+    }
+  }
+
+  private formatMonitorPayload(data: any) {
+    try {
+      return JSON.stringify(this.compactMonitorPayload(data));
+    } catch (error) {
+      return String(data);
+    }
+  }
+
+  private compactMonitorPayload(value: any): any {
+    if (Array.isArray(value)) {
+      return value.map(item => this.compactMonitorPayload(item));
+    }
+
+    if (!value || typeof value !== 'object' || value instanceof Uint8Array) {
+      return value;
+    }
+
+    const keys = Object.keys(value);
+    if (keys.length === 1 && this.isPrimaryMonitorProp(keys[0])) {
+      return value[keys[0]];
+    }
+
+    const compacted = {};
+    keys.forEach(key => {
+      compacted[key] = this.compactMonitorPayload(value[key]);
+    });
+    return compacted;
+  }
+
+  private isPrimaryMonitorProp(key: string) {
+    return key === 'swi'
+      || key === 'switch'
+      || key === 'val'
+      || key === 'value'
+      || key === 'tex';
   }
 
   //saveDeviceConfig鍚庨渶瑕佽皟鐢╨oadConifg鏇存柊鏈湴鐨刢onfig

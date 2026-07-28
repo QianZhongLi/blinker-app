@@ -25,15 +25,45 @@
 
     i {
         font-size: 16px;
-        margin-left: 32px;
+        margin-left: 18px;
+        cursor: pointer;
+        opacity: 0.72;
+        touch-action: manipulation;
+    }
+
+    i.active,
+    .monitor-tool.active {
+        opacity: 1;
+        color: #fff;
+    }
+
+    .monitor-tool {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 18px;
+        height: 18px;
+        padding: 0;
+        margin-left: 18px;
+        border: 0;
+        background: transparent;
+        color: #fff;
+        font-size: 12px;
+        line-height: 18px;
+        opacity: 0.45;
+        cursor: pointer;
+        touch-action: manipulation;
     }
 }
 
 .display {
     flex-grow: 1;
-    overflow-y: scroll;
+    overflow-y: auto;
     overflow-x: hidden;
     position: relative;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
 
     .textzone {
         font-size: 12px;
@@ -48,6 +78,17 @@
 
         .senddata {
             color: #389BEE;
+        }
+
+        ::ng-deep .debug-ts {
+            color: #9a9a9a;
+            font-family: Consolas, Monaco, monospace;
+        }
+    }
+
+    &.hide-timestamp {
+        ::ng-deep .debug-ts {
+            display: none;
         }
     }
 }

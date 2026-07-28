@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { Platform } from '@ionic/angular';
 import { Zeroconf } from '@awesome-cordova-plugins/zeroconf/ngx';
 import { BLE } from '@awesome-cordova-plugins/ble/ngx';
-import { deviceName2id } from '../functions/func';
+import { deviceName2id, isJson } from '../functions/func';
 import { DataService } from './data.service';
 import { HttpClient } from '@angular/common/http';
 import { API } from 'src/app/configs/api.config';
@@ -70,6 +70,12 @@ export class DeviceService {
   userUrl: string;
 
   newDeviceSubject = new Subject;
+  private readonly cloudMqttSendIntervalMs = 1000;
+  private readonly feedbackTimeoutMs = 5000;
+  private queuedMqttDataList = {};
+  private queuedMqttTimerList = {};
+  private lastCloudMqttSentAt = {};
+  private pendingFeedbackTimers = {};
 
   constructor(
     private http: HttpClient,
@@ -86,6 +92,99 @@ export class DeviceService {
     private deviceProtocolService: DeviceProtocolService,
     private storage: Storage
   ) { }
+
+  private scheduleQueuedMqttSend(device: any) {
+    const key = device?.deviceName;
+    if (!key || typeof this.queuedMqttTimerList[key] != 'undefined') return;
+
+    this.queuedMqttTimerList[key] = setTimeout(() => {
+      this.flushQueuedMqttSend(device);
+    }, this.cloudMqttSendIntervalMs);
+  }
+
+  private flushQueuedMqttSend(device: any) {
+    const key = device?.deviceName;
+    if (!key) return;
+
+    const data = this.queuedMqttDataList[key];
+    this.queuedMqttDataList[key] = '';
+    delete this.queuedMqttTimerList[key];
+    if (!data) return;
+
+    this.publishMessageNow(device, data);
+  }
+
+  private markCloudMqttPublished(device: any) {
+    const key = device?.deviceName;
+    if (!key) return;
+    this.lastCloudMqttSentAt[key] = Date.now();
+  }
+
+  private markCommandAwaitingFeedback(device: any, message: any) {
+    if (!device || !this.shouldTrackFeedback(message)) return;
+    const key = device.deviceName;
+    if (!key) return;
+
+    const feedbackKeys = this.extractFeedbackKeys(message);
+    if (feedbackKeys.length === 0) return;
+
+    const existing = this.pendingFeedbackTimers[key];
+    if (existing?.timer) {
+      clearTimeout(existing.timer);
+    }
+
+    const pendingKeys = Array.from(new Set([...(existing?.keys || []), ...feedbackKeys]));
+    const display = this.formatMonitorCommand(message);
+    const entry: any = {
+      keys: pendingKeys,
+      display
+    };
+    entry.timer = setTimeout(() => {
+      delete this.pendingFeedbackTimers[key];
+      const keyText = entry.keys?.length ? `(${entry.keys.join(',')}) ` : '';
+      this.send2debug(device, 'unknown', `[未反馈] ${keyText}${entry.display}`);
+    }, this.feedbackTimeoutMs);
+    this.pendingFeedbackTimers[key] = entry;
+  }
+
+  private clearCommandFeedback(device: any, data?: any) {
+    const key = device?.deviceName;
+    if (!key || !this.pendingFeedbackTimers[key]) return;
+
+    const entry = this.pendingFeedbackTimers[key];
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      clearTimeout(entry.timer);
+      delete this.pendingFeedbackTimers[key];
+      return;
+    }
+
+    const receivedKeys = Object.keys(data);
+    entry.keys = (entry.keys || []).filter((item: string) => receivedKeys.indexOf(item) < 0);
+    if (entry.keys.length === 0) {
+      clearTimeout(entry.timer);
+      delete this.pendingFeedbackTimers[key];
+    }
+  }
+
+  private shouldTrackFeedback(message: any) {
+    return this.extractFeedbackKeys(message).length > 0;
+  }
+
+  private extractFeedbackKeys(message: any): string[] {
+    let payload = message;
+    if (typeof message === 'string') {
+      try {
+        payload = JSON.parse(message);
+      } catch (error) {
+        return ['message'];
+      }
+    }
+
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return ['message'];
+    const keys = Object.keys(payload);
+    if (keys.length === 0) return [];
+    return keys.filter(key => key !== 'get' && key !== 'rt' && key !== 'tlv' && key !== 'c');
+  }
 
   init() {
     this.dataService.initCompleted.subscribe(loaded => {
@@ -169,6 +268,20 @@ export class DeviceService {
   }
 
   sendData(device, message) {
+    if (device?.config?.mode == 'mqtt' && isJson(message)) {
+      const key = device.deviceName;
+      if (typeof this.queuedMqttDataList[key] == 'undefined') this.queuedMqttDataList[key] = '';
+      const previous = this.queuedMqttDataList[key] == '' ? {} : JSON.parse(this.queuedMqttDataList[key]);
+      const next = JSON.parse(message);
+      this.queuedMqttDataList[key] = JSON.stringify(Object.assign(previous, next));
+      this.scheduleQueuedMqttSend(device);
+      return;
+    }
+
+    this.publishMessageNow(device, message);
+  }
+
+  private publishMessageNow(device, message) {
     if (typeof device?.config?.broker == 'undefined') return;
     const broker: BlinkerBroker = this.brokerDataDict[device.config.broker];
     if (typeof broker == 'undefined' || !broker.client) return;
@@ -177,8 +290,10 @@ export class DeviceService {
       .then(tlvPayload => {
         if (tlvPayload && broker.topic && broker.topic.send) {
           console.log('mqtt send tlv:', tlvPayload);
-          this.send2debug(device, 'send', `[TLV HEX] ${this.bytesToHex(tlvPayload)}`);
           broker.client.publish(broker.topic.send, tlvPayload, { qos: 0 });
+          this.markCloudMqttPublished(device);
+          this.send2debug(device, 'send', `[手机发送] ${this.formatMonitorCommand(message)}`);
+          this.markCommandAwaitingFeedback(device, message);
           return;
         }
 
@@ -199,10 +314,11 @@ export class DeviceService {
         if (JSON.stringify(mqttJson.data) != '{"get":"state"}')
           console.log(`mqtt send:\n${JSON.stringify(mqttJson)}`);
 
-        this.send2debug(device, 'send', JSON.stringify(mqttJson));
-
         if (broker.topic && broker.topic.send) {
           broker.client.publish(broker.topic.send, JSON.stringify(mqttJson), { qos: 0 });
+          this.markCloudMqttPublished(device);
+          this.send2debug(device, 'send', `[手机发送] ${this.formatMonitorCommand(message)}`);
+          this.markCommandAwaitingFeedback(device, message);
         }
       })
       .catch(error => {
@@ -229,6 +345,9 @@ export class DeviceService {
 
     const nextData = payload.data;
     const countsAsActivity = this.isDeviceActivityPayload(nextData);
+    if (countsAsActivity) {
+      this.clearCommandFeedback(device, nextData);
+    }
     if (JSON.stringify(nextData) == '{"message":"Registration successful"}') {
       this.newDeviceSubject.next(device.id || deviceName2id(device.deviceName));
       return;
@@ -345,21 +464,70 @@ export class DeviceService {
     }
 
     if (payload.protocol === 'tlv') {
-      this.send2debug(device, direction, JSON.stringify(payload.data));
+      const label = direction === 'send' ? '[手机发送]' : '[设备反馈]';
+      this.send2debug(device, direction, `${label} ${this.formatMonitorPayload(payload.data)}`);
       return;
     }
 
     if (typeof payload.raw === 'string') {
-      this.send2debug(device, direction, payload.raw);
+      const label = direction === 'send' ? '[手机发送]' : '[设备反馈]';
+      this.send2debug(device, direction, `${label} ${payload.raw}`);
       return;
     }
 
-    this.send2debug(device, direction, JSON.stringify(payload.data, null, 2));
+    const label = direction === 'send' ? '[手机发送]' : '[设备反馈]';
+    this.send2debug(device, direction, `${label} ${this.formatMonitorPayload(payload.data)}`);
   }
 
   private send2debug(device, type, data) {
     if (this.debugService.enable)
       this.debugService.update({ deviceName: device.deviceName, type: type, data: data });
+  }
+
+  private formatMonitorCommand(message: any) {
+    if (typeof message === 'string') return message.trim();
+    try {
+      return JSON.stringify(message);
+    } catch (error) {
+      return String(message);
+    }
+  }
+
+  private formatMonitorPayload(data: any) {
+    try {
+      return JSON.stringify(this.compactMonitorPayload(data));
+    } catch (error) {
+      return String(data);
+    }
+  }
+
+  private compactMonitorPayload(value: any): any {
+    if (Array.isArray(value)) {
+      return value.map(item => this.compactMonitorPayload(item));
+    }
+
+    if (!value || typeof value !== 'object' || value instanceof Uint8Array) {
+      return value;
+    }
+
+    const keys = Object.keys(value);
+    if (keys.length === 1 && this.isPrimaryMonitorProp(keys[0])) {
+      return value[keys[0]];
+    }
+
+    const compacted = {};
+    keys.forEach(key => {
+      compacted[key] = this.compactMonitorPayload(value[key]);
+    });
+    return compacted;
+  }
+
+  private isPrimaryMonitorProp(key: string) {
+    return key === 'swi'
+      || key === 'switch'
+      || key === 'val'
+      || key === 'value'
+      || key === 'tex';
   }
 
   private bytesToHex(bytes: Uint8Array) {

@@ -6,6 +6,8 @@ Read this before changing the PWA/APP code.
 
 - Active APP: `6APP/blinker-pwa-fixed-v2.0-final/blinker-app-master`
 - Local PWA entry after `start-all.py`: `http://localhost:8080`
+- `8080` serves the outer directory `6APP/blinker-pwa-fixed-v2.0-final/dist`, while Angular builds into `blinker-app-master/www`.
+- `npm run build` is wired to run `ng build` and then `scripts/sync-www-to-dist.js`; do not stop after `ng build` when the user is testing through `8080`.
 - Refreshing `/view/home` and `/device/...` should return the SPA shell, not 404.
 
 ## Protocol Rules
@@ -25,6 +27,8 @@ Read this before changing the PWA/APP code.
   - `{"s1":{"val":30}}`
   - `{"t1":{"tex":"hello"}}`
 - APP button semantics: APP sends the intended next state, then device feedback decides the visual state.
+- Cloud MQTT button/control sends use a fixed 1 second merge window: after the first operation, collect all top-level keys for 1 second, publish one packet, then start a new 1 second window only if new operations arrive.
+- Local websocket control remains a short 100ms merge window for LAN responsiveness.
 - Default auto component rules: `bool -> button`, `bytes -> number`, slider key prefix is `s`.
 
 ## Testing
@@ -42,5 +46,7 @@ Angular 12/webpack on Node 20 needs legacy OpenSSL for full builds:
 ```powershell
 $env:NODE_OPTIONS='--openssl-legacy-provider'; npm run build
 ```
+
+This also syncs `www` to the outer `dist` served by `http://localhost:8080`.
 
 Avoid unnecessary elevated permission prompts. Use workspace-local commands and existing scripts first.

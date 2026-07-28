@@ -24,21 +24,31 @@ export class WidgetDebugComponent implements Layouter2Widget {
     return this.debugService.dataList[this.device.deviceName]
   }
 
+  get autoScroll() {
+    return this.debugService.autoScroll;
+  }
+
+  get showTimestamp() {
+    return this.debugService.showTimestamp;
+  }
+
   @ViewChild("scrollContainer", { read: ElementRef, static: true }) scrollContainer: ElementRef;
 
   constructor(
     public changeDetectorRef: ChangeDetectorRef,
     public renderer: Renderer2,
-    private debugService: DebugService,
+    public debugService: DebugService,
     private modalCtrl: ModalController,
     private deviceService: DeviceService
   ) { }
 
   ngAfterViewInit() {
     this.debugServiceSubject = this.debugService.state.subscribe(() => {
-      setTimeout(() => {
-        this.scrollToBottom();
-      }, 50);
+      if (this.autoScroll) {
+        setTimeout(() => {
+          this.scrollToBottom();
+        }, 50);
+      }
     })
   }
 
@@ -50,12 +60,56 @@ export class WidgetDebugComponent implements Layouter2Widget {
     this.scrollContainer.nativeElement.scrollTop = this.scrollContainer.nativeElement.scrollHeight;
   }
 
-  sync() {
+  sync(event?: Event) {
+    event?.stopPropagation();
     this.deviceService.sendData(this.device, `{"get":"state"}`);
   }
 
-  clear() {
+  clear(event?: Event) {
+    event?.stopPropagation();
     this.debugService.clean(this.device);
+  }
+
+  toggleAutoScroll(event?: Event) {
+    event?.stopPropagation();
+    this.debugService.setAutoScroll(!this.autoScroll);
+    if (this.autoScroll) {
+      setTimeout(() => this.scrollToBottom(), 0);
+    }
+  }
+
+  toggleTimestamp(event?: Event) {
+    event?.stopPropagation();
+    this.debugService.setShowTimestamp(!this.showTimestamp);
+  }
+
+  onScroll() {
+    const element = this.scrollContainer.nativeElement;
+    if (this.isNearBottom(element)) {
+      this.debugService.setAutoScroll(true);
+    } else if (this.autoScroll) {
+      this.debugService.setAutoScroll(false);
+    }
+  }
+
+  onWheel(event: WheelEvent) {
+    const element = this.scrollContainer.nativeElement;
+    if (element.scrollHeight <= element.clientHeight) return;
+
+    const before = element.scrollTop;
+    element.scrollTop += event.deltaY;
+    if (element.scrollTop != before) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
+
+  stopScrollEvent(event: Event) {
+    event.stopPropagation();
+  }
+
+  private isNearBottom(element: HTMLElement): boolean {
+    return element.scrollHeight - element.scrollTop - element.clientHeight < 12;
   }
 
   async openDebugModal(event?: Event) {
@@ -72,7 +126,7 @@ export class WidgetDebugComponent implements Layouter2Widget {
 
   async copy(event?: Event) {
     event?.stopPropagation();
-    const text = this.debugService.getPlainText(this.device);
+    const text = this.debugService.getPlainText(this.device, this.showTimestamp);
     if (!text) return;
 
     try {

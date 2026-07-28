@@ -25,6 +25,14 @@ export class DebugComponent {
     return this.debugService.dataList[this.device.deviceName]
   }
 
+  get autoScroll() {
+    return this.debugService.autoScroll;
+  }
+
+  get showTimestamp() {
+    return this.debugService.showTimestamp;
+  }
+
   get switch() {
     if (typeof this.device == 'undefined')
       return
@@ -42,16 +50,18 @@ export class DebugComponent {
     public changeDetectorRef: ChangeDetectorRef,
     public renderer: Renderer2,
     public modalCtrl: ModalController,
-    private debugService: DebugService,
+    public debugService: DebugService,
     private deviceService: DeviceService
   ) { }
 
   ngAfterViewInit() {
     this.listenKeyboard();
     this.debugServiceSubject = this.debugService.state.subscribe(() => {
-      setTimeout(() => {
-        this.scrollToBottom();
-      }, 10);
+      if (this.autoScroll) {
+        setTimeout(() => {
+          this.scrollToBottom();
+        }, 10);
+      }
     })
     setTimeout(() => {
       this.myInput.nativeElement.focus();
@@ -67,16 +77,61 @@ export class DebugComponent {
     this.scrollContainer.nativeElement.scrollTop = this.scrollContainer.nativeElement.scrollHeight;
   }
 
-  clear() {
+  clear(event?: Event) {
+    event?.stopPropagation();
     this.debugService.clean(this.device)
   }
 
-  close() {
+  close(event?: Event) {
+    event?.stopPropagation();
     this.modalCtrl.dismiss();
   }
 
-  async copy() {
-    const text = this.debugService.getPlainText(this.device);
+  toggleAutoScroll(event?: Event) {
+    event?.stopPropagation();
+    this.debugService.setAutoScroll(!this.autoScroll);
+    if (this.autoScroll) {
+      setTimeout(() => this.scrollToBottom(), 0);
+    }
+  }
+
+  toggleTimestamp(event?: Event) {
+    event?.stopPropagation();
+    this.debugService.setShowTimestamp(!this.showTimestamp);
+  }
+
+  onScroll() {
+    const element = this.scrollContainer.nativeElement;
+    if (this.isNearBottom(element)) {
+      this.debugService.setAutoScroll(true);
+    } else if (this.autoScroll) {
+      this.debugService.setAutoScroll(false);
+    }
+  }
+
+  onWheel(event: WheelEvent) {
+    const element = this.scrollContainer.nativeElement;
+    if (element.scrollHeight <= element.clientHeight) return;
+
+    const before = element.scrollTop;
+    element.scrollTop += event.deltaY;
+    if (element.scrollTop != before) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
+
+  stopScrollEvent(event: Event) {
+    event.stopPropagation();
+  }
+
+  private isNearBottom(element: HTMLElement): boolean {
+    return element.scrollHeight - element.scrollTop - element.clientHeight < 12;
+  }
+
+  async copy(event?: Event) {
+    event?.stopPropagation();
+    const text = this.debugService.getPlainText(this.device, this.showTimestamp);
     if (!text) return;
 
     try {

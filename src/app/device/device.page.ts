@@ -220,7 +220,7 @@ export class DevicePage implements OnInit {
 
     this.heartbeatTimer = window.setInterval(() => {
       this.deviceService.queryDevice(this.device);
-    }, this.device.config.mode == 'mqtt' ? 59001 : 29001)
+    }, this.device.config.mode == 'mqtt' ? 30000 : 29001)
   }
 
   disconnectDevice() {

@@ -1,4 +1,10 @@
-<div class="bar">
+<div class="bar"
+     [class.dragging]="draggingList"
+     (wheel)="onBarWheel($event)"
+     (mousedown)="onBarMouseDown($event)"
+     (mousemove)="onBarMouseMove($event)"
+     (mouseup)="onBarMouseUp()"
+     (mouseleave)="onBarMouseUp()">
   <div class="btns">
     <ng-container *ngFor="let button of widgetList;index as i">
       <div class="btn" [ngClass]="{'begin':i==0,'end':i==widgetList.length-1}">

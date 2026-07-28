@@ -3,7 +3,16 @@ $barpadding:5px;
     background-color: #F8F8F8;
     border-top: 1px solid #DCDCDC;
     overflow-x: scroll;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    cursor: grab;
+    user-select: none;
     width: 100vw;
+}
+
+.bar.dragging {
+    cursor: grabbing;
 }
 
 .btns {
@@ -12,6 +21,8 @@ $barpadding:5px;
     flex-direction: row;
     justify-content: flex-start;
     padding-top: 5px;
+    min-width: 100%;
+    width: max-content;
     .btn.begin {
         padding-left: 5px;
     }

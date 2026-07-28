@@ -31,6 +31,7 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
   appSchemaRows: DeviceSchemaDebugRow[] = [];
   appControlRows: DeviceControlDebugRow[] = [];
   diffRows: DeviceSchemaDiffRow[] = [];
+  localHistoryText = '本地 TLV 历史尚未拉取。';
   intervalConfig: DeviceDataIntervalConfig = {
     storageSec: 60,
     normalSec: 1,
@@ -40,6 +41,7 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
   };
   rows: DeviceDataConfigRow[] = [];
   saving = false;
+  pullingLocalHistory = false;
   isChanged = false;
   storageDialogOpen = false;
   storageDialogTarget: 'local' | 'cloud' | 'both' = 'local';
@@ -266,6 +268,25 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
     this.copyText(this.fieldConfigText);
   }
 
+  copyLocalHistory() {
+    this.copyText(this.localHistoryText);
+  }
+
+  async pullLocalHistory() {
+    if (!this.device || this.pullingLocalHistory) return;
+    this.pullingLocalHistory = true;
+    try {
+      const success = await this.deviceService.requestLocalTlvHistory(this.device, 256);
+      this.refreshView(false);
+      this.noticeService.showToast(success ? '本地存储已拉取' : '本地存储暂未返回');
+    } catch (error) {
+      console.warn('pull local history failed', error);
+      this.noticeService.showToast('本地存储暂未返回');
+    } finally {
+      this.pullingLocalHistory = false;
+    }
+  }
+
   getRowModeLabel(row: DeviceDataConfigRow) {
     if (row.mode === 'realtime') return '实时';
     if (row.mode === 'storage') return '存储';
@@ -319,6 +340,7 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
     this.appSchemaRows = snapshot.appSchemaRows;
     this.appControlRows = snapshot.appControlRows;
     this.diffRows = snapshot.diffRows;
+    this.localHistoryText = this.deviceProtocolService.buildLocalHistorySummary(this.device);
     this.rows = nextRows;
     this.updateFieldConfigText();
 

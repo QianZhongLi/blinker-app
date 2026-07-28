@@ -35,6 +35,12 @@ function includesSequence(payload: Uint8Array, sequence: number[]): boolean {
   return false;
 }
 
+function bytesToHex(payload: Uint8Array): string {
+  return Array.from(payload)
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 async function main() {
   installBrowserStubs();
 
@@ -153,6 +159,53 @@ async function main() {
   assert.deepStrictEqual(decoded?.data.t1, { tex: 'hello' });
   assert.deepStrictEqual(decoded?.data.rgb1, [36, 255, 66, 246]);
   assert.deepStrictEqual(decoded?.data.joy1, [128, 64]);
+
+  const localHistoryBegin = await service.decodeIncomingMessage(device, JSON.stringify({
+    fromDevice: 'TEST_DEVICE',
+    data: {
+      c: {
+        t: 'lh',
+        cmd: 'stat',
+        rid: 'r1',
+        phase: 'begin',
+        records: 1,
+        used: 64
+      }
+    }
+  }));
+  assert.strictEqual(localHistoryBegin?.control, true, 'local history stat should be treated as MQTT control');
+  assert.strictEqual(localHistoryBegin?.sourceDeviceName, 'TEST_DEVICE', 'local history source should use fromDevice');
+
+  await service.decodeIncomingMessage(device, JSON.stringify({
+    fromDevice: 'TEST_DEVICE',
+    data: {
+      c: {
+        t: 'lh',
+        cmd: 'record',
+        rid: 'r1',
+        seq: 1,
+        tsSec: 1785000000,
+        m: 1,
+        sid: 9,
+        hex: bytesToHex(incoming)
+      }
+    }
+  }));
+  await service.decodeIncomingMessage(device, JSON.stringify({
+    fromDevice: 'TEST_DEVICE',
+    data: {
+      c: {
+        t: 'lh',
+        cmd: 'done',
+        rid: 'r1',
+        count: 1,
+        skipped: 0
+      }
+    }
+  }));
+  assert.strictEqual(device.data.localTlvHistory.records.length, 1, 'local history record should be cached');
+  const localPoints = service.decodeLocalHistoryRecords(device, 's1');
+  assert.deepStrictEqual(localPoints, [{ date: 1785000000, value: 42 }], 'local TLV history should decode to chart points');
 
   const boolPackDevice: any = {
     deviceName: 'BOOL_PACK_DEVICE',

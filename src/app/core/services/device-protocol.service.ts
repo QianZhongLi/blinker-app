@@ -136,6 +136,15 @@ export interface DeviceDataConfigRow {
   storageTarget?: 'local' | 'cloud' | 'both';
 }
 
+export interface DeviceLocalTlvHistoryRecord {
+  timestamp?: number | string;
+  tsSec?: number;
+  mode?: number;
+  schemaId?: number;
+  payloadHex?: string;
+  seq?: number;
+}
+
 export interface DeviceSchemaDebugRow {
   id: string;
   key: string;
@@ -269,7 +278,7 @@ export class DeviceProtocolService {
           raw: parsed,
           message: parsed,
           control: true,
-          sourceDeviceName: schema?.deviceId || this.getDeviceName(device),
+          sourceDeviceName: typeof parsed?.fromDevice === 'string' ? parsed.fromDevice : (schema?.deviceId || this.getDeviceName(device)),
           schema,
           schemaId: this.readNumber(parsed?.tlv?.schemaId ?? schema?.schemaId) ?? undefined,
           mode: this.readNumber(parsed?.tlv?.mode) ?? undefined,
@@ -349,6 +358,7 @@ export class DeviceProtocolService {
   }
 
   private isMqttControlMessage(parsed: any): boolean {
+    const compactControl = this.extractCompactControl(parsed);
     return !!(
       parsed
       && typeof parsed === 'object'
@@ -357,12 +367,13 @@ export class DeviceProtocolService {
         (parsed.tlv && typeof parsed.tlv === 'object')
         || (parsed.tlvSchema && typeof parsed.tlvSchema === 'object')
         || (parsed.schema && typeof parsed.schema === 'object')
-        || (parsed.c && typeof parsed.c === 'object')
+        || !!compactControl
       )
     );
   }
 
   private isOutgoingMqttControlMessage(parsed: any): boolean {
+    const compactControl = this.extractCompactControl(parsed);
     return !!(
       parsed
       && typeof parsed === 'object'
@@ -371,14 +382,25 @@ export class DeviceProtocolService {
         (parsed.tlv && typeof parsed.tlv === 'object')
         || (parsed.tlvSchema && typeof parsed.tlvSchema === 'object')
         || (parsed.schema && typeof parsed.schema === 'object')
-        || (parsed.c && typeof parsed.c === 'object')
+        || !!compactControl
       )
     );
   }
 
+  private extractCompactControl(parsed: any) {
+    if (parsed?.c && typeof parsed.c === 'object' && !Array.isArray(parsed.c)) {
+      return parsed.c;
+    }
+    if (parsed?.data?.c && typeof parsed.data.c === 'object' && !Array.isArray(parsed.data.c)) {
+      return parsed.data.c;
+    }
+    return null;
+  }
+
   private extractSchemaFromControl(parsed: any): DeviceSchema | null {
-    const compactSchema = parsed?.c && typeof parsed.c === 'object' && (parsed.c.t === 's' || parsed.c.t === 'schema' || parsed.c.t === 'tlvSchema')
-      ? parsed.c
+    const compactControl = this.extractCompactControl(parsed);
+    const compactSchema = compactControl && (compactControl.t === 's' || compactControl.t === 'schema' || compactControl.t === 'tlvSchema')
+      ? compactControl
       : null;
     const schemaNode = parsed?.tlv?.schema || parsed?.tlvSchema || parsed?.schema || compactSchema;
     return this.normalizeSchema(schemaNode);
@@ -387,15 +409,18 @@ export class DeviceProtocolService {
   private applyMqttControlToDevice(device: BlinkerDevice, parsed: any, schema: DeviceSchema | null) {
     if (!device) return;
     device.data = device.data || {};
+    const compactControl = this.extractCompactControl(parsed);
 
     if (parsed?.tlv && typeof parsed.tlv === 'object') {
       device.data['tlvControl'] = parsed.tlv;
     }
-    if (parsed?.c && typeof parsed.c === 'object') {
-      if (this.isAliasControl(parsed.c)) {
-        device.data['tlvAlias'] = parsed.c;
-      } else if (!(parsed.c.t === 's' || parsed.c.t === 'schema' || parsed.c.t === 'tlvSchema')) {
-        device.data['tlvControl'] = parsed.c;
+    if (compactControl) {
+      if (this.isLocalHistoryControl(compactControl)) {
+        this.applyLocalHistoryControl(device, compactControl);
+      } else if (this.isAliasControl(compactControl)) {
+        device.data['tlvAlias'] = compactControl;
+      } else if (!(compactControl.t === 's' || compactControl.t === 'schema' || compactControl.t === 'tlvSchema')) {
+        device.data['tlvControl'] = compactControl;
       }
     }
 
@@ -407,6 +432,104 @@ export class DeviceProtocolService {
   private isAliasControl(control: any): boolean {
     if (!control || typeof control !== 'object') return false;
     return control.t === 'a' || control.t === 'alias' || control.type === 'alias';
+  }
+
+  private isLocalHistoryControl(control: any): boolean {
+    if (!control || typeof control !== 'object') return false;
+    return control.t === 'lh' || control.t === 'localHistory' || control.type === 'localHistory';
+  }
+
+  private applyLocalHistoryControl(device: BlinkerDevice, control: any) {
+    const now = Date.now();
+    const command = String(control.cmd || control.command || 'stat');
+    const requestId = String(control.rid || control.requestId || '');
+    const history = device.data['localTlvHistory'] || {
+      records: []
+    };
+
+    if (!Array.isArray(history.records)) {
+      history.records = [];
+    }
+
+    if (requestId) {
+      history.requestId = requestId;
+    }
+
+    if (command === 'stat' || command === 'status') {
+      history.supported = control.supported ?? control.s;
+      history.enabled = control.enabled ?? control.e;
+      history.pending = control.pending;
+      history.recordsCount = this.readNumber(control.records) ?? history.recordsCount ?? 0;
+      history.usedBytes = this.readNumber(control.used) ?? history.usedBytes ?? 0;
+      history.dropped = this.readNumber(control.dropped) ?? history.dropped ?? 0;
+      history.crcErrors = this.readNumber(control.crc) ?? history.crcErrors ?? 0;
+      history.maxBytes = this.readNumber(control.mb ?? control.maxBytes) ?? history.maxBytes ?? 0;
+      history.updatedAt = now;
+      if (control.phase === 'begin') {
+        history.records = [];
+        history.loading = true;
+        history.startedAt = now;
+      }
+      if (control.phase === 'cleared') {
+        history.records = [];
+        history.loading = false;
+        history.doneAt = now;
+      }
+    } else if (command === 'record') {
+      const payloadHex = typeof control.hex === 'string' ? control.hex : '';
+      if (payloadHex) {
+        const record: DeviceLocalTlvHistoryRecord = {
+          timestamp: control.timestamp,
+          tsSec: this.readNumber(control.tsSec ?? control.ts) ?? undefined,
+          mode: this.readNumber(control.m ?? control.mode) ?? undefined,
+          schemaId: this.readNumber(control.sid ?? control.schemaId) ?? undefined,
+          payloadHex,
+          seq: this.readNumber(control.seq) ?? undefined
+        };
+        history.records.push(record);
+        if (history.records.length > 4096) {
+          history.records.splice(0, history.records.length - 4096);
+        }
+      }
+      history.updatedAt = now;
+    } else if (command === 'done') {
+      history.loading = false;
+      history.doneAt = now;
+      history.lastCount = this.readNumber(control.count) ?? history.records.length;
+      history.skipped = this.readNumber(control.skipped) ?? 0;
+      history.updatedAt = now;
+    }
+
+    device.data['localTlvHistory'] = history;
+  }
+
+  getLocalTlvHistoryRecords(device: BlinkerDevice): DeviceLocalTlvHistoryRecord[] {
+    const records = device?.data?.localTlvHistory?.records;
+    return Array.isArray(records) ? records : [];
+  }
+
+  decodeLocalHistoryRecords(device: BlinkerDevice, dataKey: string) {
+    return this.decodeHistoryRecords(
+      this.getLocalTlvHistoryRecords(device),
+      this.getCachedSchema(device),
+      dataKey
+    );
+  }
+
+  buildLocalHistorySummary(device: BlinkerDevice) {
+    const history = device?.data?.localTlvHistory;
+    if (!history) return '本地 TLV 历史尚未拉取。';
+    const updatedAt = history.updatedAt ? new Date(history.updatedAt).toLocaleString() : '-';
+    return [
+      `状态: ${history.loading ? '拉取中' : '空闲'}`,
+      `支持: ${history.supported === false ? '否' : '是'}`,
+      `启用: ${history.enabled === false ? '否' : '是'}`,
+      `记录: ${history.records?.length || 0}/${history.recordsCount || 0}`,
+      `已用: ${history.usedBytes || 0} 字节`,
+      `丢弃: ${history.dropped || 0}`,
+      `CRC错误: ${history.crcErrors || 0}`,
+      `更新时间: ${updatedAt}`
+    ].join('\n');
   }
 
   buildDataConfigSnapshot(device: BlinkerDevice, viewMode: DeviceDataViewMode = 'visual') {
@@ -971,19 +1094,33 @@ export class DeviceProtocolService {
         return;
       }
 
-      const timestamp = this.readNumber(record?.timestamp ?? record?.date ?? record?.ts);
-      if (timestamp == null || timestamp <= 0) {
+      const timestampMs = this.readHistoryTimestampMs(record);
+      if (timestampMs == null || timestampMs <= 0) {
         return;
       }
 
       points.push({
-        date: Math.round(timestamp / 1000),
+        date: Math.round(timestampMs / 1000),
         value: numericValue
       });
     });
 
     points.sort((left, right) => left.date - right.date);
     return points;
+  }
+
+  private readHistoryTimestampMs(record: any): number | null {
+    const tsSec = this.readNumber(record?.tsSec ?? record?.timestampSec ?? record?.seconds);
+    if (tsSec != null && tsSec > 0) {
+      return tsSec * 1000;
+    }
+
+    const timestamp = this.readNumber(record?.timestamp ?? record?.date ?? record?.ts);
+    if (timestamp == null || timestamp <= 0) {
+      return null;
+    }
+
+    return timestamp < 10000000000 ? timestamp * 1000 : timestamp;
   }
 
   ensureAutoWidgets(device: BlinkerDevice, schema: DeviceSchema | null): boolean {
@@ -2323,6 +2460,7 @@ export class DeviceProtocolService {
       'tlvControl',
       'tlvAlias',
       'tlvMeta',
+      'localTlvHistory',
       'onlineStatus',
       'lastProtocolError',
       'value'

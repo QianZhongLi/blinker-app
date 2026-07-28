@@ -312,6 +312,39 @@ ion-range {
   margin-top: 14px;
 }
 
+.local-history-box {
+  padding: 12px;
+  border: 1px solid #ececec;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.local-history-box pre {
+  margin: 0 0 12px;
+  color: #666;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.local-history-button {
+  width: 100%;
+  height: 40px;
+  border: 0;
+  border-radius: 8px;
+  background: #389bee;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.local-history-button:disabled {
+  opacity: 0.65;
+}
+
 .storage-dialog-backdrop {
   position: fixed;
   inset: 0;

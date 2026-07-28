@@ -213,6 +213,17 @@
     <div>保存后会同步当前频率限制到设备。</div>
   </div>
 
+  <div class="section-head second">
+    <div class="section-title">本地存储</div>
+    <button type="button" class="copy-button" (click)="copyLocalHistory()">复制</button>
+  </div>
+  <div class="local-history-box">
+    <pre>{{localHistoryText}}</pre>
+    <button type="button" class="local-history-button" [disabled]="pullingLocalHistory" (click)="pullLocalHistory()">
+      {{ pullingLocalHistory ? '正在拉取...' : '拉取本地存储' }}
+    </button>
+  </div>
+
   <div class="storage-dialog-backdrop" *ngIf="storageDialogOpen" (click)="closeStorageDialog()"></div>
   <div class="storage-dialog" *ngIf="storageDialogOpen">
     <div class="dialog-title">数据存储配置</div>

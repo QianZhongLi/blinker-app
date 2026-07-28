@@ -124,6 +124,7 @@ export class DeviceService {
   private lastCloudMqttSentAt = {};
   private pendingFeedbackTimers = {};
   private pendingFeedbackOrder = {};
+  private localTlvHistoryWaitTimers = {};
 
   private ensureOnlineStatus(device: any) {
     if (!device) {
@@ -269,7 +270,7 @@ export class DeviceService {
 
     if (this.getBrokerConnected(device)) {
       this.beginDeviceDataRequest(device);
-      this.pubMessage(device, this.buildDeviceStateRequest('snapshot'));
+      this.pubMessage(device, this.buildDeviceStateRequest('home'));
       return;
     }
 
@@ -1297,6 +1298,65 @@ export class DeviceService {
     if (typeof realtimeKeys == 'undefined') return
     if (realtimeKeys.length > 0)
       this.sendData(device, JSON.stringify({ "rt": realtimeKeys }));
+  }
+
+  requestLocalTlvHistory(device: BlinkerDevice, limit: number = 256): Promise<boolean> {
+    if (!device) return Promise.resolve(false);
+
+    const requestAt = Date.now();
+    const requestId = `${requestAt.toString(36)}${Math.floor(Math.random() * 1000).toString(36)}`;
+    device.data = device.data || {};
+    device.data['localTlvHistory'] = {
+      ...(device.data['localTlvHistory'] || {}),
+      records: [],
+      loading: true,
+      requestId,
+      requestedAt: requestAt,
+      updatedAt: requestAt
+    };
+    device.subject?.next({ key: 'loaded' });
+
+    this.pubMessage(device, JSON.stringify({
+      c: {
+        t: 'lh',
+        cmd: 'dump',
+        rid: requestId,
+        limit: Math.max(1, Math.min(1023, Math.round(Number(limit) || 256))),
+        maxFrameBytes: 160
+      }
+    }));
+
+    if (this.localTlvHistoryWaitTimers[device.deviceName]) {
+      clearInterval(this.localTlvHistoryWaitTimers[device.deviceName]);
+      delete this.localTlvHistoryWaitTimers[device.deviceName];
+    }
+
+    return new Promise(resolve => {
+      const startedAt = Date.now();
+      this.localTlvHistoryWaitTimers[device.deviceName] = setInterval(() => {
+        const history = device.data?.['localTlvHistory'];
+        const done = history
+          && history.requestId === requestId
+          && history.loading === false
+          && Number(history.doneAt || 0) >= requestAt;
+
+        const timeout = Date.now() - startedAt > 5000;
+        if (done || timeout) {
+          clearInterval(this.localTlvHistoryWaitTimers[device.deviceName]);
+          delete this.localTlvHistoryWaitTimers[device.deviceName];
+          if (!done && timeout) {
+            const history = device.data?.['localTlvHistory'];
+            if (history && history.requestId === requestId) {
+              history.loading = false;
+              history.timeoutAt = Date.now();
+              history.updatedAt = history.timeoutAt;
+              device.subject?.next({ key: 'loaded' });
+            }
+          }
+          resolve(!!done);
+        }
+      }, 200);
+    });
   }
 
   queryDevices(scope: DeviceQueryScope = 'home') {

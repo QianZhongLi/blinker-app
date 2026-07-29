@@ -1263,6 +1263,7 @@ export class DeviceProtocolService {
     if (raw === 'tex' || raw === 'text' || raw === 't') return '文本';
     if (raw === 'joy' || raw === 'joystick' || raw === 'j') return '摇杆';
     if (raw === 'col' || raw === 'color' || raw === 'rgb' || raw === 'c') return '颜色';
+    if (raw === 'inp' || raw === 'input' || raw === 'i') return '输入框';
     if (raw === 'img' || raw === 'image') return '图片';
     return raw || '-';
   }
@@ -2577,6 +2578,17 @@ export class DeviceProtocolService {
       };
     }
 
+    if (widgetType === 'inp' || widgetType === 'input') {
+      return {
+        type: 'inp',
+        key,
+        t0: title,
+        bg: 0,
+        cols: 8,
+        rows: 2
+      };
+    }
+
     return {
       type: 'tex',
       key,
@@ -2882,6 +2894,8 @@ export class DeviceProtocolService {
         return 'joy';
       case 'c':
         return 'col';
+      case 'i':
+        return 'inp';
       default:
         return code;
     }

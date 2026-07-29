@@ -33,6 +33,14 @@ export class WidgetInputComponent implements Layouter2Widget {
     return this.getValue(['clr','col','color'])
   }
 
+  get displayValue() {
+    const value = this.device?.data?.[this.key];
+    if (value != null && typeof value !== 'object') {
+      return String(value);
+    }
+    return this.t0 || '点击输入';
+  }
+
   getValue(valueKeys: string[]): any {
     for (let valueKey of valueKeys) {
       if (typeof this.device.data[this.key] != 'undefined')
@@ -64,8 +72,8 @@ export class WidgetInputComponent implements Layouter2Widget {
   ) {}
 
 
-  send(){
- 
+  send() {
+    this.showInputModal();
   }
 
   async showInputModal() {
@@ -73,10 +81,12 @@ export class WidgetInputComponent implements Layouter2Widget {
       component: InputBoxComponent,
       backdropDismiss: false,
       componentProps: {
-        'device': this.device
+        device: this.device,
+        widgetKey: this.key,
+        placeholder: this.t0 || '请输入内容'
       }
     });
-    modal.present();
+    await modal.present();
   }
 
 }

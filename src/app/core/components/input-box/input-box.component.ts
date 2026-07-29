@@ -8,8 +8,10 @@ import { DeviceService } from '../../services/device.service';
   styleUrls: ['./input-box.component.scss'],
 })
 export class InputBoxComponent implements OnInit {
-  sendmess;
+  sendmess = '';
   device;
+  widgetKey = '';
+  placeholder = '请输入内容';
 
   constructor(
     private deviceService:DeviceService,
@@ -26,7 +28,13 @@ export class InputBoxComponent implements OnInit {
   }
 
   send() {
-    this.deviceService.sendData(this.device, this.sendmess);
+    if (this.sendmess == null) return;
+
+    const value = String(this.sendmess);
+    const payload = this.widgetKey
+      ? JSON.stringify({ [this.widgetKey]: value })
+      : value;
+    this.deviceService.sendData(this.device, payload);
     this.sendmess = '';
   }
 

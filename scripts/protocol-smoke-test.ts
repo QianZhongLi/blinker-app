@@ -180,7 +180,8 @@ async function main() {
         [6, 'rgb1', 'b', 'c', 'h'],
         [7, 'rgb1', 'w', 'c', 'h'],
         [8, 'joy1', 'x', 'j', 'h'],
-        [9, 'joy1', 'y', 'j', 'h']
+        [9, 'joy1', 'y', 'j', 'h'],
+        [10, 'i1', '$', 'i', 'S']
       ]
     }
   };
@@ -191,6 +192,8 @@ async function main() {
   const autoSlider = device.data.layouterData.dashboard.find((widget: any) => widget.key === 's1');
   assert.strictEqual(autoSlider.min, 0, 'auto slider should default to min=0 when schema omits min');
   assert.strictEqual(autoSlider.max, 100, 'auto slider should default to max=100 when schema omits max');
+  const autoInput = device.data.layouterData.dashboard.find((widget: any) => widget.key === 'i1');
+  assert.strictEqual(autoInput.type, 'inp', 'input schema should create an input widget');
   const invalidRangeDevice: any = {
     deviceName: 'INVALID_RANGE_DEVICE',
     config: {
@@ -381,6 +384,16 @@ async function main() {
   assert.strictEqual(joyPayload[1], 0x03, 'joystick command should use realtime mode');
   assert.ok(includesSequence(joyPayload, [8, 0x01, ...int16Bytes(128)]), 'joystick x should encode as field 8');
   assert.ok(includesSequence(joyPayload, [9, 0x01, ...int16Bytes(64)]), 'joystick y should encode as field 9');
+
+  const inputPayload = await service.buildOutgoingPayload(device, { i1: 'hello' });
+  assert.ok(inputPayload instanceof Uint8Array, 'input command should be TLV');
+  assert.ok(includesSequence(inputPayload, [10, 0x00, ...stringBytes('hello')]), 'input text should encode as a root scalar field');
+
+  const inputDecoded = await service.decodeIncomingMessage(device, new Uint8Array([
+    0xaa, 0x02, 0x09,
+    10, 0x00, ...stringBytes('echo')
+  ]));
+  assert.strictEqual(inputDecoded?.data.i1, 'echo', 'input feedback should decode to the widget root key');
 }
 
 main()

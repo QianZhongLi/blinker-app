@@ -41,6 +41,7 @@ Read this before changing the PWA/APP code.
 - Local websocket control remains a short 100ms merge window for LAN responsiveness.
 - Default auto component rules: `bool -> button`, `bytes -> number`, slider key prefix is `s`.
 - Missing numeric schema metadata must stay missing: `readNumber(null/undefined/'')` returns `null`. Auto ranges default to 0..100 and repair an existing `max <= min` auto-generated range when schema arrives.
+- Input widgets send keyed root scalars such as `{"i1":"text"}`. Compact schema uses `propCode=$`, `widgetCode=i`, and string type; never send the old unkeyed raw input text from a configured Layouter2 input widget.
 
 ## Testing
 

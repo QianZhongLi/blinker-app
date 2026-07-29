@@ -3,7 +3,7 @@
     <div class="send-box">
       <form class="send" (ngSubmit)="send()" #formBox="ngForm">
         <!-- <input input-zone type="text" [(ngModel)]="sendmess" name="sendmess" #myInput> -->
-        <div class="input" (click)="showInputModal()">{{sendmess}}</div>
+        <div class="input" (click)="showInputModal()">{{displayValue}}</div>
         <button class="btn" type="submit">
           <i class="fal fa-arrow-up"></i>
         </button>

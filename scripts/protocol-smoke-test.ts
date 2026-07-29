@@ -188,6 +188,25 @@ async function main() {
   const controlResult = await service.decodeIncomingMessage(device, JSON.stringify(schemaControl));
   assert.strictEqual(controlResult?.control, true, 'compact schema should be treated as MQTT control');
   assert.strictEqual(device.data.tlvSchema.schemaId, 9, 'schema should be cached on device data');
+  const autoSlider = device.data.layouterData.dashboard.find((widget: any) => widget.key === 's1');
+  assert.strictEqual(autoSlider.min, 0, 'auto slider should default to min=0 when schema omits min');
+  assert.strictEqual(autoSlider.max, 100, 'auto slider should default to max=100 when schema omits max');
+  const invalidRangeDevice: any = {
+    deviceName: 'INVALID_RANGE_DEVICE',
+    config: {
+      layouter: JSON.stringify({
+        version: '2.0.0',
+        dashboard: [{ type: 'ran', key: 's1', min: 0, max: 0, cols: 8, rows: 2, x: 0, y: 0 }]
+      })
+    },
+    data: {}
+  };
+  assert.strictEqual(
+    service.ensureAutoWidgets(invalidRangeDevice, device.data.tlvSchema),
+    true,
+    'invalid existing auto slider should be repaired'
+  );
+  assert.strictEqual(invalidRangeDevice.data.layouterData.dashboard[0].max, 100);
 
   const incoming = new Uint8Array([
     0xaa, 0x02, 0x09,

@@ -1378,7 +1378,15 @@ export class DeviceProtocolService {
     let changed = false;
     schema.properties.forEach(property => {
       const widgetKey = this.getPropertyDisplayKey(property);
-      if (!widgetKey || existingKeys.has(widgetKey) || !this.shouldAutoBuildWidget(property)) {
+      if (!widgetKey || !this.shouldAutoBuildWidget(property)) {
+        return;
+      }
+
+      const existingWidget = dashboard.find(widget => widget.key === widgetKey);
+      if (existingWidget) {
+        if (this.repairInvalidAutoRange(existingWidget, property)) {
+          changed = true;
+        }
         return;
       }
 
@@ -1402,6 +1410,23 @@ export class DeviceProtocolService {
     device.config = device.config || {} as any;
     device.config.layouter = JSON.stringify(layouter);
     this.scheduleLayouterSave(device, layouter);
+    return true;
+  }
+
+  private repairInvalidAutoRange(widget: any, property: DeviceSchemaProperty) {
+    if (widget?.type !== 'ran' || property?.widgetType !== 'ran') {
+      return false;
+    }
+
+    const currentMin = this.readNumber(widget.min);
+    const currentMax = this.readNumber(widget.max);
+    if (currentMin != null && currentMax != null && currentMax > currentMin) {
+      return false;
+    }
+
+    const defaults = this.buildWidgetForProperty(property);
+    widget.min = defaults.min;
+    widget.max = defaults.max;
     return true;
   }
 
@@ -2484,6 +2509,9 @@ export class DeviceProtocolService {
     }
 
     if (widgetType === 'ran') {
+      const min = this.readNumber(property.min) ?? 0;
+      const schemaMax = this.readNumber(property.max);
+      const max = schemaMax != null && schemaMax > min ? schemaMax : Math.max(100, min + 100);
       return {
         type: 'ran',
         key,
@@ -2492,8 +2520,8 @@ export class DeviceProtocolService {
         bg: 0,
         clr: '#389BEE',
         lstyle: 0,
-        min: this.readNumber(property.min) ?? 0,
-        max: this.readNumber(property.max) ?? 100,
+        min,
+        max,
         cols: 8,
         rows: 2
       };
@@ -2957,6 +2985,7 @@ export class DeviceProtocolService {
   }
 
   private readNumber(value: any): number | null {
+    if (value == null || value === '') return null;
     const num = Number(value);
     return Number.isFinite(num) ? num : null;
   }

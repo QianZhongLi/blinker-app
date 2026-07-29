@@ -40,6 +40,7 @@ Read this before changing the PWA/APP code.
 - Cloud MQTT button/control sends use a fixed 1 second merge window: after the first operation, collect all top-level keys for 1 second, publish one packet, then start a new 1 second window only if new operations arrive.
 - Local websocket control remains a short 100ms merge window for LAN responsiveness.
 - Default auto component rules: `bool -> button`, `bytes -> number`, slider key prefix is `s`.
+- Missing numeric schema metadata must stay missing: `readNumber(null/undefined/'')` returns `null`. Auto ranges default to 0..100 and repair an existing `max <= min` auto-generated range when schema arrives.
 
 ## Testing
 

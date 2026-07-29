@@ -25,6 +25,12 @@ function int32Bytes(value: number): number[] {
   ];
 }
 
+function float32Bytes(value: number): number[] {
+  const buffer = new ArrayBuffer(4);
+  new DataView(buffer).setFloat32(0, value, false);
+  return Array.from(new Uint8Array(buffer));
+}
+
 function includesSequence(payload: Uint8Array, sequence: number[]): boolean {
   const bytes = Array.from(payload);
   for (let index = 0; index <= bytes.length - sequence.length; index++) {
@@ -181,7 +187,10 @@ async function main() {
         [7, 'rgb1', 'w', 'c', 'h'],
         [8, 'joy1', 'x', 'j', 'h'],
         [9, 'joy1', 'y', 'j', 'h'],
-        [10, 'i1', '$', 'i', 'S']
+        [10, 'i1', '$', 'i', 'S'],
+        [11, 'temps', '0', 'n', 'F'],
+        [12, 'temps', '1', 'n', 'F'],
+        [13, 'temps', '2', 'n', 'F']
       ]
     }
   };
@@ -221,7 +230,10 @@ async function main() {
     6, 0x01, ...int16Bytes(66),
     7, 0x01, ...int16Bytes(246),
     8, 0x01, ...int16Bytes(128),
-    9, 0x01, ...int16Bytes(64)
+    9, 0x01, ...int16Bytes(64),
+    11, 0x03, ...float32Bytes(20.5),
+    12, 0x03, ...float32Bytes(21.5),
+    13, 0x03, ...float32Bytes(22.5)
   ]);
   const decoded = await service.decodeIncomingMessage(device, incoming);
   assert.strictEqual(decoded?.protocol, 'tlv');
@@ -230,6 +242,7 @@ async function main() {
   assert.deepStrictEqual(decoded?.data.t1, { tex: 'hello' });
   assert.deepStrictEqual(decoded?.data.rgb1, [36, 255, 66, 246]);
   assert.deepStrictEqual(decoded?.data.joy1, [128, 64]);
+  assert.deepStrictEqual(decoded?.data.temps, [20.5, 21.5, 22.5]);
 
   const localHistoryBegin = await service.decodeIncomingMessage(device, JSON.stringify({
     fromDevice: 'TEST_DEVICE',
@@ -388,6 +401,11 @@ async function main() {
   const inputPayload = await service.buildOutgoingPayload(device, { i1: 'hello' });
   assert.ok(inputPayload instanceof Uint8Array, 'input command should be TLV');
   assert.ok(includesSequence(inputPayload, [10, 0x00, ...stringBytes('hello')]), 'input text should encode as a root scalar field');
+
+  const arrayPayload = await service.buildOutgoingPayload(device, { temps: [23.5, 24.5, 25.5] });
+  assert.ok(arrayPayload instanceof Uint8Array, 'fixed numeric array should be TLV');
+  assert.ok(includesSequence(arrayPayload, [11, 0x03, ...float32Bytes(23.5)]), 'array index 0 should encode as field 11');
+  assert.ok(includesSequence(arrayPayload, [13, 0x03, ...float32Bytes(25.5)]), 'array index 2 should encode as field 13');
 
   const inputDecoded = await service.decodeIncomingMessage(device, new Uint8Array([
     0xaa, 0x02, 0x09,

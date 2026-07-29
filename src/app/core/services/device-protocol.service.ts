@@ -30,6 +30,7 @@ const MISSING_SCHEMA_COOLDOWN_MS = 15000;
  * propCode expands to Layouter2/old-library property keys:
  * - s=swi, v=val, t=tex, n=tex1, i=ico, c=clr, o=con, q=tco, u=uni
  * - x/y=joystick axis, r/g/b/w=RGB/RGBW channel, $=$value for attachVar scalar values
+ * - 0..127=attachArray element index; equal widget keys are restored as one JSON array
  *
  * widgetCode expands to APP widgets:
  * - b=button/switch, s=range/slider, n=number, t=text, j=joystick, c=color/RGB

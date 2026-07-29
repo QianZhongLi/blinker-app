@@ -137,6 +137,30 @@ async function main() {
   assert.strictEqual(device.data.tlvAlias.self, 2, 'alias control should be cached as tlvAlias');
   assert.strictEqual(device.data.tlvControl.p, 'change-only', 'alias control must not overwrite tlvControl');
 
+  const brokerPolicyDevice: any = {
+    deviceName: 'BROKER_POLICY_DEVICE',
+    config: {},
+    data: {
+      tlvControl: {
+        p: 'change-only',
+        i: { s: 300000, n: 2000, r: 100 },
+        fs: 2000,
+        sid: 13,
+        f: {
+          'temperature.val': 1,
+          'speed_level.val': 2,
+          'total_count.val': 4
+        }
+      }
+    }
+  };
+  const brokerPolicy = service.getDataSchemaConfig(brokerPolicyDevice);
+  assert.strictEqual(brokerPolicy.policy, 'change-only', 'broker control should restore policy after cold start');
+  assert.strictEqual(brokerPolicy.intervals?.storage, 300000, 'compact broker interval should be restored');
+  assert.strictEqual(brokerPolicy.fields['temperature.val'].mode, 'realtime');
+  assert.strictEqual(brokerPolicy.fields['speed_level.val'].storageTarget, 'local');
+  assert.strictEqual(brokerPolicy.fields['total_count.val'].storageTarget, 'both');
+
   const getStatePayload = await service.buildOutgoingPayload(device, { get: 'state' });
   assert.ok(getStatePayload instanceof Uint8Array, 'get state should be encoded as TLV');
   assert.strictEqual(getStatePayload[0], 0xaa);

@@ -20,6 +20,7 @@ Read this before changing the PWA/APP code.
 - Home/return-home bulk refresh uses light `{"get":"state"}`. Device control pages use `{"get":"snapshot"}` for full Layouter2 data.
 - Data config local flash storage is carried in TLV control as `ls:{e,mb,mm}`. `storageTarget=local/flash` must not be treated as cloud timeseries storage; `storageTarget=both` means local flash plus cloud TLV history.
 - Data-config saves use compact field policy codes over MQTT JSON: `1=realtime`, `2=storage/local`, `3=storage/cloud`, `4=storage/both`; normal fields are omitted. Keep this packet small enough for constrained devices and do not route it through widget batching.
+- On a cold browser profile, `device.config.dataSchemaConfig` may be absent. `getDataSchemaConfig()` must fall back to broker MQTT control `fields` or compact `f` and treat that sparse map as authoritative; otherwise local chart fields incorrectly fall back to legacy cloud HTTP.
 - Device local TLV history export is MQTT-only: APP sends `{"c":{"t":"lh","cmd":"dump","rid":"..."}}`, device replies with `data.c` `stat/record/done`, APP caches raw TLV hex in `device.data.localTlvHistory.records` and chart decoding happens on the APP side.
 - Local-history export automatically pages with the device's opaque `next` cursor and `rem/more` fields. Keep each page at 512 records or less, reuse one `rid`, retain earlier pages, cancel superseded requests, and preserve old-device one-page behavior when `more` is absent.
 - Local chart pull caps are 128 (`1h`), 2048 (`1d`), 12000 (`1w`), and 50000 (`1m`); the month cap covers 44640 one-minute records before timestamp filtering.
@@ -43,6 +44,7 @@ Read this before changing the PWA/APP code.
 ## Testing
 
 Prefer real browser APP testing over shadow clients when validating online status, auth, and button feedback.
+Keep only one browser context connected while hardware-testing MQTT. Every isolated context creates another APP client and periodic snapshot traffic.
 
 Useful protocol test:
 

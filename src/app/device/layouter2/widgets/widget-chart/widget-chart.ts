@@ -274,15 +274,16 @@ export class WidgetChartComponent implements Layouter2Widget {
 
   renderRtChart() {
     // console.log('renderRtChart');
-    if (!this.dataService.isAdvancedDeveloper) {
-      this.noticeService.showToast('canNotBeUsed3');
-      return;
-    }
+    clearInterval(this.updateTimer)
     if (typeof this.selectedKey == 'undefined') return
     if (!this.isRealtimeEnabled()) {
-      clearInterval(this.updateTimer)
       this.data = []
       return
+    }
+    if (!this.dataService.isAdvancedDeveloper) {
+      this.data = []
+      this.noticeService.showToast('canNotBeUsed3');
+      return;
     }
     this.updateData();
   }

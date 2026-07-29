@@ -772,6 +772,7 @@ export class DeviceProtocolService {
 
   getDataSchemaConfig(device: BlinkerDevice): DeviceDataSchemaConfig {
     const schema = this.getCachedSchema(device);
+    const appControl = this.getAppTlvControl(device) || {};
     const rawConfig = device?.config?.dataSchemaConfig;
     let parsedConfig: any = {};
 
@@ -786,15 +787,34 @@ export class DeviceProtocolService {
     }
 
     const fields: Record<string, DeviceDataFieldPolicy> = {};
-    const inputFields = parsedConfig?.fields && typeof parsedConfig.fields === 'object'
+    const hasControlFieldMap = (appControl?.fields && typeof appControl.fields === 'object')
+      || (appControl?.f && typeof appControl.f === 'object');
+    const controlFields = appControl?.fields && typeof appControl.fields === 'object'
+      ? appControl.fields
+      : appControl?.f && typeof appControl.f === 'object'
+        ? appControl.f
+        : {};
+    const configuredFields = parsedConfig?.fields && typeof parsedConfig.fields === 'object'
       ? parsedConfig.fields
       : {};
+    const inputFields = hasControlFieldMap ? controlFields : configuredFields;
 
     Object.keys(inputFields).forEach(name => {
       const input = inputFields[name] || {};
-      const mode = this.readFieldPolicyMode(input);
+      const compactCode = typeof input === 'number' ? input : Number.NaN;
+      const mode = compactCode === 1
+        ? 'realtime'
+        : compactCode >= 2 && compactCode <= 4
+          ? 'storage'
+          : this.readFieldPolicyMode(input);
       const realtime = mode === 'realtime';
-      const storageTarget = this.normalizeStorageTarget(input.storageTarget);
+      const storageTarget = compactCode === 3
+        ? 'cloud'
+        : compactCode === 4
+          ? 'both'
+          : compactCode === 2
+            ? 'local'
+            : this.normalizeStorageTarget(input.storageTarget);
       fields[name] = {
         mode,
         realtime,
@@ -803,19 +823,37 @@ export class DeviceProtocolService {
       };
     });
 
+    const rawIntervals = parsedConfig?.intervals && typeof parsedConfig.intervals === 'object'
+      ? parsedConfig.intervals
+      : appControl?.intervals && typeof appControl.intervals === 'object'
+        ? appControl.intervals
+        : appControl?.i && typeof appControl.i === 'object'
+          ? appControl.i
+          : null;
+
     return {
-      schemaId: schema?.schemaId ?? this.readNumber(parsedConfig?.schemaId),
-      schemaVersion: schema?.version ?? this.readNumber(parsedConfig?.schemaVersion),
-      updatedAt: this.readNumber(parsedConfig?.updatedAt) ?? 0,
-      policy: this.normalizePolicyName(parsedConfig?.policy) || undefined,
-      intervals: parsedConfig?.intervals && typeof parsedConfig.intervals === 'object'
+      schemaId: schema?.schemaId
+        ?? this.readNumber(parsedConfig?.schemaId)
+        ?? this.readNumber(appControl?.schemaId ?? appControl?.sid),
+      schemaVersion: schema?.version
+        ?? this.readNumber(parsedConfig?.schemaVersion)
+        ?? this.readNumber(appControl?.schemaVersion ?? appControl?.version ?? appControl?.v),
+      updatedAt: this.readNumber(parsedConfig?.updatedAt)
+        ?? this.readNumber(appControl?.updatedAt ?? appControl?.serverTime)
+        ?? 0,
+      policy: this.normalizePolicyName(parsedConfig?.policy ?? appControl?.policy ?? appControl?.p) || undefined,
+      intervals: rawIntervals
         ? {
-          storage: this.clampInterval(parsedConfig.intervals.storage, 60000, 3600000, 60000),
-          normal: this.clampInterval(parsedConfig.intervals.normal, 1000, 60000, 1000),
-          realtime: this.clampInterval(parsedConfig.intervals.realtime, 10, 1000, 50)
+          storage: this.clampInterval(rawIntervals.storage ?? rawIntervals.s, 60000, 3600000, 60000),
+          normal: this.clampInterval(rawIntervals.normal ?? rawIntervals.n, 1000, 60000, 1000),
+          realtime: this.clampInterval(rawIntervals.realtime ?? rawIntervals.r, 10, 1000, 50)
         }
         : undefined,
-      fullSnapshotMs: this.readNumber(parsedConfig?.fullSnapshotMs) ?? undefined,
+      fullSnapshotMs: this.readNumber(
+        parsedConfig?.fullSnapshotMs
+        ?? appControl?.fullSnapshotMs
+        ?? appControl?.fs
+      ) ?? undefined,
       fields
     };
   }

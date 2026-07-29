@@ -124,7 +124,6 @@ export class DeviceService {
   private lastCloudMqttSentAt = {};
   private pendingFeedbackTimers = {};
   private pendingFeedbackOrder = {};
-  private localTlvHistoryWaitTimers = {};
 
   private ensureOnlineStatus(device: any) {
     if (!device) {
@@ -1310,11 +1309,11 @@ export class DeviceService {
       this.sendData(device, JSON.stringify({ "rt": realtimeKeys }));
   }
 
-  requestLocalTlvHistory(device: BlinkerDevice, limit: number = 256): Promise<boolean> {
-    if (!device) return Promise.resolve(false);
+  async requestLocalTlvHistory(device: BlinkerDevice, limit: number = 256): Promise<boolean> {
+    if (!device) return false;
 
     const requestAt = Date.now();
-    const requestedLimit = Math.max(1, Math.min(1023, Math.round(Number(limit) || 256)));
+    const requestedLimit = Math.max(1, Math.min(50000, Math.round(Number(limit) || 256)));
     const requestId = `${requestAt.toString(36)}${Math.floor(Math.random() * 1000).toString(36)}`;
     device.data = device.data || {};
     device.data['localTlvHistory'] = {
@@ -1322,71 +1321,155 @@ export class DeviceService {
       records: [],
       loading: true,
       requestId,
+      requestedLimit,
       requestedAt: requestAt,
       updatedAt: requestAt,
       timeoutAt: 0,
-      failureReason: ''
+      failureReason: '',
+      pageIndex: 0,
+      pagesCompleted: 0,
+      nextCursor: 0,
+      remaining: 0,
+      more: false
     };
     device.subject?.next({ key: 'loaded' });
 
-    this.pushAppDebug('info', 'local-history-request', device.deviceName, {
-      deviceName: device.deviceName,
-      requestId,
-      limit: requestedLimit
-    });
+    let cursor = 0;
+    let remaining = 0;
+    let pageIndex = 0;
+    while ((device.data?.['localTlvHistory']?.records?.length || 0) < requestedLimit) {
+      const history = device.data['localTlvHistory'];
+      pageIndex++;
+      const recordsNeeded = requestedLimit - (history.records?.length || 0);
+      const pageLimit = Math.max(
+        1,
+        Math.min(512, recordsNeeded, remaining > 0 ? remaining : recordsNeeded)
+      );
+      const pageStartedAt = Date.now();
 
-    this.pubMessage(device, JSON.stringify({
-      c: {
+      history.loading = true;
+      history.pageIndex = pageIndex;
+      history.pageRequestedAt = pageStartedAt;
+      history.doneAt = 0;
+      history.timeoutAt = 0;
+      history.failureReason = '';
+      history.updatedAt = pageStartedAt;
+      device.subject?.next({ key: 'loaded' });
+
+      const control: any = {
         t: 'lh',
         cmd: 'dump',
         rid: requestId,
-        limit: requestedLimit,
+        limit: pageLimit,
         maxFrameBytes: 160
+      };
+      if (cursor > 0) {
+        control.cur = cursor;
+        control.rem = remaining;
       }
-    }));
 
-    if (this.localTlvHistoryWaitTimers[device.deviceName]) {
-      clearInterval(this.localTlvHistoryWaitTimers[device.deviceName]);
-      delete this.localTlvHistoryWaitTimers[device.deviceName];
+      this.pushAppDebug('info', 'local-history-page-request', device.deviceName, {
+        deviceName: device.deviceName,
+        requestId,
+        page: pageIndex,
+        limit: pageLimit,
+        cursor,
+        remaining
+      });
+      this.pubMessage(device, JSON.stringify({ c: control }));
+
+      const pageDone = await this.waitForLocalTlvHistoryPage(
+        device,
+        requestId,
+        pageStartedAt,
+        pageLimit,
+        pageIndex
+      );
+      if (!pageDone) {
+        return false;
+      }
+
+      const completedHistory = device.data?.['localTlvHistory'];
+      const nextCursor = Number(completedHistory?.nextCursor || 0);
+      remaining = Math.max(0, Number(completedHistory?.remaining || 0));
+      const hasMore = completedHistory?.more === true && remaining > 0;
+      if (!hasMore || nextCursor <= 0) {
+        break;
+      }
+      if (cursor > 0 && nextCursor === cursor) {
+        completedHistory.failureReason = 'cursor-stalled';
+        this.pushAppDebug('warn', 'local-history-cursor-stalled', device.deviceName, {
+          deviceName: device.deviceName,
+          requestId,
+          page: pageIndex,
+          cursor
+        });
+        return false;
+      }
+      cursor = nextCursor;
     }
 
+    const completedHistory = device.data?.['localTlvHistory'];
+    this.pushAppDebug('info', 'local-history-complete', device.deviceName, {
+      deviceName: device.deviceName,
+      requestId,
+      pages: completedHistory?.pagesCompleted || pageIndex,
+      records: completedHistory?.records?.length || 0,
+      requestedLimit
+    });
+    return true;
+  }
+
+  private waitForLocalTlvHistoryPage(
+    device: BlinkerDevice,
+    requestId: string,
+    pageStartedAt: number,
+    requestedPageLimit: number,
+    pageIndex: number
+  ): Promise<boolean> {
     return new Promise(resolve => {
       const startedAt = Date.now();
-      const timeoutMs = Math.max(8000, Math.min(60000, 5000 + requestedLimit * 35));
-      this.localTlvHistoryWaitTimers[device.deviceName] = setInterval(() => {
+      const timeoutMs = Math.max(8000, Math.min(60000, 5000 + requestedPageLimit * 35));
+      const timer = setInterval(() => {
         const history = device.data?.['localTlvHistory'];
+        const cancelled = history && history.requestId !== requestId;
         const done = history
           && history.requestId === requestId
           && history.loading === false
-          && Number(history.doneAt || 0) >= requestAt;
-
+          && Number(history.doneAt || 0) >= pageStartedAt;
         const timeout = Date.now() - startedAt > timeoutMs;
-        if (done || timeout) {
-          clearInterval(this.localTlvHistoryWaitTimers[device.deviceName]);
-          delete this.localTlvHistoryWaitTimers[device.deviceName];
-          if (!done && timeout) {
-            const history = device.data?.['localTlvHistory'];
-            if (history && history.requestId === requestId) {
-              history.loading = false;
-              history.timeoutAt = Date.now();
-              history.failureReason = 'timeout';
-              history.updatedAt = history.timeoutAt;
-              device.subject?.next({ key: 'loaded' });
-            }
-            this.pushAppDebug('warn', 'local-history-timeout', device.deviceName, {
-              deviceName: device.deviceName,
-              requestId,
-              timeoutMs
-            });
-          } else if (done) {
-            this.pushAppDebug('info', 'local-history-complete', device.deviceName, {
-              deviceName: device.deviceName,
-              requestId,
-              records: history?.records?.length || 0
-            });
-          }
-          resolve(!!done);
+
+        if (!cancelled && !done && !timeout) return;
+
+        clearInterval(timer);
+        if (cancelled) {
+          resolve(false);
+          return;
         }
+        if (!done && timeout) {
+          if (history && history.requestId === requestId) {
+            history.loading = false;
+            history.timeoutAt = Date.now();
+            history.failureReason = 'timeout';
+            history.updatedAt = history.timeoutAt;
+            device.subject?.next({ key: 'loaded' });
+          }
+          this.pushAppDebug('warn', 'local-history-timeout', device.deviceName, {
+            deviceName: device.deviceName,
+            requestId,
+            page: pageIndex,
+            timeoutMs
+          });
+        } else {
+          this.pushAppDebug('info', 'local-history-page-complete', device.deviceName, {
+            deviceName: device.deviceName,
+            requestId,
+            page: pageIndex,
+            records: history?.records?.length || 0,
+            remaining: history?.remaining || 0
+          });
+        }
+        resolve(!!done);
       }, 200);
     });
   }

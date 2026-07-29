@@ -224,7 +224,10 @@ async function main() {
         cmd: 'done',
         rid: 'r1',
         count: 1,
-        skipped: 0
+        skipped: 0,
+        next: 320,
+        rem: 1,
+        more: true
       }
     }
   }));
@@ -235,6 +238,57 @@ async function main() {
   assert.ok(/最近记录:/.test(localSummary), 'local history summary should expose recent records');
   assert.ok(/s1\.val=42/.test(localSummary), 'local history summary should expose decoded values');
   assert.ok(/t1\.tex=hello/.test(localSummary), 'local history summary should expose decoded text');
+  assert.strictEqual(device.data.localTlvHistory.nextCursor, 320, 'local history should retain next page cursor');
+  assert.strictEqual(device.data.localTlvHistory.more, true, 'local history should expose more pages');
+
+  device.data.localTlvHistory.pageIndex = 2;
+  await service.decodeIncomingMessage(device, JSON.stringify({
+    fromDevice: 'TEST_DEVICE',
+    data: {
+      c: {
+        t: 'lh',
+        cmd: 'stat',
+        rid: 'r1',
+        phase: 'begin',
+        cur: 320,
+        page: 1,
+        rem: 1
+      }
+    }
+  }));
+  assert.strictEqual(device.data.localTlvHistory.records.length, 1, 'next page must retain prior records');
+  await service.decodeIncomingMessage(device, JSON.stringify({
+    fromDevice: 'TEST_DEVICE',
+    data: {
+      c: {
+        t: 'lh',
+        cmd: 'record',
+        rid: 'r1',
+        seq: 1,
+        tsSec: 1785000060,
+        m: 1,
+        sid: 9,
+        hex: bytesToHex(incoming)
+      }
+    }
+  }));
+  await service.decodeIncomingMessage(device, JSON.stringify({
+    fromDevice: 'TEST_DEVICE',
+    data: {
+      c: {
+        t: 'lh',
+        cmd: 'done',
+        rid: 'r1',
+        count: 1,
+        skipped: 0,
+        next: 0,
+        rem: 0,
+        more: false
+      }
+    }
+  }));
+  assert.strictEqual(device.data.localTlvHistory.records.length, 2, 'next page should append records');
+  assert.strictEqual(device.data.localTlvHistory.pagesCompleted, 2, 'completed page count should advance');
 
   const boolPackDevice: any = {
     deviceName: 'BOOL_PACK_DEVICE',

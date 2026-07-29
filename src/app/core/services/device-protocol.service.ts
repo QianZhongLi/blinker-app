@@ -143,6 +143,7 @@ export interface DeviceLocalTlvHistoryRecord {
   schemaId?: number;
   payloadHex?: string;
   seq?: number;
+  page?: number;
 }
 
 export interface DeviceSchemaDebugRow {
@@ -451,6 +452,13 @@ export class DeviceProtocolService {
       history.records = [];
     }
 
+    if (requestId
+      && history.loading
+      && history.requestId
+      && history.requestId !== requestId) {
+      return;
+    }
+
     if (requestId) {
       history.requestId = requestId;
     }
@@ -466,11 +474,18 @@ export class DeviceProtocolService {
       history.maxBytes = this.readNumber(control.mb ?? control.maxBytes) ?? history.maxBytes ?? 0;
       history.updatedAt = now;
       if (control.phase === 'begin') {
-        history.records = [];
+        if (Number(history.pageIndex || 0) <= 1) {
+          history.records = [];
+        }
         history.loading = true;
         history.startedAt = now;
         history.timeoutAt = 0;
         history.failureReason = '';
+        history.pageCursor = this.readNumber(control.cur ?? control.cursor) ?? 0;
+        history.pageSize = this.readNumber(control.page) ?? 0;
+        history.remaining = this.readNumber(control.rem ?? control.remaining)
+          ?? history.recordsCount
+          ?? 0;
       }
       if (control.phase === 'cleared') {
         history.records = [];
@@ -488,11 +503,16 @@ export class DeviceProtocolService {
           mode: this.readNumber(control.m ?? control.mode) ?? undefined,
           schemaId: this.readNumber(control.sid ?? control.schemaId) ?? undefined,
           payloadHex,
-          seq: this.readNumber(control.seq) ?? undefined
+          seq: this.readNumber(control.seq) ?? undefined,
+          page: this.readNumber(history.pageIndex) ?? undefined
         };
         history.records.push(record);
-        if (history.records.length > 4096) {
-          history.records.splice(0, history.records.length - 4096);
+        const requestedLimit = Math.max(
+          1,
+          Math.min(50000, Math.round(Number(history.requestedLimit) || 4096))
+        );
+        if (history.records.length > requestedLimit) {
+          history.records.splice(0, history.records.length - requestedLimit);
         }
       }
       history.updatedAt = now;
@@ -503,6 +523,13 @@ export class DeviceProtocolService {
       history.failureReason = '';
       history.lastCount = this.readNumber(control.count) ?? history.records.length;
       history.skipped = this.readNumber(control.skipped) ?? 0;
+      history.nextCursor = this.readNumber(control.next ?? control.cursor) ?? 0;
+      history.remaining = this.readNumber(control.rem ?? control.remaining) ?? 0;
+      history.more = control.more === true || history.remaining > 0;
+      history.pagesCompleted = Math.max(
+        Number(history.pagesCompleted || 0),
+        Number(history.pageIndex || 0)
+      );
       history.updatedAt = now;
     }
 
@@ -548,6 +575,7 @@ export class DeviceProtocolService {
       `支持: ${supported}`,
       `启用: ${enabled}`,
       `记录: ${history.records?.length || 0}/${history.recordsCount || 0}`,
+      `分页: ${history.pagesCompleted || 0} 页，剩余 ${history.remaining || 0} 条`,
       `已用: ${history.usedBytes || 0} 字节`,
       `丢弃: ${history.dropped || 0}`,
       `CRC错误: ${history.crcErrors || 0}`,

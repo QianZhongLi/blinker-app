@@ -21,6 +21,8 @@ Read this before changing the PWA/APP code.
 - Data config local flash storage is carried in TLV control as `ls:{e,mb,mm}`. `storageTarget=local/flash` must not be treated as cloud timeseries storage; `storageTarget=both` means local flash plus cloud TLV history.
 - Data-config saves use compact field policy codes over MQTT JSON: `1=realtime`, `2=storage/local`, `3=storage/cloud`, `4=storage/both`; normal fields are omitted. Keep this packet small enough for constrained devices and do not route it through widget batching.
 - Device local TLV history export is MQTT-only: APP sends `{"c":{"t":"lh","cmd":"dump","rid":"..."}}`, device replies with `data.c` `stat/record/done`, APP caches raw TLV hex in `device.data.localTlvHistory.records` and chart decoding happens on the APP side.
+- Local-history export automatically pages with the device's opaque `next` cursor and `rem/more` fields. Keep each page at 512 records or less, reuse one `rid`, retain earlier pages, cancel superseded requests, and preserve old-device one-page behavior when `more` is absent.
+- Local chart pull caps are 128 (`1h`), 2048 (`1d`), 12000 (`1w`), and 50000 (`1m`); the month cap covers 44640 one-minute records before timestamp filtering.
 - Keep the “拉取本地存储” action above the long data-field table. A failed or timed-out pull must update visible status; chart history requests must never fail silently.
 - The local-history summary shows only the latest five decoded records, with at most six values per record. Keep this preview compact; full cached records remain available to charts and copy/export paths.
 
@@ -46,10 +48,10 @@ Useful protocol test:
 npm run test:protocol
 ```
 
-Angular 12/webpack on Node 20 needs legacy OpenSSL for full builds:
+Angular 12/webpack on Node 20 needs legacy OpenSSL. The option is built into `build:ng`, so use:
 
 ```powershell
-$env:NODE_OPTIONS='--openssl-legacy-provider'; npm run build
+npm run build
 ```
 
 This also syncs `www` to the outer `dist` served by `http://localhost:8080`.

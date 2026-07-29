@@ -216,9 +216,9 @@ export class CloudStorageService {
 
     private localHistoryLimit(quickCode) {
         if (quickCode === '1h') return 128;
-        if (quickCode === '1d') return 512;
-        if (quickCode === '1w') return 512;
-        if (quickCode === '1m') return 512;
+        if (quickCode === '1d') return 2048;
+        if (quickCode === '1w') return 12000;
+        if (quickCode === '1m') return 50000;
         return 256;
     }
 

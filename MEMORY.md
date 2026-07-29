@@ -35,6 +35,7 @@ Read this before changing the PWA/APP code.
   - `{"s1":{"val":30}}`
   - `{"t1":{"tex":"hello"}}`
 - APP button semantics: APP sends the intended next state, then device feedback decides the visual state.
+- Monitor may collapse a nested primary property (`{"b1":{"swi":"on"}}` -> `{"b1":"on"}`), but must never collapse a root widget key such as `{"switch":"off"}` into a bare string. Keep the depth guard in both device service variants.
 - Cloud MQTT button/control sends use a fixed 1 second merge window: after the first operation, collect all top-level keys for 1 second, publish one packet, then start a new 1 second window only if new operations arrive.
 - Local websocket control remains a short 100ms merge window for LAN responsiveness.
 - Default auto component rules: `bool -> button`, `bytes -> number`, slider key prefix is `s`.

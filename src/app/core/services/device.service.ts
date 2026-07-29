@@ -1739,15 +1739,15 @@ export class DeviceService {
 
   private formatMonitorPayload(data: any) {
     try {
-      return JSON.stringify(this.compactMonitorPayload(data));
+      return JSON.stringify(this.compactMonitorPayload(data, 0));
     } catch (error) {
       return String(data);
     }
   }
 
-  private compactMonitorPayload(value: any): any {
+  private compactMonitorPayload(value: any, depth: number): any {
     if (Array.isArray(value)) {
-      return value.map(item => this.compactMonitorPayload(item));
+      return value.map(item => this.compactMonitorPayload(item, depth + 1));
     }
 
     if (!value || typeof value !== 'object' || value instanceof Uint8Array) {
@@ -1755,13 +1755,13 @@ export class DeviceService {
     }
 
     const keys = Object.keys(value);
-    if (keys.length === 1 && this.isPrimaryMonitorProp(keys[0])) {
+    if (depth > 0 && keys.length === 1 && this.isPrimaryMonitorProp(keys[0])) {
       return value[keys[0]];
     }
 
     const compacted = {};
     keys.forEach(key => {
-      compacted[key] = this.compactMonitorPayload(value[key]);
+      compacted[key] = this.compactMonitorPayload(value[key], depth + 1);
     });
     return compacted;
   }

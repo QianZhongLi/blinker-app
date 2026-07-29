@@ -767,6 +767,56 @@ export class DeviceProtocolService {
     };
   }
 
+  buildCompactTlvControlOverride(control: any) {
+    const compactFields: Record<string, number | Record<string, any>> = {};
+    const fields = control?.fields && typeof control.fields === 'object'
+      ? control.fields
+      : {};
+
+    /*
+     * MQTT data-policy field codes:
+     * 1 = realtime, 2 = storage/local, 3 = storage/cloud, 4 = storage/both.
+     * Normal fields are the default and are omitted from the wire payload.
+     */
+    Object.keys(fields).forEach(name => {
+      const field = fields[name] || {};
+      const mode = this.readFieldPolicyMode(field);
+      if (mode === 'realtime') {
+        compactFields[name] = 1;
+        return;
+      }
+      if (mode !== 'storage') return;
+
+      const target = this.normalizeStorageTarget(field.storageTarget) || 'local';
+      compactFields[name] = target === 'cloud' ? 3 : target === 'both' ? 4 : 2;
+    });
+
+    const intervals = control?.intervals && typeof control.intervals === 'object'
+      ? control.intervals
+      : {};
+    const compact: any = {
+      p: control?.policy || 'change-only',
+      i: {
+        s: this.clampInterval(intervals.storage, 60000, 3600000, 60000),
+        n: this.clampInterval(intervals.normal, 1000, 60000, 1000),
+        r: this.clampInterval(intervals.realtime, 10, 1000, 50)
+      },
+      fs: this.clampInterval(control?.fullSnapshotMs, 1000, 3600000, 120000),
+      f: compactFields,
+      ls: {
+        e: !!control?.ls?.e,
+        mb: this.readNumber(control?.ls?.mb) || 1048576,
+        mm: this.readNumber(control?.ls?.mm) ?? 0x02
+      }
+    };
+
+    const schemaId = this.readNumber(control?.schemaId);
+    if (schemaId !== null) {
+      compact.sid = Math.max(0, Math.min(255, Math.round(schemaId)));
+    }
+    return compact;
+  }
+
   private getAppTlvControl(device: BlinkerDevice) {
     if (device?.data?.tlvControl && typeof device.data.tlvControl === 'object') {
       return device.data.tlvControl;

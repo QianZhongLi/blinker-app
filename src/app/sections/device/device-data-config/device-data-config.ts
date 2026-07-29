@@ -205,7 +205,8 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
           ...(this.device.data.tlvControl || {}),
           ...tlvControl
         };
-        this.deviceService.sendData(this.device, { tlv: tlvControl });
+        const mqttTlvControl = this.deviceProtocolService.buildCompactTlvControlOverride(tlvControl);
+        this.deviceService.sendTlvControl(this.device, mqttTlvControl);
         this.refreshView(true);
         if (!silent) {
           this.noticeService.showToast('保存成功');

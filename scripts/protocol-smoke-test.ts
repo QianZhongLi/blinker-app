@@ -63,6 +63,31 @@ async function main() {
   });
   assert.strictEqual(tlvControlPayload, null, 'MQTT tlv control must stay JSON so broker can save it');
 
+  const compactStorageControl = service.buildCompactTlvControlOverride({
+    policy: 'change-only',
+    intervals: { storage: 300000, normal: 2000, realtime: 100 },
+    fullSnapshotMs: 2000,
+    schemaId: 13,
+    fields: {
+      'b1.swi': { mode: 'normal', storage: false },
+      'speed_level.val': { mode: 'storage', storage: true, storageTarget: 'local' },
+      'total_count.val': { mode: 'storage', storage: true, storageTarget: 'both' },
+      'temperature.val': { mode: 'realtime', realtime: true }
+    },
+    ls: { e: true, mb: 1048576, mm: 2 }
+  });
+  assert.deepStrictEqual(compactStorageControl.f, {
+    'speed_level.val': 2,
+    'total_count.val': 4,
+    'temperature.val': 1
+  });
+  assert.strictEqual(compactStorageControl.i.s, 300000);
+  assert.strictEqual(compactStorageControl.sid, 13);
+  assert.ok(
+    Buffer.byteLength(JSON.stringify({ data: { tlv: compactStorageControl } })) < 1024,
+    'compact data control must fit the regular MQTT payload limit'
+  );
+
   const compactControlPayload = await service.buildOutgoingPayload(device, {
     c: {
       p: 'change-only',

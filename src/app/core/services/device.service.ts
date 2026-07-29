@@ -1017,6 +1017,16 @@ export class DeviceService {
     this.send2debug(device, 'send', message);
   }
 
+  sendTlvControl(device: BlinkerDevice, control: any) {
+    const message = JSON.stringify({ tlv: control });
+    this.pushAppDebug('info', 'tlv-control-save', device?.deviceName, {
+      deviceName: device?.deviceName,
+      bytes: message.length,
+      control
+    });
+    this.pubMessage(device, message);
+  }
+
   islocalDevice(device) {
     if (typeof this.lanDeviceList[device.deviceName] != 'undefined') {
       return true

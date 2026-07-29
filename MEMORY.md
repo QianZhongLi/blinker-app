@@ -25,6 +25,7 @@ Read this before changing the PWA/APP code.
 - Local chart pull caps are 128 (`1h`), 2048 (`1d`), 12000 (`1w`), and 50000 (`1m`); the month cap covers 44640 one-minute records before timestamp filtering.
 - Keep the “拉取本地存储” action above the long data-field table. A failed or timed-out pull must update visible status; chart history requests must never fail silently.
 - The local-history summary shows only the latest five decoded records, with at most six values per record. Keep this preview compact; full cached records remain available to charts and copy/export paths.
+- `DeviceDataConfigPage` must bind its route device only after `DataService.userDataLoader` is ready. Always regression-test a cold refresh of `/device-manager/{12-char-id}/data-config`; direct synchronous access to `device.dict` causes a blank page during bootstrap.
 
 ## Layouter2 Rules
 

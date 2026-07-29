@@ -49,6 +49,7 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
   storageDialogRow: DeviceDataConfigRow | null = null;
 
   private deviceSub: Subscription;
+  private loaderSub: Subscription;
   private baselineSignature = '';
   private preferLocalStorageForThisEdit = false;
 
@@ -62,21 +63,21 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.id = this.activatedRoute.snapshot.params['id'];
-    this.device = this.dataService.device.dict[this.id];
-    this.refreshView();
-
-    this.deviceSub = this.device?.subject?.subscribe(() => {
-      this.refreshView();
+    this.loaderSub = this.dataService.userDataLoader.subscribe(loaded => {
+      if (loaded) {
+        this.bindDevice();
+      }
     });
 
-    this.deviceProtocolService.prepareDevice(this.device, true).then(() => {
-      this.refreshView(true);
-    });
+    this.bindDevice();
   }
 
   ngOnDestroy(): void {
     if (this.deviceSub) {
       this.deviceSub.unsubscribe();
+    }
+    if (this.loaderSub) {
+      this.loaderSub.unsubscribe();
     }
   }
 
@@ -348,6 +349,29 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
     if (resetBaseline || !this.baselineSignature) {
       this.resetChangedState();
     }
+  }
+
+  private bindDevice() {
+    const nextDevice = this.dataService.device?.dict?.[this.id];
+    if (!nextDevice) return;
+
+    if (this.device === nextDevice) {
+      this.refreshView();
+      return;
+    }
+
+    if (this.deviceSub) {
+      this.deviceSub.unsubscribe();
+    }
+    this.device = nextDevice;
+    this.refreshView();
+    this.deviceSub = this.device.subject?.subscribe(() => {
+      this.refreshView();
+    });
+
+    this.deviceProtocolService.prepareDevice(this.device, true).then(() => {
+      this.refreshView(true);
+    });
   }
 
   private applyRowMode(row: DeviceDataConfigRow, mode: 'realtime' | 'normal' | 'storage') {

@@ -20,6 +20,17 @@
   </div>
 
   <div class="section-head">
+    <div class="section-title">设备本地记录</div>
+    <button type="button" class="copy-button" (click)="copyLocalHistory()">复制</button>
+  </div>
+  <div class="local-history-box">
+    <pre>{{localHistoryText}}</pre>
+    <button type="button" class="local-history-button" [disabled]="pullingLocalHistory" (click)="pullLocalHistory()">
+      {{ pullingLocalHistory ? '正在拉取...' : '拉取本地存储' }}
+    </button>
+  </div>
+
+  <div class="section-head">
     <div class="section-title">设备数据配置</div>
     <button type="button" class="copy-button" (click)="copyDeviceConfig()">复制</button>
   </div>
@@ -211,17 +222,6 @@
   <div class="hint-box">
     <div>默认普速刷新；实时不入库；存储字段按本地、云端或双存写入 TLV 历史。</div>
     <div>保存后会同步当前频率限制到设备。</div>
-  </div>
-
-  <div class="section-head second">
-    <div class="section-title">本地存储</div>
-    <button type="button" class="copy-button" (click)="copyLocalHistory()">复制</button>
-  </div>
-  <div class="local-history-box">
-    <pre>{{localHistoryText}}</pre>
-    <button type="button" class="local-history-button" [disabled]="pullingLocalHistory" (click)="pullLocalHistory()">
-      {{ pullingLocalHistory ? '正在拉取...' : '拉取本地存储' }}
-    </button>
   </div>
 
   <div class="storage-dialog-backdrop" *ngIf="storageDialogOpen" (click)="closeStorageDialog()"></div>

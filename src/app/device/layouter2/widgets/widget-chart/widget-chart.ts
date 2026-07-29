@@ -22,6 +22,8 @@ export class WidgetChartComponent implements Layouter2Widget {
 
   showNoData = false;
   showChart = false;
+  historyLoading = false;
+  historyLoadFailed = false;
 
   get isHidden() {
     if (this.quickCode == 'rt') return false
@@ -31,6 +33,12 @@ export class WidgetChartComponent implements Layouter2Widget {
   get noticeText() {
     if (this.quickCode == 'rt' && !this.isRealtimeEnabled()) {
       return '数据配置中启用实时以减小间隔'
+    }
+    if (this.quickCode != 'rt' && this.historyLoading) {
+      return '正在读取历史数据'
+    }
+    if (this.quickCode != 'rt' && this.historyLoadFailed) {
+      return '设备未返回本地记录'
     }
     if (this.quickCode != 'rt' && this.showNoData) {
       return '暂无数据'
@@ -239,18 +247,29 @@ export class WidgetChartComponent implements Layouter2Widget {
   }
 
   getDataFromCloud() {
-    if (typeof this.selectedKey != 'undefined')
-      this.cloudStorageService.getTimeSeriesData(this.device, this.selectedKey, this.quickCode)
-        .then(result => {
-          if (result) {
-            if (this.device.data['history'][this.selectedKey][this.quickCode].length > 0) {
-              this.processData();
-              this.showNoData = false;
-            } else {
-              this.showNoData = true;
-            }
-          }
-        });
+    if (typeof this.selectedKey == 'undefined') return;
+
+    this.historyLoading = true;
+    this.historyLoadFailed = false;
+    this.showNoData = false;
+    this.cloudStorageService.getTimeSeriesData(this.device, this.selectedKey, this.quickCode)
+      .then(result => {
+        const records = this.device?.data?.['history']?.[this.selectedKey]?.[this.quickCode] || [];
+        if (result && records.length > 0) {
+          this.processData();
+          this.showNoData = false;
+          return;
+        }
+        this.showNoData = result;
+        this.historyLoadFailed = !result;
+      })
+      .catch(() => {
+        this.historyLoadFailed = true;
+        this.showNoData = false;
+      })
+      .finally(() => {
+        this.historyLoading = false;
+      });
   }
 
   renderRtChart() {

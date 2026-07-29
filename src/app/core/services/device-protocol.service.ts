@@ -469,11 +469,15 @@ export class DeviceProtocolService {
         history.records = [];
         history.loading = true;
         history.startedAt = now;
+        history.timeoutAt = 0;
+        history.failureReason = '';
       }
       if (control.phase === 'cleared') {
         history.records = [];
         history.loading = false;
         history.doneAt = now;
+        history.timeoutAt = 0;
+        history.failureReason = '';
       }
     } else if (command === 'record') {
       const payloadHex = typeof control.hex === 'string' ? control.hex : '';
@@ -495,6 +499,8 @@ export class DeviceProtocolService {
     } else if (command === 'done') {
       history.loading = false;
       history.doneAt = now;
+      history.timeoutAt = 0;
+      history.failureReason = '';
       history.lastCount = this.readNumber(control.count) ?? history.records.length;
       history.skipped = this.readNumber(control.skipped) ?? 0;
       history.updatedAt = now;
@@ -520,10 +526,27 @@ export class DeviceProtocolService {
     const history = device?.data?.localTlvHistory;
     if (!history) return '本地 TLV 历史尚未拉取。';
     const updatedAt = history.updatedAt ? new Date(history.updatedAt).toLocaleString() : '-';
+    const timeoutAt = Number(history.timeoutAt || 0);
+    const doneAt = Number(history.doneAt || 0);
+    const state = history.loading
+      ? '正在通过 MQTT 拉取'
+      : timeoutAt > doneAt
+        ? '设备未回复，拉取超时'
+        : doneAt > 0
+          ? '拉取完成'
+          : history.failureReason === 'broker-offline'
+            ? 'APP 的 MQTT 尚未连接'
+            : '等待拉取';
+    const supported = typeof history.supported === 'boolean'
+      ? (history.supported ? '是' : '否')
+      : '未知';
+    const enabled = typeof history.enabled === 'boolean'
+      ? (history.enabled ? '是' : '否')
+      : '未知';
     return [
-      `状态: ${history.loading ? '拉取中' : '空闲'}`,
-      `支持: ${history.supported === false ? '否' : '是'}`,
-      `启用: ${history.enabled === false ? '否' : '是'}`,
+      `状态: ${state}`,
+      `支持: ${supported}`,
+      `启用: ${enabled}`,
       `记录: ${history.records?.length || 0}/${history.recordsCount || 0}`,
       `已用: ${history.usedBytes || 0} 字节`,
       `丢弃: ${history.dropped || 0}`,

@@ -1304,6 +1304,7 @@ export class DeviceService {
     if (!device) return Promise.resolve(false);
 
     const requestAt = Date.now();
+    const requestedLimit = Math.max(1, Math.min(1023, Math.round(Number(limit) || 256)));
     const requestId = `${requestAt.toString(36)}${Math.floor(Math.random() * 1000).toString(36)}`;
     device.data = device.data || {};
     device.data['localTlvHistory'] = {
@@ -1312,16 +1313,24 @@ export class DeviceService {
       loading: true,
       requestId,
       requestedAt: requestAt,
-      updatedAt: requestAt
+      updatedAt: requestAt,
+      timeoutAt: 0,
+      failureReason: ''
     };
     device.subject?.next({ key: 'loaded' });
+
+    this.pushAppDebug('info', 'local-history-request', device.deviceName, {
+      deviceName: device.deviceName,
+      requestId,
+      limit: requestedLimit
+    });
 
     this.pubMessage(device, JSON.stringify({
       c: {
         t: 'lh',
         cmd: 'dump',
         rid: requestId,
-        limit: Math.max(1, Math.min(1023, Math.round(Number(limit) || 256))),
+        limit: requestedLimit,
         maxFrameBytes: 160
       }
     }));
@@ -1333,6 +1342,7 @@ export class DeviceService {
 
     return new Promise(resolve => {
       const startedAt = Date.now();
+      const timeoutMs = Math.max(8000, Math.min(60000, 5000 + requestedLimit * 35));
       this.localTlvHistoryWaitTimers[device.deviceName] = setInterval(() => {
         const history = device.data?.['localTlvHistory'];
         const done = history
@@ -1340,7 +1350,7 @@ export class DeviceService {
           && history.loading === false
           && Number(history.doneAt || 0) >= requestAt;
 
-        const timeout = Date.now() - startedAt > 5000;
+        const timeout = Date.now() - startedAt > timeoutMs;
         if (done || timeout) {
           clearInterval(this.localTlvHistoryWaitTimers[device.deviceName]);
           delete this.localTlvHistoryWaitTimers[device.deviceName];
@@ -1349,9 +1359,21 @@ export class DeviceService {
             if (history && history.requestId === requestId) {
               history.loading = false;
               history.timeoutAt = Date.now();
+              history.failureReason = 'timeout';
               history.updatedAt = history.timeoutAt;
               device.subject?.next({ key: 'loaded' });
             }
+            this.pushAppDebug('warn', 'local-history-timeout', device.deviceName, {
+              deviceName: device.deviceName,
+              requestId,
+              timeoutMs
+            });
+          } else if (done) {
+            this.pushAppDebug('info', 'local-history-complete', device.deviceName, {
+              deviceName: device.deviceName,
+              requestId,
+              records: history?.records?.length || 0
+            });
           }
           resolve(!!done);
         }

@@ -20,6 +20,7 @@ Read this before changing the PWA/APP code.
 - Home/return-home bulk refresh uses light `{"get":"state"}`. Device control pages use `{"get":"snapshot"}` for full Layouter2 data.
 - Data config local flash storage is carried in TLV control as `ls:{e,mb,mm}`. `storageTarget=local/flash` must not be treated as cloud timeseries storage; `storageTarget=both` means local flash plus cloud TLV history.
 - Device local TLV history export is MQTT-only: APP sends `{"c":{"t":"lh","cmd":"dump","rid":"..."}}`, device replies with `data.c` `stat/record/done`, APP caches raw TLV hex in `device.data.localTlvHistory.records` and chart decoding happens on the APP side.
+- Keep the “拉取本地存储” action above the long data-field table. A failed or timed-out pull must update visible status; chart history requests must never fail silently.
 
 ## Layouter2 Rules
 

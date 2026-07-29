@@ -22,6 +22,7 @@ Read this before changing the PWA/APP code.
 - Data-config saves use compact field policy codes over MQTT JSON: `1=realtime`, `2=storage/local`, `3=storage/cloud`, `4=storage/both`; normal fields are omitted. Keep this packet small enough for constrained devices and do not route it through widget batching.
 - Device local TLV history export is MQTT-only: APP sends `{"c":{"t":"lh","cmd":"dump","rid":"..."}}`, device replies with `data.c` `stat/record/done`, APP caches raw TLV hex in `device.data.localTlvHistory.records` and chart decoding happens on the APP side.
 - Keep the “拉取本地存储” action above the long data-field table. A failed or timed-out pull must update visible status; chart history requests must never fail silently.
+- The local-history summary shows only the latest five decoded records, with at most six values per record. Keep this preview compact; full cached records remain available to charts and copy/export paths.
 
 ## Layouter2 Rules
 

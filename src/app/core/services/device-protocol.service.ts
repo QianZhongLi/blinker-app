@@ -543,7 +543,7 @@ export class DeviceProtocolService {
     const enabled = typeof history.enabled === 'boolean'
       ? (history.enabled ? '是' : '否')
       : '未知';
-    return [
+    const lines = [
       `状态: ${state}`,
       `支持: ${supported}`,
       `启用: ${enabled}`,
@@ -552,7 +552,101 @@ export class DeviceProtocolService {
       `丢弃: ${history.dropped || 0}`,
       `CRC错误: ${history.crcErrors || 0}`,
       `更新时间: ${updatedAt}`
-    ].join('\n');
+    ];
+    const previewLines = this.buildLocalHistoryPreview(device, history.records, 5);
+
+    if (previewLines.length > 0) {
+      lines.push('', '最近记录:', ...previewLines);
+    } else if (doneAt > 0 && Number(history.lastCount || history.recordsCount || 0) > 0) {
+      lines.push('', '最近记录: 已收到记录，但当前 schema 无法解析其字段。');
+    }
+
+    return lines.join('\n');
+  }
+
+  private buildLocalHistoryPreview(device: BlinkerDevice, records: any[], limit: number): string[] {
+    if (!Array.isArray(records) || records.length === 0) return [];
+
+    const currentSchema = this.getCachedSchema(device);
+    return records.slice(-Math.max(1, limit)).map(record => {
+      const payload = this.toUint8Array(
+        record?.payload
+        ?? record?.tlv
+        ?? record?.raw
+        ?? record?.payloadBase64
+        ?? record?.payloadHex
+      );
+      const prefix = this.formatLocalHistoryRecordPrefix(record);
+      if (!payload || payload.length < 3) {
+        return `${prefix} 无效 TLV`;
+      }
+
+      const recordSchemaId = this.readNumber(record?.schemaId ?? record?.schema_id);
+      const schema = recordSchemaId != null && currentSchema?.schemaId !== recordSchemaId
+        ? (this.schemaIdCache.get(recordSchemaId) || currentSchema)
+        : currentSchema;
+      const decoded = this.tryDecodeDirectTlv(payload) || this.tryDecodeForwardedTlv(payload);
+      if (!decoded || !schema) {
+        return `${prefix} TLV=${this.truncateHistoryValue(this.bytesToHex(payload), 48)}`;
+      }
+
+      const values = this.flattenLocalHistoryData(this.entriesToLegacyData(decoded.entries, schema));
+      if (values.length === 0) {
+        return `${prefix} TLV=${this.truncateHistoryValue(this.bytesToHex(payload), 48)}`;
+      }
+
+      const visibleValues = values.slice(0, 6);
+      if (values.length > visibleValues.length) {
+        visibleValues.push(`另有${values.length - visibleValues.length}项`);
+      }
+      return `${prefix} ${visibleValues.join('，')}`;
+    });
+  }
+
+  private formatLocalHistoryRecordPrefix(record: any): string {
+    const seq = this.readNumber(record?.seq);
+    const timestampMs = this.readHistoryTimestampMs(record);
+    const sequenceText = seq == null ? '' : `#${seq} `;
+    const timeText = timestampMs == null
+      ? '时间未知'
+      : new Date(timestampMs).toLocaleString();
+    return `${sequenceText}${timeText}`;
+  }
+
+  private flattenLocalHistoryData(data: any): string[] {
+    if (!this.isPlainObject(data)) return [];
+
+    const values: string[] = [];
+    Object.keys(data).forEach(key => {
+      const value = data[key];
+      if (this.isPlainObject(value)) {
+        Object.keys(value).forEach(propKey => {
+          if (propKey === 'uni') return;
+          values.push(`${key}.${propKey}=${this.formatLocalHistoryValue(value[propKey])}`);
+        });
+        return;
+      }
+
+      values.push(`${key}=${this.formatLocalHistoryValue(value)}`);
+    });
+    return values;
+  }
+
+  private formatLocalHistoryValue(value: any): string {
+    if (value instanceof Uint8Array) {
+      return this.truncateHistoryValue(this.bytesToHex(value), 32);
+    }
+    if (Array.isArray(value)) {
+      return this.truncateHistoryValue(JSON.stringify(value), 32);
+    }
+    if (this.isPlainObject(value)) {
+      return this.truncateHistoryValue(JSON.stringify(value), 32);
+    }
+    return this.truncateHistoryValue(String(value ?? ''), 32);
+  }
+
+  private truncateHistoryValue(value: string, maxLength: number): string {
+    return value.length <= maxLength ? value : `${value.slice(0, maxLength)}...`;
   }
 
   buildDataConfigSnapshot(device: BlinkerDevice, viewMode: DeviceDataViewMode = 'visual') {

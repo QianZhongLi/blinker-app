@@ -231,6 +231,10 @@ async function main() {
   assert.strictEqual(device.data.localTlvHistory.records.length, 1, 'local history record should be cached');
   const localPoints = service.decodeLocalHistoryRecords(device, 's1');
   assert.deepStrictEqual(localPoints, [{ date: 1785000000, value: 42 }], 'local TLV history should decode to chart points');
+  const localSummary = service.buildLocalHistorySummary(device);
+  assert.ok(/最近记录:/.test(localSummary), 'local history summary should expose recent records');
+  assert.ok(/s1\.val=42/.test(localSummary), 'local history summary should expose decoded values');
+  assert.ok(/t1\.tex=hello/.test(localSummary), 'local history summary should expose decoded text');
 
   const boolPackDevice: any = {
     deviceName: 'BOOL_PACK_DEVICE',

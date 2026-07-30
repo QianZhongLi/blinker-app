@@ -1,0 +1,38 @@
+<ion-header *ngIf="loaded && device" no-border [ngClass]="{'dark': headerStyle=='dark','light':headerStyle=='light'}">
+  <ion-toolbar color="transparent" overlayPadding>
+    <ion-buttons slot="start">
+      <ion-back-button text=""></ion-back-button>
+    </ion-buttons>
+    <ion-title (click)="enterDebug()">
+      <div class="device-title-inline">
+        <span class="device-status-dot" *ngIf="deviceService.shouldShowDeviceStatusDot()" [ngClass]="deviceService.getDeviceStatusTone(device)"></span>
+        <span class="device-status-text" *ngIf="deviceService.shouldShowDeviceStatusText()" [ngClass]="deviceService.getDeviceStatusTone(device)">{{deviceService.getDeviceStatusShortText(device)}}</span>
+        <div class="device-title-label name">{{device.config.customName}}</div>
+      </div>
+    </ion-title>
+    <ion-buttons slot="end">
+      <ion-button (click)="connectDevice()" *ngIf="!editMode && device.data.state=='disconnected'">
+        <i class="fal fa-link "></i>
+      </ion-button>
+      <ion-button [routerLink]="['/device-manager',id]" *ngIf="!editMode">
+        <i class="iconfont icon-more"></i>
+        <div redpoint *ngIf="device.data.hasNewVersion"></div>
+      </ion-button>
+      <ion-button (click)="cleanWidgets()" *ngIf="editMode && deviceComponent.indexOf('Layouter')>-1">
+        <i class="iconfont icon-trash"></i>
+      </ion-button>
+      <ion-button (click)="editBackground()" *ngIf="editMode && deviceComponent.indexOf('Layouter')>-1">
+        <i class="iconfont icon-pic"></i>
+      </ion-button>
+      <ion-button (click)="unlock()" *ngIf="!editMode && isDiyDevice && !isSharedDevice">
+        <i class="iconfont icon-edit"></i>
+      </ion-button>
+      <ion-button (click)="lock()" *ngIf="editMode && deviceComponent.indexOf('Layouter')>-1">
+        <i class="iconfont icon-lock"></i>
+      </ion-button>
+    </ion-buttons>
+  </ion-toolbar>
+</ion-header>
+<ion-content *ngIf="loaded" [ngClass]="{'offline': !deviceService.isDeviceAvailable(device)}" fullscreen=true scrollY=false>
+  <ng-template #deviceView></ng-template>
+</ion-content>

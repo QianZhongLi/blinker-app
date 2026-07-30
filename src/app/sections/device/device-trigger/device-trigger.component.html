@@ -1,0 +1,22 @@
+<ion-header>
+  <ion-toolbar overlayPadding>
+    <ion-buttons slot="start">
+      <ion-back-button text=""></ion-back-button>
+    </ion-buttons>
+    <ion-title *ngIf="device">
+      <div class="device-title-inline">
+        <span class="device-status-dot" [ngClass]="deviceService.getDeviceStatusTone(device)"></span>
+        <span class="device-title-label">{{device.config.customName}}触发器配置</span>
+      </div>
+    </ion-title>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content padding>
+  <p>配置方式可见</p>
+  <p>https://diandeng.tech/doc/actions-and-triggers</p>
+  <textarea class="configzone" [(ngModel)]="configData"></textarea>
+  <div class="btnbox">
+    <div fullbtn class="btn40" (click)="saveData()">保存配置</div>
+  </div>
+</ion-content>

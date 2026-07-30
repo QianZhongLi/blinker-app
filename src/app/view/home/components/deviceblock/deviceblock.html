@@ -1,0 +1,25 @@
+<div class="block" (click)="gotoDashboard()" [ngStyle]="{'opacity': enable ? 1 : 0.5}" [ngClass]="{'on': switch}">
+  <div class="status-corner" *ngIf="deviceService.shouldShowDeviceStatusDot()">
+    <span class="device-status-dot" [ngClass]="deviceService.getDeviceStatusTone(device)"></span>
+  </div>
+  <div class="status-text-corner" [ngClass]="deviceService.getDeviceStatusTone(device)" *ngIf="deviceService.shouldShowDeviceStatusText()">
+    {{deviceService.getDeviceStatusShortText(device)}}
+  </div>
+  <div class="lt imgbox">
+    <b-device-img [filename]="device.config.image"></b-device-img>
+  </div>
+  <div class="lb">
+    <span class="device-name-text">{{device.config.customName}}</span>
+    <span class="dev" *ngIf="device.config.isDev">
+      <i class="fal fa-code"></i>
+    </span>
+    <span class="dev" *ngIf="device.config.mode=='ble'">
+      <i class="fab fa-bluetooth-b"></i>
+    </span>
+  </div>
+  <div class="rb" *ngIf="device.data.switch" (click)="tapSwitch($event)">
+    <div class="switch">
+      <i class="fal fa-power-off"></i>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,33 @@
+<ion-header>
+  <ion-toolbar overlayPadding>
+    <ion-buttons slot="start">
+      <ion-button class="back-btn" [disabled]="isSaving" (click)="close()">
+        <ion-icon slot="icon-only" name="chevron-back-outline"></ion-icon>
+      </ion-button>
+    </ion-buttons>
+    <ion-title>粘贴界面配置</ion-title>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content class="ion-padding paste-config-page">
+  <div class="editor-shell">
+    <textarea
+      class="configzone"
+      [(ngModel)]="configData"
+      [readonly]="isSaving"
+      placeholder="请粘贴 zipson 格式的界面配置；留空时会自动尝试读取剪贴板"></textarea>
+  </div>
+
+  <div class="status-line" [class.busy]="isSaving">
+    {{ statusText }}
+  </div>
+
+  <div class="btnbox">
+    <div fullbtn class="btn40" [class.disabled]="isSaving" (click)="save(false)">
+      {{ isSaving ? '正在导入，请耐心等待' : '粘贴导入后续刷新界面' }}
+    </div>
+    <div class="btn40 secondary" [class.disabled]="isSaving" (click)="save(true)">
+      {{ isSaving ? '正在导入，请耐心等待' : '导入并回主页测试' }}
+    </div>
+  </div>
+</ion-content>

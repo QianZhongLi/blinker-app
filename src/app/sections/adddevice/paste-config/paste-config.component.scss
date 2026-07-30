@@ -1,0 +1,79 @@
+.paste-config-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.editor-shell {
+  padding: 12px;
+  background: #fff;
+  border: 1px solid #e7e7e7;
+  border-radius: 10px;
+}
+
+.configzone {
+  width: 100%;
+  height: calc(100vh - 255px);
+  min-height: 220px;
+  border: 0;
+  padding: 0;
+  resize: none;
+  font-size: 13px;
+  line-height: 20px;
+  color: #4d4d4d;
+  background: transparent;
+  font-family: monospace;
+}
+
+.configzone::placeholder {
+  color: #b5b5b5;
+}
+
+.status-line {
+  min-height: 42px;
+  padding: 11px 14px;
+  background: #fff;
+  border: 1px solid #e7e7e7;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 18px;
+  color: #8d8d8d;
+  display: flex;
+  align-items: center;
+}
+
+.status-line.busy {
+  color: #389bee;
+}
+
+.btnbox {
+  display: grid;
+  gap: 10px;
+  margin-top: auto;
+}
+
+.btn40 {
+  width: 100%;
+  height: 44px;
+  border-radius: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  transition: opacity 0.2s ease;
+}
+
+.btn40.secondary {
+  color: #389bee;
+  background: #fff;
+  border: 1px solid #389bee;
+}
+
+.disabled {
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.back-btn {
+  --color: #fff;
+}

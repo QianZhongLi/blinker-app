@@ -1,0 +1,125 @@
+.block {
+  position: relative;
+  width: calc(50vw - 15px);
+  height: 29vw;
+  border-radius: 8px;
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+  background: #fff;
+  font-size: 13px;
+  color: #666666;
+
+  .status-corner {
+    position: absolute;
+    top: 10%;
+    right: 8%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2;
+  }
+
+  .status-text-corner {
+    position: absolute;
+    top: 8%;
+    right: 7%;
+    max-width: 64%;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 4px 12px rgba(39, 52, 76, 0.12);
+    font-size: 11px;
+    line-height: 20px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    z-index: 2;
+  }
+
+  .status-text-corner.green {
+    color: #1f8f47;
+  }
+
+  .status-text-corner.yellow {
+    color: #b57900;
+  }
+
+  .status-text-corner.orange {
+    color: #c86b00;
+  }
+
+  .status-text-corner.red {
+    color: #d64545;
+  }
+
+  .status-text-corner.blue {
+    color: #2a79ba;
+  }
+
+  .lt {
+    position: absolute;
+    top: 7%;
+    left: 7%;
+
+    b-device-img {
+      ::ng-deep {
+        img {
+          max-width: 70px;
+          max-height: 70px;
+        }
+      }
+    }
+
+  }
+
+  .lb {
+    position: absolute;
+    bottom: 10%;
+    left: 7%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: calc(100% - 14%);
+
+    .device-name-text {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  .rb {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    padding: 3% 6% 6% 3%;
+  }
+
+  .switch {
+    height: 9vw;
+    width: 9vw;
+    border-radius: 50%;
+    background-color: #f4f4f4;
+    font-size: 1rem;
+    color: #389bee;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+.block.on {
+  background: linear-gradient(312deg, rgba(55, 118, 246, 1) 0%, rgba(88, 160, 250, 1) 100%);
+  color: #fff;
+
+  .switch {
+    background-color: #fff;
+    padding-top: 1px;
+  }
+}
+
+.dev {
+  color: #cccccc;
+  font-size: 12px;
+}

@@ -1,0 +1,7 @@
+{
+  "name": "blinker-app",
+  "integrations": {
+    "cordova": {}
+  },
+  "type": "angular"
+}

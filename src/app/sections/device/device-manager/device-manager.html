@@ -1,0 +1,32 @@
+<ion-header>
+  <ion-toolbar overlayPadding>
+    <ion-buttons slot="start">
+      <ion-back-button text=""></ion-back-button>
+    </ion-buttons>
+    <ion-title>{{'MENU.DEVICE_MANAGER' | translate}}</ion-title>
+    <ion-buttons slot="end">
+      <ion-button fill="clear" size="small" (click)="showAuthKeyOptions()">授权码</ion-button>
+    </ion-buttons>
+  </ion-toolbar>
+</ion-header>
+<ion-content>
+  <b-item-list *ngIf="loaded">
+    <b-item *ngFor="let deviceName of deviceDataList" [routerLink]="['/device-manager',deviceName]" showArrow="true">
+      <div class="img-box">
+        <b-device-img [filename]="deviceDataDict[deviceName].config.image"></b-device-img>
+        <img *ngIf="deviceDataDict[deviceName].config.mode=='ble'" class="mode" src="assets/img/icon/ble.png" />
+      </div>
+      <div class="text-box">
+        <div class="name device-title-inline">
+          <span class="device-status-dot" *ngIf="deviceService.shouldShowDeviceStatusDot()" [ngClass]="deviceService.getDeviceStatusTone(deviceDataDict[deviceName])"></span>
+          <span class="device-status-text" *ngIf="deviceService.shouldShowDeviceStatusText()" [ngClass]="deviceService.getDeviceStatusTone(deviceDataDict[deviceName])">{{deviceService.getDeviceStatusShortText(deviceDataDict[deviceName])}}</span>
+          <span class="device-title-label">{{deviceDataDict[deviceName].config.customName}}</span>
+        </div>
+        <div class="other device-manager-meta">
+          <span class="device-id">{{deviceName}}</span>
+          <span class="auth-key-inline" selectable (click)="stopInlineAuthClick($event)">授权码：{{getAuthKeyText(deviceDataDict[deviceName])}}</span>
+        </div>
+      </div>
+    </b-item>
+  </b-item-list>
+</ion-content>

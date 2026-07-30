@@ -1,0 +1,13 @@
+<div class="padding" (click)="close()">
+</div>
+<div class="inputbox">
+  <div class="send-box">
+    <form class="send" (ngSubmit)="send()" #formBox="ngForm">
+      <input input-zone type="text" [(ngModel)]="sendmess" name="sendmess"
+        [placeholder]="placeholder" maxlength="255" autofocus #myInput>
+      <button class="btn" type="submit">
+        <i class="fal fa-arrow-up"></i>
+      </button>
+    </form>
+  </div>
+</div>

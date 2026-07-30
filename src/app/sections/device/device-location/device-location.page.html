@@ -1,0 +1,29 @@
+<ion-header>
+  <ion-toolbar overlayPadding>
+    <ion-buttons slot="start">
+      <ion-back-button text=""></ion-back-button>
+    </ion-buttons>
+    <ion-title *ngIf="device">
+      <div class="device-title-inline">
+        <span class="device-status-dot" [ngClass]="deviceService.getDeviceStatusTone(device)"></span>
+        <span class="device-title-label">{{device.config.customName}} 位置</span>
+      </div>
+    </ion-title>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content>
+  <div class="mapbox" #mapbox>
+  </div>
+
+  <div *ngIf="device" class="blinker-box">
+    <div class="addr">
+      <div class="title">当前设定位置：</div>
+      <div>{{address}}</div>
+    </div>
+    <div class="btnbox">
+      <button [disabled]="btnDisabled" [ngStyle]="{'opacity': btnDisabled?'0.5':'1'}" class="savebtn" fullbtn
+        (click)="saveGeolocation()">更新位置</button>
+    </div>
+  </div>
+</ion-content>

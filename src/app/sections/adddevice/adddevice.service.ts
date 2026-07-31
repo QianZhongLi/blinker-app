@@ -10,6 +10,7 @@ import { API } from 'src/app/configs/api.config';
 import { HttpClient } from '@angular/common/http';
 import { BlinkerResponse } from 'src/app/core/model/response.model';
 import { NoticeService } from 'src/app/core/services/notice.service';
+import { BackendAdapterService } from 'src/app/core/services/backend-adapter.service';
 
 @Injectable({
   providedIn: 'root'
@@ -45,7 +46,8 @@ export class AdddeviceService {
     private diagnostic: Diagnostic,
     public network: Network,
     private dataService: DataService,
-    private noticeService: NoticeService
+    private noticeService: NoticeService,
+    private adapter: BackendAdapterService
   ) { }
 
   isRegisted(deviceName) {
@@ -179,19 +181,23 @@ export class AdddeviceService {
   }
 
   addDevice(device): Promise<any> {
-    // 新版后端：POST /user/device { uuid }
     const body = {
-      uuid: device.deviceName,
+      name: device.config && device.config.customName
+        ? device.config.customName
+        : device.deviceName,
       deviceType: device.deviceType || 'DiyArduino'
     };
+    const headers = {
+      'Idempotency-Key': `app-${Date.now()}-${Math.random().toString(16).slice(2)}`
+    };
     console.log(body);
-    return this.http.post<BlinkerResponse>(API.ADDDEVICE.ADDDEVICE, body)
+    return this.http.post(API.ADDDEVICE.ADDDEVICE, body, { headers })
       .toPromise()
       .then(async response => {
         console.log(response);
-        let data = JSON.parse(JSON.stringify(response));
+        const data = this.adapter.adaptCreateDevice(response);
         if (data.message == 1000) {
-          // 创建成功后立即换取连接信息
+          device.deviceName = data.detail.deviceName;
           try {
             const mqttKey = await this.getMqttKey(device);
             if (data.detail && mqttKey) {
@@ -200,7 +206,6 @@ export class AdddeviceService {
           } catch (e) {
             console.warn('换取 MQTT 凭证失败', e);
           }
-          // 返回后端创建的 uuid / authKey，方便授权码页面展示
           return data.detail || true;
         } else {
           this.noticeService.showToast(data.detail)
@@ -285,21 +290,20 @@ export class AdddeviceService {
   }
 
   getMqttKey(device): Promise<any> {
-    // 新版后端：GET /user/device/:uuid/connection
-    const url = `${API.ADDDEVICE.GET_MQTTKEY}/${device.deviceName}/connection`;
-    return this.http.get<BlinkerResponse>(url)
+    const url = `${API.ADDDEVICE.GET_MQTTKEY}/${encodeURIComponent(device.deviceName)}/connection`;
+    return this.http.get(url)
       .toPromise()
       .then(response => {
         console.log(response);
-        let data = JSON.parse(JSON.stringify(response));
+        const data = this.adapter.adaptConnection(response, device.deviceName);
         if (data.message == 1000) {
           const conn = data.detail || {};
-          const brokerKey = conn.clientId || device.deviceName;
+          const brokerKey = conn.broker || conn.clientId || device.deviceName;
           return {
             deviceName: device.deviceName,
             broker: brokerKey,
-            iotId: conn.username,
-            iotToken: conn.password,
+            iotId: conn.iotId || conn.username,
+            iotToken: conn.iotToken || conn.password,
             clientId: brokerKey,
             mode: 'mqtt'
           };

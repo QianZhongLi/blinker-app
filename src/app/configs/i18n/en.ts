@@ -4,6 +4,9 @@ export const locale = {
 	img: 'english.jpg',
 	data: {
 		ACCOUNT: {
+			EMAIL: "Email",
+			EMAIL_CODE: "Email verification code",
+			SEND_EMAIL_CODE: "Send code",
 			USERNAME: "username / e-mail",
 			PASSWORD: "password",
 			PASSWORD2: "password (At least 8 characters)",

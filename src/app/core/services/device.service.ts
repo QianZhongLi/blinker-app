@@ -26,8 +26,7 @@ import { ToastService } from './toast.service';
 import { DeviceProtocolService, DecodedIncomingPayload } from './device-protocol.service';
 import { Storage } from '@ionic/storage';
 import { parse as zipsonParse, stringify as zipsonStringify } from 'zipson';
-
-declare var mqtt;
+import { connect as mqttConnect } from 'mqtt';
 
 const DEBUG_MODE = false
 type DeviceQueryScope = 'home' | 'control';
@@ -900,7 +899,7 @@ export class DeviceService {
       const reconnectKey = this.getMqttReconnectKey(broker);
       this.intentionalMqttDisconnects.delete(reconnectKey);
       console.log('connectMqttBroker:' + broker.vender);
-      let mqttClient = mqtt.connect(broker.host, broker.options)
+      let mqttClient = mqttConnect(broker.host, broker.options)
       broker.client = mqttClient;
       // console.log(broker);
       mqttClient.on('connect', () => {

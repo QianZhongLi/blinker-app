@@ -36,15 +36,21 @@
 
     input {
       flex-grow: 1;
+      min-width: 0;
       height: 50px;
       line-height: 22px;
     }
 
-    .iconfont {
-      position: absolute;
-      right: 20px;
-      font-size: 20px;
-      padding: 0 10px;
+    .code-button {
+      flex: none;
+      border: 0;
+      background: transparent;
+      color: var(--ion-color-primary, #3880ff);
+      padding: 0 0 0 12px;
+
+      &:disabled {
+        opacity: .5;
+      }
     }
   }
 

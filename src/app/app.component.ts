@@ -133,7 +133,11 @@ export class AppComponent {
 
   async checkLoginStatus() {
     if (this.authService.isLogin()) {
-      await this.userService.getAllInfo();
+      if (await this.authService.checkAuthState()) {
+        await this.userService.getAllInfo();
+      } else {
+        this.authService.logout();
+      }
     } else if (environment.devAuthBypass) {
       await this.authService.login('localuser', 'dev-bypass');
       await this.userService.getAllInfo();

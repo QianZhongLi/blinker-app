@@ -3,33 +3,37 @@ import { environment } from 'src/environments/environment';
 // MQTT over WebSocket (browser mqtt client only supports ws/wss)
 export const BROKER_HOST = environment.mqttHost || 'ws://localhost:1884';
 
-const SERVER_URL_BASE = environment.apiBase || 'http://localhost:3001';
+const SERVER_URL_BASE = environment.apiBase || 'http://localhost:7000';
 const SERVER_URL = SERVER_URL_BASE;
 const SERVER_URL2 = SERVER_URL_BASE;
+const API_V1 = SERVER_URL + '/api/v1';
 
 export const API = {
-    LOGIN: SERVER_URL + '/user/login',
+    LOGIN: API_V1 + '/auth/email/login',
     REGISTER: SERVER_URL + '/user/register',
     RETRIEVE: SERVER_URL + '/user/password/reset',
     SMSCODE: SERVER_URL + '/user/smscode',
     AUTH: {
-        LOGIN: SERVER_URL + '/user/login',
+        CHALLENGE: API_V1 + '/auth/altcha/challenge',
+        EMAIL_CODE: API_V1 + '/auth/email/code',
+        LOGIN: API_V1 + '/auth/email/login',
+        LOGOUT: API_V1 + '/auth/logout',
         REGISTER: SERVER_URL + '/user/register',
         RETRIEVE: SERVER_URL + '/user/password/reset',
         SMSCODE: SERVER_URL + '/user/smscode',
-        CHECK: SERVER_URL + '/user/token/check',
+        CHECK: API_V1 + '/auth/me',
     },
     USER: {
-        ALL: SERVER_URL + '/user/devices',
-        DEVICE: SERVER_URL + '/user/devices',
-        INFO: SERVER_URL + '/user/profile/get',
+        ALL: API_V1 + '/devices',
+        DEVICE: API_V1 + '/devices',
+        INFO: API_V1 + '/auth/me',
         SAVE_CONFIG: SERVER_URL + '/user/config/save',
         AVATAR: SERVER_URL_BASE + '/avatar',
         UPLOAD_AVATAR: SERVER_URL + '/user/avatar/upload',
         CHANGE_PASSWORD: SERVER_URL + '/user/password/change',
         CHANGE_PROFILE: SERVER_URL + '/user/profile/modify',
-        ADD_DEVICE: SERVER_URL + '/user/device',
-        DEL_DEVICE: SERVER_URL + '/user/device/remove',
+        ADD_DEVICE: API_V1 + '/devices',
+        DEL_DEVICE: API_V1 + '/devices',
         CANCEL_ACCOUNT: SERVER_URL + '/user/cancel'
     },
     DEVICE: {
@@ -51,8 +55,8 @@ export const API = {
         PUBLIC: SERVER_URL2 + '/device/conf/all',
     },
     ADDDEVICE: {
-        ADDDEVICE: SERVER_URL + '/user/device',
-        GET_MQTTKEY: SERVER_URL + '/user/device',
+        ADDDEVICE: API_V1 + '/devices',
+        GET_MQTTKEY: API_V1 + '/devices',
         CHECK: SERVER_URL + '/user/device/check',
         ADDDEVICE_SCAN: SERVER_URL + '/user/device/scancode/register',
     },

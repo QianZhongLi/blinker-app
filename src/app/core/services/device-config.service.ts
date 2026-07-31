@@ -104,15 +104,15 @@ export class DeviceConfigService {
   async init() {
     this.dataService.initCompleted.subscribe(async (state) => {
       if (state) {
-        this._addDevDeviceList = await this.storage.get('addDevDeviceList')
-        this._addPublicDeviceList = await this.storage.get('addPublicDeviceList')
+        this._addDevDeviceList = await this.storage.get('addDevDeviceList') || []
+        this._addPublicDeviceList = await this.storage.get('addPublicDeviceList') || []
 
-        this._devDeviceConfig = await this.storage.get('devDeviceConfig')
-        this._publicDeviceConfig = await this.storage.get('publicDeviceConfig')
+        this._devDeviceConfig = await this.storage.get('devDeviceConfig') || {}
+        this._publicDeviceConfig = await this.storage.get('publicDeviceConfig') || {}
 
-        this.getLocalDeviceConfig();
-        await this.getPublicDeviceConfig();
-        await this.getDevDeviceConfig();
+        await this.getLocalDeviceConfig();
+        if (API.USER.ALL.indexOf('/api/v1/') < 0) await this.getPublicDeviceConfig();
+        if (API.USER.ALL.indexOf('/api/v1/') < 0) await this.getDevDeviceConfig();
         this.loaded.next(true)
       }
     })

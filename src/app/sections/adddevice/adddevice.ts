@@ -67,20 +67,7 @@ export class AddDevicePage {
   }
 
   transformDeviceList(list) {
-    let replaced = false;
-    let newList = JSON.parse(JSON.stringify(list));
-    for (let group of newList) {
-      if (group.vendername != '点灯') continue;
-      for (let device of group.devices) {
-        if (device.name == '独立设备' && !replaced) {
-          replaced = true;
-          device.name = '粘贴界面配置导入';
-          device.deviceType = 'PasteLayout';
-          device.isSpecial = true;
-        }
-      }
-    }
-    return newList;
+    return JSON.parse(JSON.stringify(list));
   }
 
   getItems(e: any) {

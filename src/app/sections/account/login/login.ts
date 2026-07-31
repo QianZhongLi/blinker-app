@@ -16,10 +16,9 @@ import { FirstModalComponent } from '../first-modal/first-modal.component';
 export class LoginPage {
   LOGO = CONFIG.LOGIN_LOGO;
 
-  username: string = "";
-  password: string = "";
-
-  pwshow = false;
+  email: string = "";
+  code: string = "";
+  sendingCode = false;
 
   showPoweredBy = true;
 
@@ -42,25 +41,49 @@ export class LoginPage {
   }
 
   async login() {
+    if (!this.isEmailValid()) {
+      this.noticeService.showToast('请输入正确的邮箱地址')
+      return;
+    }
+    if (!/^\d{6}$/.test(this.code)) {
+      this.noticeService.showToast('请输入 6 位邮箱验证码')
+      return;
+    }
     await this.noticeService.showLoading('login')
-    if (this.username.length <= 0) {
-      this.noticeService.showToast('needPhoneNumberOrUserName')
-      return;
-    }
-    if (this.password.length < 8) {
-      this.noticeService.showToast('needPassword')
-      return;
-    }
-    if (await this.authService.login(this.username, this.password)) {
-      await this.userService.getAllInfo();
-      await this.noticeService.hideLoading()
+    try {
+      if (!await this.authService.login(this.email.trim(), this.code)) {
+        this.noticeService.showToast('邮箱或验证码错误')
+        return;
+      }
+      if (!await this.userService.getAllInfo()) {
+        this.noticeService.showToast('登录成功，但设备信息加载失败')
+        return;
+      }
       this.navCtrl.navigateRoot('/');
+    } finally {
+      await this.noticeService.hideLoading()
     }
-
   }
 
-  showPassword() {
-    this.pwshow = !this.pwshow
+  async sendCode() {
+    if (!this.isEmailValid()) {
+      this.noticeService.showToast('请输入正确的邮箱地址')
+      return;
+    }
+    this.sendingCode = true;
+    try {
+      if (await this.authService.sendEmailCode(this.email.trim())) {
+        this.noticeService.showToast('验证码已发送')
+      } else {
+        this.noticeService.showToast('验证码发送失败')
+      }
+    } finally {
+      this.sendingCode = false;
+    }
+  }
+
+  private isEmailValid() {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.email.trim());
   }
 
   onFocus() {

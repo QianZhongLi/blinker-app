@@ -151,8 +151,6 @@ function installBlinkerDebugLogBridge() {
   });
 }
 
-installBlinkerDebugLogBridge();
-
 if (environment.production) {
   enableProdMode();
 }

@@ -81,7 +81,7 @@ export class DataService {
 
     load(data) {
         this.user = {
-            avatar: API.USER.AVATAR + `/${data.profiles.avatar}.jpg?date = ${(new Date()).getTime()}`,
+            avatar: data.profiles.avatar ? API.USER.AVATAR + `/${data.profiles.avatar}.jpg?date = ${(new Date()).getTime()}` : 'assets/img/avatar.png',
             username: data.profiles.username,
             phone: data.profiles.phone,
             level: data.profiles.userLevel

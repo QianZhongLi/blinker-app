@@ -37,12 +37,14 @@ export class BackendAdapterService {
     };
   }
 
-  adaptDeviceList(resp: { message: number, detail: any }): any {
-    let rawDevices = resp.detail && resp.detail.devices ? resp.detail.devices : [];
+  adaptDeviceList(resp: any): any {
+    let rawDevices = Array.isArray(resp && resp.devices)
+      ? resp.devices
+      : (resp.detail && resp.detail.devices ? resp.detail.devices : []);
 
     if (!environment.showLoadTestDevices) {
       rawDevices = rawDevices.filter(d => {
-        const uuid = d.uuid || d.deviceName || '';
+        const uuid = d.deviceId || d.uuid || d.deviceName || '';
         return !uuid.toString().toLowerCase().startsWith('load-');
       });
     }
@@ -52,7 +54,7 @@ export class BackendAdapterService {
     const brokers: any[] = [];
 
     for (const d of rawDevices) {
-      const deviceName = d.uuid || d.deviceName || String(d.id);
+      const deviceName = d.deviceId || d.uuid || d.deviceName || String(d.id);
       const serverConfig = (typeof d.config === 'object' && d.config !== null) ? d.config : {};
       const clientId = d.client_id || d.clientId || deviceName;
       const appClientId = this.buildAppShadowClientId(clientId);
@@ -72,7 +74,7 @@ export class BackendAdapterService {
         deviceType: d.device_type || serverConfig.deviceType || d.deviceType || 'DiyArduino',
         config: {
           broker: appClientId,
-          customName: serverConfig.customName || serverConfig.name || deviceName,
+          customName: serverConfig.customName || serverConfig.name || d.name || deviceName,
           mode: serverConfig.mode || 'mqtt',
           disabled: !!serverConfig.disabled,
           image: serverConfig.image || '',
@@ -129,23 +131,23 @@ export class BackendAdapterService {
     };
   }
 
-  adaptCreateDevice(resp: { message: number, detail: any }): any {
-    const d = resp.detail || {};
+  adaptCreateDevice(resp: any): any {
+    const d = resp.device || resp.detail || {};
     return {
-      message: resp.message,
+      message: resp.message || (d.deviceId || d.uuid ? 1000 : -1),
       detail: {
-        deviceName: d.uuid,
-        authKey: d.authKey,
-        deviceType: 'DiyArduino'
+        deviceName: d.deviceId || d.uuid,
+        authKey: resp.authKey || d.authKey,
+        deviceType: d.deviceType || 'DiyArduino'
       }
     };
   }
 
-  adaptConnection(resp: { message: number, detail: any }, deviceName: string): any {
-    const d = resp.detail || {};
+  adaptConnection(resp: any, deviceName: string): any {
+    const d = resp.mqtt || resp.detail || {};
     const brokerKey = d.clientId || deviceName;
     return {
-      message: resp.message,
+      message: resp.message || (d.clientId ? 1000 : -1),
       detail: {
         deviceName: deviceName,
         broker: brokerKey,

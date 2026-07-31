@@ -31,9 +31,22 @@ export class ServerInterceptor implements HttpInterceptor {
       return this.dataService.auth.token
   }
 
-  // 判断是否是新版本地后端请求
-  private isLocalBackend(req: HttpRequest<any>): boolean {
-    return req.url.startsWith(environment.apiBase) || req.url.startsWith(environment.deviceApiBase);
+  private isGatewayRequest(req: HttpRequest<any>): boolean {
+    return req.url.startsWith(environment.apiBase);
+  }
+
+  private isDeviceBackendRequest(req: HttpRequest<any>): boolean {
+    return req.url.startsWith(environment.deviceApiBase);
+  }
+
+  private isPublicAuthRequest(req: HttpRequest<any>): boolean {
+    return req.url.indexOf('/api/v1/auth/altcha/challenge') > -1
+      || req.url.indexOf('/api/v1/auth/email/code') > -1
+      || req.url.indexOf('/api/v1/auth/email/login') > -1;
+  }
+
+  private isAuthRequest(req: HttpRequest<any>): boolean {
+    return req.url.indexOf('/api/v1/auth/') > -1;
   }
 
   constructor(
@@ -46,15 +59,20 @@ export class ServerInterceptor implements HttpInterceptor {
   intercept(req: HttpRequest<any>, next: HttpHandler): Observable<HttpEvent<any>> {
     let newReq = req.clone();
 
-    if (this.isLocalBackend(req)) {
-      // 新版后端使用 Bearer token 鉴权
+    if (this.isGatewayRequest(req)) {
+      const authToken = this.isPublicAuthRequest(req) ? undefined : this.token;
+      if (authToken) {
+        newReq = newReq.clone({
+          headers: newReq.headers.set('Authorization', 'Bearer ' + authToken)
+        });
+      }
+    } else if (this.isDeviceBackendRequest(req)) {
       const authToken = this.token || environment.userToken;
       if (authToken) {
         newReq = newReq.clone({
           headers: newReq.headers.set('Authorization', 'Bearer ' + authToken)
         });
       }
-      // 不再追加旧版的 uuid/token query
     } else {
       // 旧版云端接口保持原来的 query 参数鉴权
       if (!req.params.has('uuid') && typeof this.token != 'undefined') {
@@ -67,7 +85,7 @@ export class ServerInterceptor implements HttpInterceptor {
     return next.handle(newReq).pipe(
       map((event: HttpEvent<any>) => {
         if (event instanceof HttpResponse && event.status == 200) {
-          if (typeof event.body.message != 'undefined' && event.body.message != 1000) {
+          if (event.body && typeof event.body.message != 'undefined' && event.body.message != 1000) {
             this.processErrorCode(event.body.message)
           }
           return event;
@@ -78,6 +96,10 @@ export class ServerInterceptor implements HttpInterceptor {
         if (err instanceof HttpErrorResponse) {
           console.log('ErrorResponse', err.status, err);
           const suppressToast = newReq.headers.get('X-Silent-Error') === '1';
+          if (err.status === 401 && this.token && !this.isAuthRequest(newReq)) {
+            this.authService.logout();
+            return throwError(err);
+          }
           if (!suppressToast) {
             this.processErrorResponse(err.status);
           }

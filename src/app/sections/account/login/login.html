@@ -10,24 +10,24 @@
   <form class="form-box" (ngSubmit)="login()" #formBox="ngForm">
     <div class="input-box">
       <div class="item-img">
-        <i class="fal fa-user"></i>
+        <i class="fal fa-envelope"></i>
       </div>
-      <input [(ngModel)]="username" name="username" placeholder="{{'ACCOUNT.USERNAME' | translate}}" (focus)="onFocus()" (blur)="onBlur()">
+      <input type="email" [(ngModel)]="email" name="email" autocomplete="email"
+        placeholder="{{'ACCOUNT.EMAIL' | translate}}" (focus)="onFocus()" (blur)="onBlur()">
     </div>
     <div class="input-box">
       <div class="item-img">
         <i class="fal fa-lock-alt"></i>
       </div>
-      <input type="{{pwshow?'text':'password'}}" [(ngModel)]="password" name="password" placeholder="{{'ACCOUNT.PASSWORD' | translate}}"
+      <input type="text" inputmode="numeric" maxlength="6" [(ngModel)]="code" name="code"
+        autocomplete="one-time-code" placeholder="{{'ACCOUNT.EMAIL_CODE' | translate}}"
         (focus)="onFocus()" (blur)="onBlur()">
-      <i class="iconfont" [ngClass]="{'icon-eye-open': pwshow,'icon-eye-close':!pwshow}" (click)="showPassword()"></i>
+      <button class="code-button" type="button" [disabled]="sendingCode" (click)="sendCode()">
+        {{'ACCOUNT.SEND_EMAIL_CODE' | translate}}
+      </button>
     </div>
     <button type="submit" fullbtn>{{'ACCOUNT.LOGIN' | translate}}</button>
   </form>
-  <div class="other-btn">
-    <div [routerLink]="['/retrieve']">{{'ACCOUNT.RETRIEVE' | translate}}</div>
-    <div [routerLink]="['/register']">{{'ACCOUNT.REGISTER' | translate}}</div>
-  </div>
   <div class="other animated fadeInUp" *ngIf="showPoweredBy">
     <div>
       <span link-text (click)="openUrl(USER_AGREEMENT,'用户协议')">

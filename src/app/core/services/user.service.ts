@@ -7,6 +7,7 @@ import { API } from 'src/app/configs/api.config';
 import { DataService } from './data.service';
 import { BackendAdapterService } from './backend-adapter.service';
 import { environment } from 'src/environments/environment';
+import { DeviceService } from './device.service';
 
 @Injectable({
   providedIn: 'root'
@@ -29,7 +30,8 @@ export class UserService {
     private http: HttpClient,
     private dataService: DataService,
     private noticeService: NoticeService,
-    private adapter: BackendAdapterService
+    private adapter: BackendAdapterService,
+    private deviceService: DeviceService
   ) { }
 
   async getAllInfo(): Promise<boolean> {
@@ -58,7 +60,7 @@ export class UserService {
       .then(response => {
         console.log(response);
         const data = JSON.parse(JSON.stringify(response));
-        return data.message == 1000;
+        return data.message == 1000 || !!data.data;
       })
       .catch(this.handleError);
   }
@@ -69,7 +71,7 @@ export class UserService {
       .then(response => {
         console.log(response);
         const data = JSON.parse(JSON.stringify(response));
-        return data.message == 1000;
+        return data.message == 1000 || Array.isArray(data.devices);
       })
       .catch(this.handleError);
   }
@@ -80,13 +82,14 @@ export class UserService {
   }
 
   delDevice(device) {
+    const url = `${API.USER.DEL_DEVICE}/${encodeURIComponent(device.deviceName)}`;
     return this.http
-      .post(API.USER.DEL_DEVICE, { deviceName: device.deviceName })
+      .delete(url)
       .toPromise()
       .then(response => {
         console.log(response);
         const data = JSON.parse(JSON.stringify(response));
-        return data.message == 1000;
+        return data.message == 1000 || !!data.device;
       })
       .catch(this.handleError);
   }
@@ -168,22 +171,29 @@ export class UserService {
   private async fetchAllInfo(): Promise<boolean> {
     try {
       const offlineSharedState = this.snapshotOfflineSharedState();
-      const resp = await this.http.get<BlinkerResponse>(API.USER.ALL).toPromise();
+      const resp: any = await this.http.get(API.USER.ALL).toPromise();
       console.log(JSON.parse(JSON.stringify(resp)));
 
-      if (resp.message != 1000) {
+      const adapted = this.adapter.adaptDeviceList(resp);
+      if (adapted.message != 1000) {
         this.lastAllInfoResult = false;
         return false;
       }
 
-      const adapted = this.adapter.adaptDeviceList(resp);
       const devices = adapted.detail.devices || [];
       const brokers = adapted.detail.brokers || [];
       const pendingDevices = devices;
 
       await this.loadDeviceConnections(pendingDevices, brokers);
 
+      const reloadBrokers = !this.dataService.firstBoot && !!this.dataService.brokers;
+      if (reloadBrokers) {
+        await this.deviceService.disconnectMqttBrokers();
+      }
       this.dataService.load(adapted.detail);
+      if (reloadBrokers) {
+        this.deviceService.connectMqttBrokers();
+      }
       this.restoreOfflineSharedState(offlineSharedState);
       this.lastAllInfoResult = true;
       return true;
@@ -210,15 +220,16 @@ export class UserService {
   }
 
   private async loadDeviceConnection(device: any, brokers: any[]) {
-    const url = `${environment.apiBase}/user/device/${device.deviceName}/connection`;
+    const url = `${API.USER.DEVICE}/${encodeURIComponent(device.deviceName)}/connection`;
     const retryDelays = this.getConnectionRetryDelays();
     let lastError: any = null;
 
     for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
       try {
-        const connResp = await this.http.get<BlinkerResponse>(url).toPromise();
-        if (connResp.message == 1000) {
-          this.applyDeviceConnection(device, brokers, connResp.detail || {});
+        const connResp: any = await this.http.get(url).toPromise();
+        const adapted = this.adapter.adaptConnection(connResp, device.deviceName);
+        if (adapted.message == 1000) {
+          this.applyDeviceConnection(device, brokers, adapted.detail || {});
           return true;
         }
 
@@ -233,6 +244,11 @@ export class UserService {
     }
 
     console.warn('get device connection failed', device.deviceName, lastError);
+    const brokerKey = device.config && device.config.broker;
+    const brokerIndex = brokers.findIndex(broker =>
+      broker.deviceName === brokerKey || broker.deviceName === device.deviceName
+    );
+    if (brokerIndex >= 0) brokers.splice(brokerIndex, 1);
     return false;
   }
 
@@ -243,9 +259,11 @@ export class UserService {
 
     const previousBrokerKey = device.config.broker || device.deviceName;
     const brokerKey = conn.clientId || previousBrokerKey;
+    const username = conn.username || conn.iotId;
+    const password = conn.password || conn.iotToken;
 
-    device.config.username = conn.username;
-    device.config.password = conn.password;
+    device.config.username = username;
+    device.config.password = password;
     device.config.clientId = brokerKey;
     device.config.broker = brokerKey;
 
@@ -257,8 +275,8 @@ export class UserService {
 
     if (broker) {
       broker.deviceName = brokerKey;
-      broker.iotId = conn.username;
-      broker.iotToken = conn.password;
+      broker.iotId = username;
+      broker.iotToken = password;
     }
   }
 

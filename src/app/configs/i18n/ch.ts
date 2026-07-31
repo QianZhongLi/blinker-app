@@ -4,6 +4,9 @@ export const locale = {
 	img: 'chinese.jpg',
 	data: {
 		ACCOUNT: {
+			EMAIL: "邮箱",
+			EMAIL_CODE: "邮箱验证码",
+			SEND_EMAIL_CODE: "发送验证码",
 			USERNAME: "用户名 / 手机号",
 			PASSWORD: "密码",
 			PASSWORD2: "密码（至少8位字符）",

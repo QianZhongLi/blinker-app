@@ -2,15 +2,65 @@
   [ngStyle]="{'height': config.background.isFull?'100vh':bgPosition}">
   <img src={{config.background.img}} *ngIf="config.background.img !=''">
 </div>
-<div device-box #gridsterBox>
+<div device-box #gridsterBox (click)="onGridClick($event)">
   <gridster [options]="options">
     <ng-container *ngFor="let widget of dashboard">
       <gridster-item [item]="widget"
-        [ngClass]="{'default':widget.bg==0,'translucent':widget.bg==1,'transparent':widget.bg==2,'round':widget.bg==3}">
-        <widget-dynamic [widget]="widget" [device]="device" [resizeEvent]="resizeEvent"></widget-dynamic>
+        [ngClass]="{'default':widget.bg==0,'translucent':widget.bg==1,'transparent':widget.bg==2,'round':widget.bg==3,'generated-placement-preview':!!widget.__generatedPlacementPreview,'layout-selection-active':hasSelection,'layout-selected':isSelected(widget),'layout-selection-dimmed':isSelectionDimmed(widget)}">
+        <widget-dynamic [widget]="widget" [device]="device" [resizeEvent]="resizeEvent"
+          [isDemo]="previewOnly"></widget-dynamic>
+        <div class="layout-selection-surface" *ngIf="mode=='1' && !previewOnly"
+          [attr.data-widget-key]="widget.key"
+          (mousedown)="onWidgetMouseDown($event, widget)"
+          (touchstart)="onWidgetTouchStart($event, widget)"
+          (touchmove)="onWidgetTouchMove($event)"
+          (touchend)="onWidgetTouchEnd()"
+          (touchcancel)="onWidgetTouchEnd()"
+          (tap)="onWidgetTap($event, widget)"
+          (contextmenu)="onWidgetContextMenu($event, widget)">
+          <span class="layout-selection-check" *ngIf="mobileSelectionMode && isSelected(widget)">
+            <i class="fal fa-check"></i>
+          </span>
+        </div>
       </gridster-item>
     </ng-container>
   </gridster>
+</div>
+<div class="layout-marquee" data-testid="layouter-marquee"
+  *ngIf="marqueeActive && marqueeMoved" [ngStyle]="marqueeStyle"></div>
+<div class="layout-selection-toolbar" *ngIf="mode=='1' && !previewOnly" (click)="$event.stopPropagation()">
+  <span class="selection-count" [class.active]="hasSelection">{{selectionCount}}</span>
+  <button type="button" data-testid="layouter-selection-edit" title="编辑选中组件" [disabled]="selectionCount!=1" (click)="editSelectedWidget()">
+    <i class="fal fa-pen"></i>
+  </button>
+  <button type="button" data-testid="layouter-selection-copy" title="复制选中组件" [disabled]="!hasSelection" (click)="copySelectedWidgets()">
+    <i class="fal fa-copy"></i>
+  </button>
+  <button type="button" data-testid="layouter-selection-paste" title="粘贴组件" (click)="pasteWidgets()">
+    <i class="fal fa-paste"></i>
+  </button>
+  <button type="button" data-testid="layouter-selection-delete" title="删除选中组件" [disabled]="!hasSelection" (click)="deleteSelectedWidgets()">
+    <i class="fal fa-trash-alt"></i>
+  </button>
+  <button type="button" data-testid="layouter-selection-clear" title="取消选择" [disabled]="!hasSelection" (click)="clearSelection()">
+    <i class="fal fa-times"></i>
+  </button>
+</div>
+<div class="layout-context-menu" *ngIf="contextMenu.visible"
+  [ngStyle]="{'left.px':contextMenu.x,'top.px':contextMenu.y}"
+  (mousedown)="$event.stopPropagation()" (click)="$event.stopPropagation()">
+  <button type="button" [disabled]="selectionCount!=1" (click)="editSelectedWidget()">
+    <i class="fal fa-pen"></i><span>编辑</span>
+  </button>
+  <button type="button" [disabled]="!hasSelection" (click)="copySelectedWidgets()">
+    <i class="fal fa-copy"></i><span>复制</span>
+  </button>
+  <button type="button" (click)="pasteWidgets(true)">
+    <i class="fal fa-paste"></i><span>原地替换</span>
+  </button>
+  <button type="button" [disabled]="!hasSelection" (click)="deleteSelectedWidgets()">
+    <i class="fal fa-trash-alt"></i><span>删除</span>
+  </button>
 </div>
 <div class="animated slideInUp faster layouter-bar" *ngIf="mode=='1'">
   <widget-listbar></widget-listbar>

@@ -8,6 +8,7 @@ import { ShareService } from '../share.service';
 import { DataService } from 'src/app/core/services/data.service';
 import { API } from 'src/app/configs/api.config';
 import { NoticeService } from 'src/app/core/services/notice.service';
+import { Subscription } from 'rxjs';
 
 @Component({
   selector: 'share-edit',
@@ -18,6 +19,7 @@ export class ShareEditPage {
 
   id;
   device;
+  private loaderSub: Subscription;
 
   alert;
 
@@ -26,7 +28,7 @@ export class ShareEditPage {
   }
 
   get deviceName() {
-    return deviceName12(this.device.deviceName);
+    return this.device ? deviceName12(this.device.deviceName) : '';
   }
 
   get AVATAR_API() {
@@ -46,10 +48,14 @@ export class ShareEditPage {
 
   ngOnInit(): void {
     this.id = this.activatedRoute.snapshot.params['id'];
-    this.device = this.dataService.device.dict[this.id];
+    this.loaderSub = this.dataService.userDataLoader.subscribe(loaded => {
+      if (loaded) this.bindDevice();
+    });
+    this.bindDevice();
   }
 
   ngOnDestroy(): void {
+    if (this.loaderSub) this.loaderSub.unsubscribe();
     if (typeof this.alert != 'undefined')
       this.alert.dismiss();
   }
@@ -88,6 +94,11 @@ export class ShareEditPage {
         this.shareSelected = 99;
       });
     }, 500);
+  }
+
+  private bindDevice() {
+    const device = this.dataService.device?.dict?.[this.id];
+    if (device) this.device = device;
   }
 
 }

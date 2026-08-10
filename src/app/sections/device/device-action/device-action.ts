@@ -4,7 +4,7 @@ import { ActivatedRoute } from '@angular/router';
 import { NoticeService } from 'src/app/core/services/notice.service';
 import { DeviceService } from 'src/app/core/services/device.service';
 import { DeviceActionConfigService } from 'src/app/core/services/device-action-config.service';
-import { Observable, of } from 'rxjs';
+import { Observable } from 'rxjs';
 
 @Component({
   selector: 'blinker-device-action',
@@ -40,22 +40,7 @@ export class DeviceActionComponent implements OnInit {
 
     this.subscription = this.dataService.userDataLoader.subscribe(loaded => {
       if (loaded) {
-        this.id = this.activatedRoute.snapshot.params['id'];
-        this.device = this.dataService.device.dict[this.id]
-        console.log(this.id);
-        console.log(this.device);
-        this.layouterData = this.deviceActionConfigService.getLayouter(this.device);
-        console.log(this.device);
-        console.log(this.layouterData);
-        if (this.layouterData == null) {
-          this.setConfigData(`[\n]`)
-          return
-        }
-        if (typeof this.layouterData.actions == 'undefined') {
-          this.setConfigData(`[\n]`)
-          return
-        }
-        this.setConfigData(JSON.stringify(this.layouterData.actions))
+        void this.bindDevice();
       }
     })
   }
@@ -87,13 +72,29 @@ export class DeviceActionComponent implements OnInit {
 
   canDeactivate(): Observable<boolean> | Promise<boolean> | boolean {
     if (this.configData === this.baseline) return true;
-    const shouldSave = window.confirm('动作配置尚未保存，是否保存？\n确定保存并退出，取消放弃保存并退出。');
-    if (!shouldSave) return of(true);
-    return this.saveData(true);
+    return this.noticeService.confirmUnsavedChanges(() => this.saveData(true));
   }
 
   private setConfigData(value: string) {
     this.configData = value;
     this.baseline = value;
+  }
+
+  private async bindDevice() {
+    this.id = this.activatedRoute.snapshot.params['id'];
+    this.device = this.dataService.device.dict[this.id];
+    if (!this.device) return;
+
+    const loadedConfig = await this.deviceService.loadDeviceConfig(this.device);
+    if (loadedConfig && typeof loadedConfig === 'object') {
+      Object.assign(this.device.config, loadedConfig);
+    }
+    await this.deviceActionConfigService.ensureLocalActions(this.device);
+    this.layouterData = this.deviceActionConfigService.getLayouter(this.device);
+    if (!this.layouterData || !Array.isArray(this.layouterData.actions)) {
+      this.setConfigData(`[\n]`);
+      return;
+    }
+    this.setConfigData(JSON.stringify(this.layouterData.actions));
   }
 }

@@ -17,6 +17,8 @@ export interface BlinkerDevice {
         isDiy?: boolean,
         isShared?: boolean,
         clientId?: string,
+        appClientId?: string,
+        alias?: number,
         username?: string,
         password?: string,
         position?: any,
@@ -24,7 +26,10 @@ export interface BlinkerDevice {
         showSwitch?: boolean,
         dataSchemaConfig?: any,
         tlvControl?: any,
+        onlinePolicy?: any,
         layouterZipson?: string
+        layouterPayload?: string
+        layouterEncoding?: 'deflate-base64' | 'zipson-short' | 'zipson-dictionary'
         authKey?: string
     },
     data: any,

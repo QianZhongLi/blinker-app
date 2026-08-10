@@ -1,5 +1,5 @@
 <div widget [ngStyle]="{'color': color}">
-  <div class="inputbox">
+  <div class="inputbox" *ngIf="inputMode!='number'">
     <div class="send-box">
       <form class="send" (ngSubmit)="send()" #formBox="ngForm">
         <!-- <input input-zone type="text" [(ngModel)]="sendmess" name="sendmess" #myInput> -->
@@ -9,5 +9,14 @@
         </button>
       </form>
     </div>
+  </div>
+  <div class="number-stepper" *ngIf="inputMode=='number'">
+    <button type="button" title="减小" (click)="adjustValue(-1)"><i class="fal fa-minus"></i></button>
+    <div class="number-content">
+      <span class="number-label">{{t0}}</span>
+      <input type="number" [min]="widget.min" [max]="widget.max" [step]="widget.step"
+        [value]="numericValue" (change)="onNumberInput($event)">
+    </div>
+    <button type="button" title="增大" (click)="adjustValue(1)"><i class="fal fa-plus"></i></button>
   </div>
 </div>

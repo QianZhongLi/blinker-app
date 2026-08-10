@@ -15,6 +15,7 @@ import {
   DisplayGrid,
   GridsterConfig,
   GridsterItem,
+  GridsterItemComponentInterface,
   GridType,
 } from 'angular-gridster2';
 
@@ -31,6 +32,40 @@ import { BlinkerDevice, DeviceComponent } from 'src/app/core/model/device.model'
 import { DeviceConfigService } from 'src/app/core/services/device-config.service';
 import { ViewService } from 'src/app/core/services/view.service';
 import { NoticeService } from 'src/app/core/services/notice.service';
+import { WidgetEditor } from './widget-editor/widget-editor';
+import {
+  clampGroupDelta,
+  cloneWidgetForClipboard,
+  createWidgetClipboard,
+  findGroupPasteY,
+  LAYOUTER_WIDGET_CLIPBOARD_KEY,
+  moveGroupToAnchor,
+  normalizeSelectionRect,
+  parseWidgetClipboard,
+  selectionRectsOverlap,
+  serializeWidgetClipboard,
+  widgetsOverlap
+} from './layouter2-selection';
+
+interface SelectedDragSnapshot {
+  widget: GridsterItem;
+  component: GridsterItemComponentInterface | null;
+  x: number;
+  y: number;
+  layerIndex: number | undefined;
+  left: number;
+  top: number;
+  viewportLeft: number;
+  viewportTop: number;
+  scrollCorrectionX: number;
+  scrollCorrectionY: number;
+}
+
+interface WidgetContextMenuState {
+  visible: boolean;
+  x: number;
+  y: number;
+}
 
 @Component({
   selector: 'layouter2',
@@ -47,9 +82,15 @@ export class Layouter2 implements DeviceComponent {
   private readonly gridRowBuffer = 6;
   private readonly headerRows = 2;
   private readonly minHeaderBgHeight = 120;
+  private readonly normalLayerIndex = 1;
+  private readonly bottomLayerIndex = 0;
+  private readonly topLayerIndex = 2;
+  private readonly temporaryDragLayerIndex = 3;
+  private readonly clipboardFixedKeys = new Set(['get', 'debug', 'video', 'timing']);
 
   id;
   @Input() device: BlinkerDevice;
+  @Input() previewOnly = false;
 
   loaded = false;
   get widgetList() {
@@ -156,21 +197,23 @@ export class Layouter2 implements DeviceComponent {
     defaultItemRows: 1,
     // 多层配置
     allowMultiLayer: true,
-    defaultLayerIndex: 1,
-    baseLayerIndex: 2,
-    maxLayerIndex: 2,
+    defaultLayerIndex: this.normalLayerIndex,
+    baseLayerIndex: this.topLayerIndex,
+    maxLayerIndex: this.temporaryDragLayerIndex,
     // 
     scrollSensitivity: 0,
     scrollSpeed: 0,
     ignoreMarginInRow: false,
     draggable: {
-      enabled: false
+      enabled: false,
+      start: (item, component, event) => this.onDragStart(item, component, event),
+      stop: (item, component, event) => this.onDragStop(item, component, event)
     },
     resizable: {
       enabled: false
     },
-    swap: true,
-    swapWhileDragging: true,
+    swap: false,
+    swapWhileDragging: false,
     pushItems: false,
     disableWindowResize: false,
     disableWarnings: false,
@@ -203,9 +246,39 @@ export class Layouter2 implements DeviceComponent {
   clientHeight;
   clientWidth;
   gridRefreshTimers: number[] = [];
+  gridResizeObserver: ResizeObserver | null = null;
+  gridResizeFrame = 0;
+  observedGridWidth = 0;
+  observedGridHeight = 0;
   lastStableBgPosition = '156px';
 
   actionSubject;
+
+  selectedWidgets = new Set<GridsterItem>();
+  mobileSelectionMode = false;
+  clipboardAvailable = false;
+  contextMenu: WidgetContextMenuState = { visible: false, x: 0, y: 0 };
+  private activeDragSnapshots: SelectedDragSnapshot[] = [];
+  private activeDragPrimary: GridsterItem | null = null;
+  private dragMoveUnlisten: (() => void) | null = null;
+  private dragScrollListener: ((event: Event) => void) | null = null;
+  private groupFollowerSyncFrame = 0;
+  private groupFollowerSyncTimers: number[] = [];
+  private touchSelectionTimer = 0;
+  private touchSelectionStart = { x: 0, y: 0 };
+  private touchSelectionWidget: GridsterItem | null = null;
+  private suppressTapUntil = 0;
+  private lastTouchInteractionAt = 0;
+  private dragPointerStart = { x: 0, y: 0 };
+  private dragPointerDelta = { x: 0, y: 0 };
+  private dragPointerDistance = 0;
+  private cancelUnselectedTouchDrag = false;
+  marqueeActive = false;
+  marqueeMoved = false;
+  marqueeStart = { x: 0, y: 0 };
+  marqueeCurrent = { x: 0, y: 0 };
+  private marqueeBaseSelection = new Set<GridsterItem>();
+  private suppressGridClickUntil = 0;
 
   get isSharedDevice() {
     return this.device.config.isShared
@@ -233,11 +306,14 @@ export class Layouter2 implements DeviceComponent {
 
   ngOnInit() {
     this.id = this.activatedRoute.snapshot.params['id'];
+    this.refreshClipboardAvailability();
+    if (this.previewOnly) this.LayouterService.mode = Mode.Default;
     try {
       this.initLayouter2();
     } catch (error) {
       this.noticeService.showToast('界面配置数据错误，请清空界面后重新配置')
     }
+    if (this.previewOnly) return;
     // 实时数据连接;
     this.deviceService.queryRealtimeData(this.device);
     if (typeof this.device.data['layouterData'].rt != 'undefined') {
@@ -250,6 +326,11 @@ export class Layouter2 implements DeviceComponent {
   }
 
   ngAfterViewInit() {
+    if (this.previewOnly) {
+      this.observeGridSize();
+      this.scheduleGridRefresh([80, 260, 640]);
+      return;
+    }
     this.nativeService.init();
     this.viewService.disableSwipeBack();
     this.actionSubject = this.LayouterService.action.subscribe(async act => {
@@ -273,19 +354,25 @@ export class Layouter2 implements DeviceComponent {
       } else if (act.name == 'changeBackground') {
         this.backgroundChanged(act.data)
       } else if (act.name == 'send') {
-        this.deviceService.sendData(this.device, act.data);
+        this.deviceService.sendData(this.device, act.data, act.options);
       }
 
     })
-    this.scheduleGridRefresh([80, 260, 640]);
+    this.observeGridSize();
+    this.scheduleGridRefresh([80, 260, 640, 1200, 2400]);
   }
 
   ngOnDestroy() {
-    this.LayouterService.mode = Mode.Default;
-    this.viewService.enableSwipeBack();
+    this.clearTouchSelectionTimer();
+    this.clearActiveDragListeners();
+    if (!this.previewOnly) {
+      this.LayouterService.mode = Mode.Default;
+      this.viewService.enableSwipeBack();
+    }
     clearInterval(this.realtimeDataTimer);
     this.clearGridRefreshTimers();
-    this.destroy();
+    this.disconnectGridSizeObserver();
+    if (!this.previewOnly) this.destroy();
   }
 
   @HostListener('window:resize')
@@ -329,14 +416,21 @@ export class Layouter2 implements DeviceComponent {
     };
   }
 
-  private canPlaceWidget(x: number, y: number, cols: number, rows: number, occupied: Set<string>) {
+  private canPlaceWidget(
+    x: number,
+    y: number,
+    cols: number,
+    rows: number,
+    layerIndex: number,
+    occupied: Set<string>
+  ) {
     if (x < 0 || y < 0) return false;
     if (x + cols > this.gridCols) return false;
     if (y + rows > this.maxGridRows) return false;
 
     for (let row = y; row < y + rows; row++) {
       for (let col = x; col < x + cols; col++) {
-        if (occupied.has(`${col},${row}`)) {
+        if (occupied.has(`${layerIndex}:${col},${row}`)) {
           return false;
         }
       }
@@ -345,10 +439,17 @@ export class Layouter2 implements DeviceComponent {
     return true;
   }
 
-  private occupyWidget(x: number, y: number, cols: number, rows: number, occupied: Set<string>) {
+  private occupyWidget(
+    x: number,
+    y: number,
+    cols: number,
+    rows: number,
+    layerIndex: number,
+    occupied: Set<string>
+  ) {
     for (let row = y; row < y + rows; row++) {
       for (let col = x; col < x + cols; col++) {
-        occupied.add(`${col},${row}`);
+        occupied.add(`${layerIndex}:${col},${row}`);
       }
     }
   }
@@ -362,19 +463,31 @@ export class Layouter2 implements DeviceComponent {
       const maxX = this.gridCols - cols;
       let x = this.toBoundedInt(widget?.x, 0, 0, maxX);
       let y = this.toBoundedInt(widget?.y, 0, 0, this.maxGridRows - rows);
+      const layerIndex = this.toBoundedInt(
+        widget?.layerIndex,
+        this.normalLayerIndex,
+        this.bottomLayerIndex,
+        this.topLayerIndex
+      );
 
-      while (!this.canPlaceWidget(x, y, cols, rows, occupied) && y < this.maxGridRows - rows) {
+      while (!this.canPlaceWidget(x, y, cols, rows, layerIndex, occupied) && y < this.maxGridRows - rows) {
         y++;
       }
 
-      this.occupyWidget(x, y, cols, rows, occupied);
-      return {
+      this.occupyWidget(x, y, cols, rows, layerIndex, occupied);
+      const sanitized = {
         ...widget,
         cols,
         rows,
         x,
-        y
+        y,
+        layerIndex
       };
+      Object.keys(sanitized).forEach(key => {
+        if (key.indexOf('__') === 0) delete sanitized[key];
+      });
+      if (layerIndex === this.normalLayerIndex) delete sanitized.layerIndex;
+      return sanitized;
     });
   }
 
@@ -386,8 +499,12 @@ export class Layouter2 implements DeviceComponent {
       const rows = Number(widget?.rows);
       const x = Number(widget?.x);
       const y = Number(widget?.y);
+      const layerIndex = Number(
+        typeof widget?.layerIndex === 'undefined' ? this.normalLayerIndex : widget.layerIndex
+      );
 
-      if (!Number.isFinite(cols) || !Number.isFinite(rows) || !Number.isFinite(x) || !Number.isFinite(y)) {
+      if (!Number.isFinite(cols) || !Number.isFinite(rows) || !Number.isFinite(x)
+        || !Number.isFinite(y) || !Number.isFinite(layerIndex)) {
         return false;
       }
 
@@ -395,9 +512,10 @@ export class Layouter2 implements DeviceComponent {
       if (rows < 1 || rows > this.maxWidgetRows) return false;
       if (x < 0 || x + cols > this.gridCols) return false;
       if (y < 0 || y + rows > this.maxGridRows) return false;
-      if (!this.canPlaceWidget(x, y, cols, rows, occupied)) return false;
+      if (layerIndex < this.bottomLayerIndex || layerIndex > this.topLayerIndex) return false;
+      if (!this.canPlaceWidget(x, y, cols, rows, layerIndex, occupied)) return false;
 
-      this.occupyWidget(x, y, cols, rows, occupied);
+      this.occupyWidget(x, y, cols, rows, layerIndex, occupied);
     }
 
     return true;
@@ -425,6 +543,8 @@ export class Layouter2 implements DeviceComponent {
   }
 
   private restoreLayouterData(previousLayouter?: string) {
+    this.selectedWidgets.clear();
+    this.mobileSelectionMode = false;
     let parsed = null;
     if (typeof previousLayouter === 'string' && previousLayouter.length > 0) {
       try {
@@ -493,7 +613,7 @@ export class Layouter2 implements DeviceComponent {
 
   destroy() {
     this.nativeService.allStop(this.device);
-    this.actionSubject.unsubscribe();
+    this.actionSubject?.unsubscribe();
   }
 
   initGrid() {
@@ -539,9 +659,19 @@ export class Layouter2 implements DeviceComponent {
   }
 
   loadLayouterData() {
+    this.selectedWidgets.clear();
+    this.mobileSelectionMode = false;
     let parsed = null;
     if (this.layouterData != 'null' && this.layouterData != null && this.layouterData != '') {
-      parsed = JSON.parse(this.layouterData);
+      try {
+        parsed = typeof this.layouterData === 'string'
+          ? JSON.parse(this.layouterData)
+          : this.layouterData;
+      } catch (error) {
+        console.warn('layouter parse failed; using an empty safe layout', error);
+        parsed = null;
+        this.noticeService.showToast('界面配置数据错误，已载入空白安全布局');
+      }
     }
 
     this.device.data['layouterData'] = this.normalizeLayouterData(parsed);
@@ -549,13 +679,11 @@ export class Layouter2 implements DeviceComponent {
     this.ensureGridCapacity(this.device.data['layouterData'].dashboard);
     this.syncWidgetFlags();
 
-    if (this.dashboard.length == 0)
+    if (this.dashboard.length == 0 && !this.previewOnly)
       this.showGuide();
     else {
       this.loadRealtimeData()
     }
-    console.log(this.device.data['layouterData']);
-
     this.loaded = true;
     this.LayouterService.updateConfig.next();
     this.scheduleGridRefresh([60, 220, 520]);
@@ -577,6 +705,7 @@ export class Layouter2 implements DeviceComponent {
   //清空组件
   async cleanWidgets() {
     this.dashboard = [];
+    this.clearSelection();
     this.hasDebug = false;
     this.hasVideo = false;
     this.hasTiming = false;
@@ -584,6 +713,8 @@ export class Layouter2 implements DeviceComponent {
 
   //删除组件
   delWidget(item) {
+    this.selectedWidgets.delete(item);
+    if (!this.selectedWidgets.size) this.mobileSelectionMode = false;
     this.dashboard.splice(this.dashboard.indexOf(item), 1);
     if (item.type == 'deb') {
       this.hasDebug = false;
@@ -675,11 +806,10 @@ export class Layouter2 implements DeviceComponent {
       num: `数值${index}`,
       tex: `文本${index}`,
       joy: `摇杆${index}`,
-      col: `颜色${index}`,
+      col: `调色盘${index}`,
       cha: `图表${index}`,
       map: `地图${index}`,
-      inp: `输入${index}`,
-      img: `图片${index}`,
+      img: `网络图片${index}`,
       tab: `选项${index}`
     };
 
@@ -735,7 +865,732 @@ export class Layouter2 implements DeviceComponent {
     }
   }
 
+  get selectionCount() {
+    return this.selectedWidgets.size;
+  }
+
+  get hasSelection() {
+    return this.selectionCount > 0;
+  }
+
+  get marqueeStyle() {
+    const rect = normalizeSelectionRect(this.marqueeStart, this.marqueeCurrent);
+    return {
+      'left.px': rect.left,
+      'top.px': rect.top,
+      'width.px': Math.max(0, rect.right - rect.left),
+      'height.px': Math.max(0, rect.bottom - rect.top)
+    };
+  }
+
+  isSelected(widget: GridsterItem) {
+    return this.selectedWidgets.has(widget);
+  }
+
+  isSelectionDimmed(widget: GridsterItem) {
+    return this.hasSelection && !this.isSelected(widget);
+  }
+
+  onWidgetMouseDown(event: MouseEvent, widget: GridsterItem) {
+    if (this.mode !== Mode.Edit || event.button !== 0) return;
+    if (Date.now() - this.lastTouchInteractionAt < 800) return;
+    this.closeContextMenu();
+
+    if (event.ctrlKey || event.metaKey || event.shiftKey) {
+      this.toggleWidgetSelection(widget);
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    if (!this.isSelected(widget)) {
+      this.selectOnlyWidget(widget);
+    }
+  }
+
+  onWidgetTap(event: any, widget: GridsterItem) {
+    if (this.mode !== Mode.Edit) return;
+    const pointerType = String(event?.pointerType || event?.srcEvent?.pointerType || '');
+    const sourceType = String(event?.srcEvent?.type || event?.type || '');
+    const touchLike = pointerType === 'touch' || sourceType.indexOf('touch') >= 0;
+    if (!touchLike) return;
+    if (Date.now() < this.suppressTapUntil) {
+      event?.srcEvent?.preventDefault?.();
+      return;
+    }
+
+    if (this.mobileSelectionMode) {
+      this.toggleWidgetSelection(widget);
+      return;
+    }
+    this.openWidgetEditor(widget);
+  }
+
+  onWidgetTouchStart(event: TouchEvent, widget: GridsterItem) {
+    if (this.mode !== Mode.Edit) return;
+    this.lastTouchInteractionAt = Date.now();
+    this.clearTouchSelectionTimer();
+    const point = this.getPointerPosition(event);
+    this.touchSelectionStart = point;
+    this.touchSelectionWidget = widget;
+    this.touchSelectionTimer = window.setTimeout(() => {
+      if (this.touchSelectionWidget !== widget) return;
+      this.mobileSelectionMode = true;
+      if (!this.isSelected(widget)) this.selectedWidgets.add(widget);
+      this.suppressTapUntil = Date.now() + 900;
+      this.touchSelectionTimer = 0;
+    }, 520);
+  }
+
+  onWidgetTouchMove(event: TouchEvent) {
+    if (!this.touchSelectionTimer) return;
+    const point = this.getPointerPosition(event);
+    if (Math.hypot(point.x - this.touchSelectionStart.x, point.y - this.touchSelectionStart.y) > 9) {
+      this.clearTouchSelectionTimer();
+    }
+  }
+
+  onWidgetTouchEnd() {
+    this.clearTouchSelectionTimer();
+  }
+
+  onWidgetContextMenu(event: MouseEvent, widget: GridsterItem) {
+    if (this.mode !== Mode.Edit) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!this.isSelected(widget)) this.selectOnlyWidget(widget);
+    const menuWidth = 156;
+    const menuHeight = 170;
+    this.contextMenu = {
+      visible: true,
+      x: Math.max(8, Math.min(window.innerWidth - menuWidth - 8, event.clientX)),
+      y: Math.max(8, Math.min(window.innerHeight - menuHeight - 8, event.clientY))
+    };
+  }
+
+  onGridMouseDown(event: MouseEvent) {
+    if (this.mode !== Mode.Edit || event.button !== 0) return;
+    if (Date.now() - this.lastTouchInteractionAt < 800) return;
+    const target = event.target as HTMLElement;
+    if (target?.closest([
+      'gridster-item',
+      '.layout-selection-toolbar',
+      '.layout-context-menu',
+      '.layouter-bar',
+      'ion-modal',
+      'ion-alert',
+      'ion-popover',
+      'ion-action-sheet',
+      'button',
+      'a',
+      'input',
+      'textarea',
+      'select',
+      '[contenteditable="true"]',
+      '[role="button"]'
+    ].join(', '))) {
+      return;
+    }
+
+    event.preventDefault();
+    this.closeContextMenu();
+    this.marqueeActive = true;
+    this.marqueeMoved = false;
+    this.marqueeStart = { x: event.clientX, y: event.clientY };
+    this.marqueeCurrent = { ...this.marqueeStart };
+    const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+    this.marqueeBaseSelection = additive
+      ? new Set(this.selectedWidgets)
+      : new Set<GridsterItem>();
+    if (!additive) this.selectedWidgets.clear();
+    this.mobileSelectionMode = false;
+  }
+
+  @HostListener('document:mousemove', ['$event'])
+  onDocumentMouseMove(event: MouseEvent) {
+    if (!this.marqueeActive) return;
+    event.preventDefault();
+    this.marqueeCurrent = { x: event.clientX, y: event.clientY };
+    const distance = Math.hypot(
+      this.marqueeCurrent.x - this.marqueeStart.x,
+      this.marqueeCurrent.y - this.marqueeStart.y
+    );
+    if (distance < 4) return;
+
+    this.marqueeMoved = true;
+    const selectionRect = normalizeSelectionRect(this.marqueeStart, this.marqueeCurrent);
+    const nextSelection = new Set(this.marqueeBaseSelection);
+    this.dashboard.forEach(widget => {
+      const component = this.options.api?.getItemComponent?.(widget);
+      const element = component?.el as HTMLElement;
+      if (!element?.getBoundingClientRect) return;
+      const rect = element.getBoundingClientRect();
+      if (selectionRectsOverlap(selectionRect, rect)) nextSelection.add(widget);
+    });
+    this.selectedWidgets = nextSelection;
+  }
+
+  @HostListener('document:mouseup', ['$event'])
+  onDocumentMouseUp(_event: MouseEvent) {
+    if (!this.marqueeActive) return;
+    if (this.marqueeMoved) this.suppressGridClickUntil = Date.now() + 250;
+    this.finishMarqueeSelection(false);
+  }
+
+  onGridClick(event: MouseEvent) {
+    if (this.mode !== Mode.Edit) return;
+    if (Date.now() < this.suppressGridClickUntil) return;
+    const target = event.target as HTMLElement;
+    if (target?.closest('gridster-item, .layout-selection-toolbar, .layout-context-menu')) return;
+    this.clearSelection();
+  }
+
+  @HostListener('document:mousedown', ['$event'])
+  onDocumentMouseDown(event: MouseEvent) {
+    const target = event.target as HTMLElement;
+    if (this.contextMenu.visible && !target?.closest('.layout-context-menu')) this.closeContextMenu();
+    this.onGridMouseDown(event);
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  onDocumentKeyDown(event: KeyboardEvent) {
+    if (this.mode !== Mode.Edit || this.isEditableTarget(event.target as HTMLElement)) return;
+    const commandKey = event.ctrlKey || event.metaKey;
+    if (commandKey && event.key.toLowerCase() === 'c' && this.hasSelection) {
+      event.preventDefault();
+      this.copySelectedWidgets();
+    } else if (commandKey && event.key.toLowerCase() === 'v') {
+      event.preventDefault();
+      this.pasteWidgets();
+    } else if (event.key === 'Escape' && this.marqueeActive) {
+      this.finishMarqueeSelection(true);
+    } else if (event.key === 'Escape') {
+      this.clearSelection();
+    }
+  }
+
+  selectOnlyWidget(widget: GridsterItem) {
+    this.selectedWidgets.clear();
+    this.selectedWidgets.add(widget);
+  }
+
+  toggleWidgetSelection(widget: GridsterItem) {
+    if (this.selectedWidgets.has(widget)) this.selectedWidgets.delete(widget);
+    else this.selectedWidgets.add(widget);
+    if (!this.selectedWidgets.size) this.mobileSelectionMode = false;
+  }
+
+  clearSelection() {
+    if (this.activeDragSnapshots.length) return;
+    this.finishMarqueeSelection(false);
+    this.selectedWidgets.clear();
+    this.mobileSelectionMode = false;
+    this.closeContextMenu();
+  }
+
+  closeContextMenu() {
+    if (!this.contextMenu.visible) return;
+    this.contextMenu = { visible: false, x: 0, y: 0 };
+  }
+
+  async editSelectedWidget() {
+    this.closeContextMenu();
+    if (this.selectionCount !== 1) {
+      this.noticeService.showToast('请只选择一个组件进行编辑');
+      return;
+    }
+    await this.openWidgetEditor(Array.from(this.selectedWidgets)[0]);
+  }
+
+  async openWidgetEditor(widget: GridsterItem) {
+    const modal = await this.modalCtrl.create({
+      component: WidgetEditor,
+      componentProps: {
+        widget,
+        device: this.device
+      }
+    });
+    modal.onDidDismiss().then(() => {
+      this.resizeEvent.emit(widget);
+      this.changedOptions();
+    });
+    await modal.present();
+  }
+
+  async copySelectedWidgets() {
+    this.closeContextMenu();
+    const widgets = this.dashboard.filter(widget => this.selectedWidgets.has(widget));
+    if (!widgets.length) {
+      this.noticeService.showToast('请先选择需要复制的组件');
+      return;
+    }
+
+    const clipboard = createWidgetClipboard(widgets);
+    const serialized = serializeWidgetClipboard(clipboard);
+    try {
+      window.localStorage.setItem(LAYOUTER_WIDGET_CLIPBOARD_KEY, serialized);
+      this.clipboardAvailable = true;
+    } catch (error) {
+      console.warn('layout clipboard local write failed', error);
+    }
+
+    try {
+      await navigator.clipboard?.writeText(serialized);
+    } catch (error) {
+      console.info('system clipboard unavailable; retained local layout clipboard');
+    }
+    this.noticeService.showToast(`已复制 ${widgets.length} 个组件，可切换设备后粘贴`);
+  }
+
+  async pasteWidgets(replaceSelection = false) {
+    this.closeContextMenu();
+    const clipboard = await this.readWidgetClipboard();
+    if (!clipboard) {
+      this.noticeService.showToast('组件剪贴板为空');
+      return;
+    }
+
+    const sourceWidgets = clipboard.widgets.map(source => {
+      const widget = cloneWidgetForClipboard(source);
+      widget.cols = this.toBoundedInt(widget.cols, 1, 1, this.gridCols);
+      widget.rows = this.toBoundedInt(widget.rows, 1, 1, this.maxWidgetRows);
+      widget.x = this.toBoundedInt(widget.x, 0, 0, this.gridCols - widget.cols);
+      widget.y = this.toBoundedInt(widget.y, 0, 0, this.maxGridRows - widget.rows);
+      delete widget.layerIndex;
+      return widget;
+    });
+    const replaceTargets = replaceSelection
+      ? this.dashboard.filter(widget => this.selectedWidgets.has(widget))
+      : [];
+    const replacing = replaceTargets.length > 0;
+    const replacedSet = new Set(replaceTargets);
+    const remainingDashboard = replacing
+      ? this.dashboard.filter(widget => !replacedSet.has(widget))
+      : this.dashboard;
+    let placementWidgets: GridsterItem[];
+
+    if (replacing) {
+      placementWidgets = moveGroupToAnchor(
+        sourceWidgets,
+        {
+          x: Math.min(...replaceTargets.map(widget => Number(widget.x) || 0)),
+          y: Math.min(...replaceTargets.map(widget => Number(widget.y) || 0))
+        },
+        this.gridCols,
+        this.maxGridRows
+      );
+    } else {
+      const minY = Math.min(...sourceWidgets.map(widget => Number(widget.y) || 0));
+      const preferredY = this.getDashboardUsedRows(this.dashboard) + (this.dashboard.length ? 1 : 0);
+      const pasteY = findGroupPasteY(sourceWidgets, this.dashboard, preferredY, this.maxGridRows);
+      if (pasteY == null) {
+        this.noticeService.showToast('当前页面空间不足，无法粘贴这些组件');
+        return;
+      }
+      placementWidgets = sourceWidgets.map(widget => ({
+        ...widget,
+        y: pasteY + ((Number(widget.y) || 0) - minY)
+      }));
+    }
+
+    const usedKeys = new Set(
+      remainingDashboard.map(widget => String(widget?.key || '')).filter(Boolean)
+    );
+    const pasted: GridsterItem[] = [];
+    let skipped = 0;
+    placementWidgets.forEach(source => {
+      const widget = cloneWidgetForClipboard(source);
+      if (replacing) widget.layerIndex = this.bottomLayerIndex;
+
+      const nextKey = this.resolvePastedWidgetKey(widget, usedKeys);
+      if (nextKey == null) {
+        skipped++;
+        return;
+      }
+      widget.key = nextKey;
+      usedKeys.add(nextKey);
+      pasted.push(widget);
+    });
+
+    if (!pasted.length) {
+      this.noticeService.showToast('固定功能组件已存在，本次没有可粘贴内容');
+      return;
+    }
+
+    if (replacing) {
+      remainingDashboard.forEach(widget => {
+        if (pasted.some(pastedWidget => widgetsOverlap(pastedWidget, widget))) {
+          this.setWidgetLayer(widget, this.topLayerIndex);
+        }
+      });
+      this.dashboard = [...remainingDashboard, ...pasted];
+    } else {
+      this.dashboard.push(...pasted);
+    }
+    this.selectedWidgets.clear();
+    pasted.forEach(widget => this.selectedWidgets.add(widget));
+    this.mobileSelectionMode = false;
+    this.syncWidgetFlags();
+    this.ensureGridCapacity(this.dashboard, this.gridRowBuffer);
+    this.changedOptions();
+    this.scheduleGridRefresh([30, 160]);
+    if (!replacing) window.setTimeout(() => this.scrollToBottom(), 40);
+    const suffix = skipped ? `，跳过 ${skipped} 个重复固定组件` : '';
+    const action = replacing ? '已原地替换' : '已粘贴';
+    this.noticeService.showToast(`${action} ${pasted.length} 个组件${suffix}`);
+  }
+
+  async deleteSelectedWidgets() {
+    this.closeContextMenu();
+    const widgets = this.dashboard.filter(widget => this.selectedWidgets.has(widget));
+    if (!widgets.length) {
+      this.noticeService.showToast('请先选择需要删除的组件');
+      return;
+    }
+    const confirmed = await this.noticeService.confirmAction(
+      `确认删除已选的 ${widgets.length} 个组件？`,
+      '确认',
+      '取消'
+    );
+    if (!confirmed) return;
+
+    const selected = new Set(widgets);
+    this.dashboard = this.dashboard.filter(widget => !selected.has(widget));
+    this.clearSelection();
+    this.syncWidgetFlags();
+    this.changedOptions();
+    this.noticeService.showToast(`已删除 ${widgets.length} 个组件`);
+  }
+
+  private refreshClipboardAvailability() {
+    try {
+      this.clipboardAvailable = !!parseWidgetClipboard(
+        window.localStorage.getItem(LAYOUTER_WIDGET_CLIPBOARD_KEY) || ''
+      );
+    } catch (error) {
+      this.clipboardAvailable = false;
+    }
+  }
+
+  private async readWidgetClipboard() {
+    let systemText = '';
+    try {
+      systemText = await navigator.clipboard?.readText() || '';
+    } catch (error) {
+      systemText = '';
+    }
+    const systemClipboard = parseWidgetClipboard(systemText);
+    if (systemClipboard) return systemClipboard;
+
+    try {
+      return parseWidgetClipboard(window.localStorage.getItem(LAYOUTER_WIDGET_CLIPBOARD_KEY) || '');
+    } catch (error) {
+      return null;
+    }
+  }
+
+  private resolvePastedWidgetKey(widget: GridsterItem, usedKeys: Set<string>): string | null {
+    const originalKey = String(widget?.key || '').trim();
+    if (originalKey && !usedKeys.has(originalKey)) return originalKey;
+    if (originalKey && this.clipboardFixedKeys.has(originalKey)) return null;
+
+    const prefix = this.getWidgetKeyPrefix(String(widget?.type || 'w'));
+    let index = 1;
+    let candidate = `${prefix}${index}`;
+    while (usedKeys.has(candidate)) {
+      index++;
+      candidate = `${prefix}${index}`;
+    }
+    return candidate;
+  }
+
+  private isEditableTarget(target: HTMLElement) {
+    if (!target) return false;
+    const tagName = String(target.tagName || '').toLowerCase();
+    return tagName === 'input' || tagName === 'textarea' || tagName === 'select' || target.isContentEditable;
+  }
+
+  private clearTouchSelectionTimer() {
+    if (this.touchSelectionTimer) window.clearTimeout(this.touchSelectionTimer);
+    this.touchSelectionTimer = 0;
+    this.touchSelectionWidget = null;
+  }
+
+  private finishMarqueeSelection(restoreBase: boolean) {
+    if (!this.marqueeActive) return;
+    if (restoreBase) this.selectedWidgets = new Set(this.marqueeBaseSelection);
+    this.marqueeActive = false;
+    this.marqueeMoved = false;
+    this.marqueeBaseSelection.clear();
+  }
+
+  private getPointerPosition(event: any) {
+    const point = event?.touches?.[0] || event?.changedTouches?.[0] || event;
+    return {
+      x: Number(point?.clientX) || 0,
+      y: Number(point?.clientY) || 0
+    };
+  }
+
+  private onDragStart(
+    item: GridsterItem,
+    itemComponent: GridsterItemComponentInterface,
+    event: MouseEvent
+  ) {
+    if (this.mode !== Mode.Edit) return;
+    const touchLike = String((event as any)?.type || '').indexOf('touch') >= 0
+      || !!(event as any)?.touches;
+    if (touchLike && this.mobileSelectionMode && !this.isSelected(item)) {
+      this.cancelUnselectedTouchDrag = true;
+      this.activeDragSnapshots = [];
+      this.activeDragPrimary = null;
+      return;
+    }
+    this.cancelUnselectedTouchDrag = false;
+    if (!this.isSelected(item)) this.selectOnlyWidget(item);
+    this.closeContextMenu();
+    this.dragPointerStart = this.getPointerPosition(event);
+    this.dragPointerDelta = { x: 0, y: 0 };
+    this.dragPointerDistance = 0;
+    this.activeDragPrimary = item;
+    this.activeDragSnapshots = this.dashboard
+      .filter(widget => this.selectedWidgets.has(widget))
+      .map(widget => {
+        const component = widget === item
+          ? itemComponent
+          : this.options.api?.getItemComponent?.(widget) || null;
+        const viewportRect = (component?.el as HTMLElement)?.getBoundingClientRect?.();
+        const snapshot: SelectedDragSnapshot = {
+          widget,
+          component,
+          x: Number(widget.x) || 0,
+          y: Number(widget.y) || 0,
+          layerIndex: typeof widget.layerIndex === 'number' ? widget.layerIndex : undefined,
+          left: Number(component?.left) || 0,
+          top: Number(component?.top) || 0,
+          viewportLeft: Number(viewportRect?.left) || 0,
+          viewportTop: Number(viewportRect?.top) || 0,
+          scrollCorrectionX: 0,
+          scrollCorrectionY: 0
+        };
+        widget.layerIndex = this.temporaryDragLayerIndex;
+        if (component) {
+          component.item.layerIndex = this.temporaryDragLayerIndex;
+          component.$item.layerIndex = this.temporaryDragLayerIndex;
+          component.renderer.addClass(component.el, 'layout-group-moving');
+        }
+        return snapshot;
+      });
+
+    this.clearActiveDragListeners();
+    this.dragMoveUnlisten = this.render.listen('document', 'mousemove', moveEvent => this.onGroupDragMove(moveEvent));
+    const touchMoveUnlisten = this.render.listen('document', 'touchmove', moveEvent => this.onGroupDragMove(moveEvent));
+    const mouseUnlisten = this.dragMoveUnlisten;
+    this.dragMoveUnlisten = () => {
+      mouseUnlisten?.();
+      touchMoveUnlisten?.();
+    };
+    this.dragScrollListener = () => this.scheduleGroupFollowerSync();
+    document.addEventListener('scroll', this.dragScrollListener, true);
+  }
+
+  private onGroupDragMove(event: any) {
+    if (!this.activeDragSnapshots.length) return;
+    const point = this.getPointerPosition(event);
+    const deltaX = point.x - this.dragPointerStart.x;
+    const deltaY = point.y - this.dragPointerStart.y;
+    this.dragPointerDelta = { x: deltaX, y: deltaY };
+    this.dragPointerDistance = Math.max(this.dragPointerDistance, Math.hypot(deltaX, deltaY));
+    this.activeDragSnapshots.forEach(snapshot => {
+      if (!snapshot.component || snapshot.widget === this.activeDragPrimary) return;
+      snapshot.component.renderer.setStyle(
+        snapshot.component.el,
+        'transform',
+        `translate3d(${Math.round(snapshot.left + deltaX + snapshot.scrollCorrectionX)}px, ${Math.round(snapshot.top + deltaY + snapshot.scrollCorrectionY)}px, 0)`
+      );
+    });
+  }
+
+  @HostListener('document:wheel')
+  onDocumentWheelDuringDrag() {
+    if (this.activeDragSnapshots.length < 2) return;
+    this.groupFollowerSyncTimers.forEach(timer => window.clearTimeout(timer));
+    this.groupFollowerSyncTimers = [];
+    this.scheduleGroupFollowerSync();
+    [30, 80, 160].forEach(delay => {
+      const timer = window.setTimeout(() => this.scheduleGroupFollowerSync(), delay);
+      this.groupFollowerSyncTimers.push(timer);
+    });
+  }
+
+  private scheduleGroupFollowerSync() {
+    if (this.activeDragSnapshots.length < 2 || this.groupFollowerSyncFrame) return;
+    this.groupFollowerSyncFrame = window.requestAnimationFrame(() => {
+      this.groupFollowerSyncFrame = 0;
+      this.syncGroupFollowersToPrimary();
+    });
+  }
+
+  private syncGroupFollowersToPrimary() {
+    const primary = this.activeDragSnapshots.find(snapshot => snapshot.widget === this.activeDragPrimary);
+    const primaryElement = primary?.component?.el as HTMLElement;
+    if (!primary || !primaryElement?.getBoundingClientRect) return;
+    const primaryRect = primaryElement.getBoundingClientRect();
+
+    this.activeDragSnapshots.forEach(snapshot => {
+      if (!snapshot.component || snapshot === primary) return;
+      const element = snapshot.component.el as HTMLElement;
+      const currentRect = element.getBoundingClientRect();
+      const desiredLeft = primaryRect.left + (snapshot.viewportLeft - primary.viewportLeft);
+      const desiredTop = primaryRect.top + (snapshot.viewportTop - primary.viewportTop);
+      snapshot.scrollCorrectionX += desiredLeft - currentRect.left;
+      snapshot.scrollCorrectionY += desiredTop - currentRect.top;
+      snapshot.component.renderer.setStyle(
+        snapshot.component.el,
+        'transform',
+        `translate3d(${Math.round(snapshot.left + this.dragPointerDelta.x + snapshot.scrollCorrectionX)}px, ${Math.round(snapshot.top + this.dragPointerDelta.y + snapshot.scrollCorrectionY)}px, 0)`
+      );
+    });
+  }
+
+  private onDragStop(
+    item: GridsterItem,
+    itemComponent: GridsterItemComponentInterface,
+    _event: MouseEvent
+  ): void | Promise<never> {
+    if (this.cancelUnselectedTouchDrag) {
+      this.cancelUnselectedTouchDrag = false;
+      this.clearActiveDragListeners();
+      return Promise.reject();
+    }
+    const primarySnapshot = this.activeDragSnapshots.find(snapshot => snapshot.widget === item);
+    if (!primarySnapshot) {
+      this.clearActiveDragListeners();
+      return;
+    }
+
+    const requestedDelta = {
+      x: Number(itemComponent.$item.x) - primarySnapshot.x,
+      y: Number(itemComponent.$item.y) - primarySnapshot.y
+    };
+    const delta = clampGroupDelta(
+      this.activeDragSnapshots.map(snapshot => ({
+        ...snapshot.widget,
+        x: snapshot.x,
+        y: snapshot.y
+      })),
+      requestedDelta,
+      this.gridCols,
+      this.maxGridRows
+    );
+    const moved = (delta.x !== 0 || delta.y !== 0) && this.dragPointerDistance >= 4;
+
+    if (!moved) {
+      this.activeDragSnapshots.forEach(snapshot => {
+        if (typeof snapshot.layerIndex === 'undefined') delete snapshot.widget.layerIndex;
+        else snapshot.widget.layerIndex = snapshot.layerIndex;
+        if (snapshot.component) {
+          if (typeof snapshot.layerIndex === 'undefined') {
+            delete snapshot.component.item.layerIndex;
+            delete snapshot.component.$item.layerIndex;
+          } else {
+            snapshot.component.item.layerIndex = snapshot.layerIndex;
+            snapshot.component.$item.layerIndex = snapshot.layerIndex;
+          }
+          snapshot.component.setSize();
+        }
+      });
+      this.finishGroupDrag();
+      return;
+    }
+
+    const movedWidgets = this.activeDragSnapshots.map(snapshot => ({
+      ...snapshot.widget,
+      x: snapshot.x + delta.x,
+      y: snapshot.y + delta.y,
+      layerIndex: this.bottomLayerIndex
+    }));
+    const selected = new Set(this.activeDragSnapshots.map(snapshot => snapshot.widget));
+    this.dashboard.forEach(widget => {
+      if (selected.has(widget)) return;
+      if (movedWidgets.some(movedWidget => widgetsOverlap(movedWidget, widget))) {
+        this.setWidgetLayer(widget, this.topLayerIndex);
+      }
+    });
+
+    this.activeDragSnapshots.forEach(snapshot => {
+      const finalX = snapshot.x + delta.x;
+      const finalY = snapshot.y + delta.y;
+      snapshot.widget.layerIndex = this.bottomLayerIndex;
+      if (snapshot.widget === item) {
+        itemComponent.$item.x = finalX;
+        itemComponent.$item.y = finalY;
+        itemComponent.$item.layerIndex = this.bottomLayerIndex;
+        itemComponent.item.layerIndex = this.bottomLayerIndex;
+        return;
+      }
+
+      snapshot.widget.x = finalX;
+      snapshot.widget.y = finalY;
+      if (snapshot.component) {
+        snapshot.component.item.x = finalX;
+        snapshot.component.item.y = finalY;
+        snapshot.component.item.layerIndex = this.bottomLayerIndex;
+        snapshot.component.$item.x = finalX;
+        snapshot.component.$item.y = finalY;
+        snapshot.component.$item.layerIndex = this.bottomLayerIndex;
+        snapshot.component.setSize();
+        snapshot.component.itemChanged();
+      }
+    });
+
+    this.finishGroupDrag();
+    window.setTimeout(() => {
+      this.ensureGridCapacity(this.dashboard);
+      this.changedOptions();
+      this.resizeEvent.emit(item);
+    });
+  }
+
+  private finishGroupDrag() {
+    this.activeDragSnapshots.forEach(snapshot => {
+      if (!snapshot.component) return;
+      snapshot.component.renderer.removeClass(snapshot.component.el, 'layout-group-moving');
+      snapshot.component.setSize();
+    });
+    this.clearActiveDragListeners();
+    this.activeDragSnapshots = [];
+    this.activeDragPrimary = null;
+    this.dragPointerDistance = 0;
+    this.dragPointerDelta = { x: 0, y: 0 };
+  }
+
+  private clearActiveDragListeners() {
+    this.dragMoveUnlisten?.();
+    this.dragMoveUnlisten = null;
+    if (this.dragScrollListener) {
+      document.removeEventListener('scroll', this.dragScrollListener, true);
+      this.dragScrollListener = null;
+    }
+    if (this.groupFollowerSyncFrame) {
+      window.cancelAnimationFrame(this.groupFollowerSyncFrame);
+      this.groupFollowerSyncFrame = 0;
+    }
+    this.groupFollowerSyncTimers.forEach(timer => window.clearTimeout(timer));
+    this.groupFollowerSyncTimers = [];
+  }
+
+  private setWidgetLayer(widget: GridsterItem, layerIndex: number) {
+    widget.layerIndex = layerIndex;
+    const component = this.options.api?.getItemComponent?.(widget);
+    if (!component) return;
+    component.item.layerIndex = layerIndex;
+    component.$item.layerIndex = layerIndex;
+    component.setSize();
+  }
+
   DefaultMode() {
+    this.clearSelection();
     this.rescale();
     this.disableDrag();
     // 重新加载实时数据
@@ -837,12 +1692,53 @@ export class Layouter2 implements DeviceComponent {
     this.gridRefreshTimers = [];
   }
 
+  private observeGridSize() {
+    if (typeof ResizeObserver === 'undefined'
+      || !this.gridsterBox
+      || !this.gridsterBox.nativeElement) {
+      return;
+    }
+
+    this.gridResizeObserver = new ResizeObserver(entries => {
+      const rect = entries[0]?.contentRect;
+      const width = Math.round(rect?.width || 0);
+      const height = Math.round(rect?.height || 0);
+      if (width <= 0 || height <= 0) return;
+      if (width === this.observedGridWidth && height === this.observedGridHeight) return;
+
+      this.observedGridWidth = width;
+      this.observedGridHeight = height;
+      if (this.gridResizeFrame) {
+        window.cancelAnimationFrame(this.gridResizeFrame);
+      }
+      this.gridResizeFrame = window.requestAnimationFrame(() => {
+        this.gridResizeFrame = 0;
+        this.refreshGridLayout();
+      });
+    });
+    this.gridResizeObserver.observe(this.gridsterBox.nativeElement);
+  }
+
+  private disconnectGridSizeObserver() {
+    this.gridResizeObserver?.disconnect();
+    this.gridResizeObserver = null;
+    if (this.gridResizeFrame) {
+      window.cancelAnimationFrame(this.gridResizeFrame);
+      this.gridResizeFrame = 0;
+    }
+  }
+
   private refreshGridLayout() {
     if (!this.gridsterBox || !this.gridsterBox.nativeElement) return;
+    if (this.gridsterBox.nativeElement.clientWidth <= 0
+      || this.gridsterBox.nativeElement.clientHeight <= 0) {
+      return;
+    }
 
     this.checkBackground();
     this.ensureGridCapacity(this.dashboard);
     if (this.options.api) {
+      this.options.api.resize();
       this.options.api.optionsChanged();
     }
 
@@ -853,6 +1749,20 @@ export class Layouter2 implements DeviceComponent {
     }
 
     this.getBgPosition();
+  }
+
+  scrollToBottom() {
+    window.requestAnimationFrame(() => {
+      const host = this.gridsterBox?.nativeElement as HTMLElement;
+      if (!host) return;
+      const grid = host.querySelector('gridster') as HTMLElement;
+      if (grid) {
+        grid.scrollTop = grid.scrollHeight;
+      }
+      const items = host.querySelectorAll('gridster-item');
+      const last = items.length > 0 ? items[items.length - 1] as HTMLElement : null;
+      last?.scrollIntoView({ block: 'end', inline: 'nearest', behavior: 'smooth' });
+    });
   }
 
   private getHeaderOffset() {

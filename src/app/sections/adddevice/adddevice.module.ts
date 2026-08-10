@@ -10,7 +10,7 @@ import { AdddeviceService } from './adddevice.service';
 import { ComponentsModule } from 'src/app/core/components/components.module';
 import { DirectivesModule } from 'src/app/core/directives/directives.module';
 import { TranslateModule } from '@ngx-translate/core';
-import { PasteConfigComponent } from './paste-config/paste-config.component';
+import { PasteConfigModule } from './paste-config/paste-config.module';
 
 const routes: Routes = [
   {
@@ -33,10 +33,11 @@ const routes: Routes = [
     IonicModule,
     ComponentsModule,
     DirectivesModule,
+    PasteConfigModule,
     RouterModule.forChild(routes),
     TranslateModule.forChild()
   ],
   providers: [AdddeviceService],
-  declarations: [AddDevicePage, PasteConfigComponent]
+  declarations: [AddDevicePage]
 })
 export class BlinkerAddDeviceModule { }

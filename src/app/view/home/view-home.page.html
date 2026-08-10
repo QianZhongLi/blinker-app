@@ -3,20 +3,45 @@
         <ion-buttons slot="start">
             <ion-menu-button><i class="iconfont icon-menu"></i></ion-menu-button>
         </ion-buttons>
-        <ion-title></ion-title>
+        <ion-title class="app-connection-title">
+            <span>BlinkerAPP</span>
+            <small>{{ appMqttStatusText }}</small>
+        </ion-title>
         <ion-buttons slot="end">
             <ion-button [routerLink]="['/adddevice']">
                 <i class="iconfont icon-add-circle"></i>
             </ion-button>
-            <ion-button (click)="changeView()">
-                <i class="iconfont icon-view"></i>
+            <ion-button title="APP 设置" [routerLink]="['/settings']">
+                <i class="iconfont icon-more"></i>
             </ion-button>
         </ion-buttons>
     </ion-toolbar>
 </ion-header>
-<ion-content fullscreen=true scrollY=false>
+<ion-content fullscreen=true scrollY=false (pointerdown)="onHomeInteraction()">
     <div class="bg"></div>
     <div class="contentbox" *ngIf="loaded" [ngClass]="{'show-scene-button-group': sceneDataList.length>0}">
+        <section *ngIf="showSpaceBanner" class="space-banner" role="button" tabindex="0"
+            [style.--space-banner-height]="viewService.spaceBannerHeight + 'px'"
+            [attr.aria-label]="'打开' + spaceBannerTitle" (click)="onSpaceBannerClick($event)"
+            (pointerdown)="onSpaceBannerPointerDown($event)"
+            (pointermove)="onSpaceBannerPointerMove($event)"
+            (pointerup)="onSpaceBannerPointerUp($event)"
+            (pointercancel)="onSpaceBannerPointerUp($event)"
+            (wheel)="onSpaceBannerWheel($event)"
+            (keydown)="onSpaceBannerKeydown($event)">
+            <div *ngIf="viewService.viewMode==='gis'" class="space-banner-map" #homeMap></div>
+            <div *ngIf="viewService.viewMode==='2d' || viewService.viewMode==='3d'" class="space-banner-image space-banner-3d"
+                [class.empty]="!home3dPreview" [ngStyle]="home3dPreviewStyle">
+                <div #home3dHost class="space-banner-three" [class.ready]="home3dInteractiveReady"></div>
+                <ion-spinner *ngIf="home3dPreviewLoading && !home3dInteractiveReady" name="crescent"></ion-spinner>
+                <i *ngIf="!home3dPreview && !home3dPreviewLoading && !home3dInteractiveReady" class="fal fa-cube"></i>
+            </div>
+            <div class="space-banner-caption">
+                <strong>{{ spaceBannerTitle }}</strong>
+                <span>点击进入全屏</span>
+                <i class="fal fa-expand"></i>
+            </div>
+        </section>
         <scene-button-group *ngIf="sceneDataList.length>0"></scene-button-group>
         <ng-container *ngIf="deviceNum>0;else nodevice">
             <room-list [(roomid)]=" roomid">

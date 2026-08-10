@@ -1,0 +1,97 @@
+<div class="traffic-shell">
+  <div class="traffic-panel">
+    <header class="traffic-header">
+      <button type="button" title="返回" (click)="close()"><i class="fal fa-chevron-left"></i></button>
+      <strong>通信流量统计</strong>
+      <div class="traffic-actions">
+        <button type="button" title="复制统计" (click)="copy()"><i class="fal fa-copy"></i></button>
+        <button type="button" title="清零" (click)="reset()"><i class="fal fa-trash-alt"></i></button>
+      </div>
+    </header>
+
+    <div class="traffic-content">
+      <section class="traffic-summary">
+        <div>
+          <span>压缩后占比</span>
+          <b>{{ formatPercent(snapshot.comparison.ratioPercent) }}</b>
+        </div>
+        <div>
+          <span>实际 MQTT</span>
+          <b>{{ formatBytes(snapshot.comparison.actualMqttBytes) }}</b>
+        </div>
+        <div>
+          <span>等效 JSON</span>
+          <b>{{ formatBytes(snapshot.comparison.equivalentJsonMqttBytes) }}</b>
+        </div>
+      </section>
+
+      <section class="traffic-section connection-state">
+        <h2>APP MQTT 连接</h2>
+        <b [attr.data-state]="snapshot.mqtt.connectionState">{{ snapshot.mqtt.connectionState }}</b>
+        <span>{{ snapshot.mqtt.clientId || '-' }}</span>
+        <span>重连 {{ snapshot.mqtt.reconnects }} 次</span>
+      </section>
+
+      <section class="traffic-section">
+        <h2>MQTT 发布</h2>
+        <div class="metric-grid metric-head">
+          <span>方向</span><span>消息</span><span>正文</span><span>MQTT</span><span>恢复 JSON</span><span>链路估算</span>
+        </div>
+        <div class="metric-grid">
+          <b>APP 发出</b>
+          <span>{{ snapshot.mqtt.tx.messages }}</span>
+          <span>{{ formatBytes(snapshot.mqtt.tx.payloadBytes) }}</span>
+          <span>{{ formatBytes(snapshot.mqtt.tx.mqttBytes) }}</span>
+          <span>{{ formatBytes(snapshot.mqtt.tx.restoredJsonBytes) }}</span>
+          <span>{{ formatBytes(snapshot.mqtt.tx.wireEstimateBytes) }}</span>
+        </div>
+        <div class="metric-grid">
+          <b>APP 收到</b>
+          <span>{{ snapshot.mqtt.rx.messages }}</span>
+          <span>{{ formatBytes(snapshot.mqtt.rx.payloadBytes) }}</span>
+          <span>{{ formatBytes(snapshot.mqtt.rx.mqttBytes) }}</span>
+          <span>{{ formatBytes(snapshot.mqtt.rx.restoredJsonBytes) }}</span>
+          <span>{{ formatBytes(snapshot.mqtt.rx.wireEstimateBytes) }}</span>
+        </div>
+      </section>
+
+      <section class="traffic-section">
+        <h2>内容分类</h2>
+        <div class="category-grid category-head">
+          <span>类别</span><span>消息</span><span>实际</span><span>等效 JSON</span><span>占比</span>
+        </div>
+        <div class="category-grid" *ngFor="let item of snapshot.mqtt.categories">
+          <b>{{ categoryName(item.category) }}</b>
+          <span>{{ item.messages }}</span>
+          <span>{{ formatBytes(item.mqttBytes) }}</span>
+          <span>{{ formatBytes(item.equivalentMqttBytes) }}</span>
+          <span>{{ formatPercent(categoryRatio(item)) }}</span>
+        </div>
+        <div class="empty-row" *ngIf="snapshot.mqtt.categories.length === 0">暂无 MQTT 发布数据</div>
+      </section>
+
+      <section class="traffic-section traffic-inline">
+        <h2>MQTT 控制包</h2>
+        <span>发出 {{ snapshot.mqtt.controlTxPackets }} / {{ formatBytes(snapshot.mqtt.controlTxBytes) }}</span>
+        <span>收到 {{ snapshot.mqtt.controlRxPackets }} / {{ formatBytes(snapshot.mqtt.controlRxBytes) }}</span>
+      </section>
+
+      <section class="traffic-section">
+        <h2>HTTP API</h2>
+        <div class="http-grid">
+          <span>请求</span><b>{{ snapshot.http.requests }}</b>
+          <span>失败</span><b>{{ snapshot.http.failures }}</b>
+          <span>请求正文</span><b>{{ formatBytes(snapshot.http.requestBodyBytes) }}</b>
+          <span>响应正文</span><b>{{ formatBytes(snapshot.http.responseBodyBytes) }}</b>
+          <span>HTTP 报文</span><b>{{ formatBytes(snapshot.http.httpBytes) }}</b>
+          <span>链路估算</span><b>{{ formatBytes(snapshot.http.wireEstimateBytes) }}</b>
+        </div>
+      </section>
+
+      <footer class="traffic-note">
+        MQTT 字节包含协议头、Topic 和正文；schema、alias、在线状态及频率配置均参与累计。
+        链路估算包含 WebSocket、IP/TCP 头和 ACK，浏览器无法提供真实 TCP 分片，因此不作为精确抓包值。
+      </footer>
+    </div>
+  </div>
+</div>

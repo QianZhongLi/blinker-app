@@ -3,6 +3,29 @@ ion-toolbar {
     --ion-color-base: transparent !important;
 }
 
+.app-connection-title {
+    text-align: center;
+
+    span,
+    small {
+        display: block;
+        letter-spacing: 0;
+        line-height: 1.15;
+    }
+
+    span {
+        font-size: 15px;
+        font-weight: 600;
+    }
+
+    small {
+        margin-top: 2px;
+        color: #777;
+        font-size: 10px;
+        font-weight: 400;
+    }
+}
+
 .nodevice {
     display: flex;
     flex-direction: column;
@@ -47,7 +70,7 @@ ion-toolbar {
     position: fixed;
     top: 0;
     left: 0;
-    // filter: blur(5px);
+    background-color: #eef1f4;
 }
 
 .contentbox {
@@ -60,13 +83,121 @@ ion-toolbar {
     width: 100%;
 
     .deviceZone {
-        height: 100%;
+        flex: 1 1 auto;
+        min-height: 0;
+        width: 100%;
+        height: auto;
     }
 
     &.show-scene-button-group {
         .deviceZone {
-            height: calc(100% - 80px);
+            height: auto;
         }
+    }
+}
+
+.space-banner {
+    position: relative;
+    flex: 0 0 clamp(120px, var(--space-banner-height, 190px), 360px);
+    width: 100%;
+    overflow: hidden;
+    background: #dfe5ea;
+    cursor: pointer;
+    outline: none;
+    touch-action: none;
+
+    &:focus-visible {
+        box-shadow: inset 0 0 0 3px #389bee;
+    }
+}
+
+.space-banner-map,
+.space-banner-image {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.space-banner-map {
+    pointer-events: none;
+}
+
+.space-banner-image {
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: cover;
+}
+
+.space-banner-three {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    opacity: 0;
+    transition: opacity 160ms ease;
+}
+
+.space-banner-three.ready {
+    opacity: 1;
+}
+
+.space-banner-three-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    touch-action: none;
+}
+
+.space-banner-3d ion-spinner,
+.space-banner-3d > i {
+    position: relative;
+    z-index: 2;
+}
+
+.space-banner-3d.empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #7f8b94;
+    background: #eef2f5;
+
+    i {
+        font-size: 48px;
+    }
+}
+
+.space-banner-caption {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 400;
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 8px;
+    min-height: 38px;
+    padding: 7px 12px;
+    color: #fff;
+    background: rgba(18, 30, 40, 0.66);
+    pointer-events: none;
+
+    strong,
+    span {
+        letter-spacing: 0;
+    }
+
+    strong {
+        font-size: 14px;
+    }
+
+    span {
+        color: rgba(255, 255, 255, 0.82);
+        font-size: 11px;
+    }
+
+    i {
+        font-size: 17px;
     }
 }
 

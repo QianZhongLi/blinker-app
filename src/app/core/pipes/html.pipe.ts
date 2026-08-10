@@ -1,16 +1,11 @@
 import { Pipe, PipeTransform } from '@angular/core';
-import { DomSanitizer } from '@angular/platform-browser';
 
 @Pipe({
   name: 'html'
 })
 export class HtmlPipe implements PipeTransform {
-
-  constructor (private sanitizer: DomSanitizer) {
-  }
-
   transform(style) {
-  return this.sanitizer.bypassSecurityTrustHtml(style);
+    // Returning a string keeps Angular's normal innerHTML sanitizer active.
+    return style;
   }
-
 }

@@ -8,53 +8,46 @@
   font-size: 13px;
   color: #666666;
 
-  .status-corner {
-    position: absolute;
-    top: 10%;
-    right: 8%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 2;
-  }
-
-  .status-text-corner {
+  .status-indicator {
     position: absolute;
     top: 8%;
-    right: 7%;
-    max-width: 64%;
-    height: 20px;
-    padding: 0 7px;
-    border-radius: 10px;
-    background: rgba(255, 255, 255, 0.92);
-    box-shadow: 0 4px 12px rgba(39, 52, 76, 0.12);
-    font-size: 11px;
-    line-height: 20px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    right: 8%;
+    max-width: 72%;
+    min-height: 18px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 1px;
+    font-size: 13px;
+    line-height: 16px;
+    text-align: left;
     z-index: 2;
+
+    .status-line {
+      max-width: 100%;
+      min-height: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 5px;
+    }
+
+    .status-label {
+      min-width: 0;
+      max-width: 100%;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      color: inherit;
+    }
+
+    &.detailed .status-label {
+      font-size: 13px;
+      line-height: 16px;
+    }
   }
 
-  .status-text-corner.green {
-    color: #1f8f47;
-  }
-
-  .status-text-corner.yellow {
-    color: #b57900;
-  }
-
-  .status-text-corner.orange {
-    color: #c86b00;
-  }
-
-  .status-text-corner.red {
-    color: #d64545;
-  }
-
-  .status-text-corner.blue {
-    color: #2a79ba;
-  }
 
   .lt {
     position: absolute;
@@ -97,6 +90,7 @@
   }
 
   .switch {
+    position: relative;
     height: 9vw;
     width: 9vw;
     border-radius: 50%;
@@ -107,6 +101,22 @@
     align-items: center;
     justify-content: center;
   }
+
+  .rb.waiting .switch::after {
+    content: '';
+    position: absolute;
+    inset: -5px;
+    border: 2px solid rgba(56, 155, 238, 0.22);
+    border-top-color: #389bee;
+    border-right-color: #389bee;
+    border-radius: 50%;
+    animation: device-switch-waiting 0.85s linear infinite;
+    pointer-events: none;
+  }
+}
+
+@keyframes device-switch-waiting {
+  to { transform: rotate(360deg); }
 }
 
 .block.on {
@@ -117,6 +127,13 @@
     background-color: #fff;
     padding-top: 1px;
   }
+
+  .rb.waiting .switch::after {
+    border-color: rgba(255, 255, 255, 0.28);
+    border-top-color: #fff;
+    border-right-color: #fff;
+  }
+
 }
 
 .dev {

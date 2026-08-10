@@ -3,6 +3,16 @@ import { Storage } from '@ionic/storage';
 import { stringify as zipsonStringify } from 'zipson';
 import { BlinkerDevice } from '../model/device.model';
 
+export interface LocalDeviceAction {
+  cmd: Record<string, string>;
+  text: string;
+  kind?: 'slider';
+  key?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -38,7 +48,7 @@ export class DeviceActionConfigService {
       && layouter.dashboard.some(widget => this.isButtonWidget(widget) || this.isSliderWidget(widget));
   }
 
-  generateActions(layouter: any): Array<{ cmd: Record<string, string>; text: string }> {
+  generateActions(layouter: any): LocalDeviceAction[] {
     const dashboard = Array.isArray(layouter?.dashboard) ? layouter.dashboard.slice() : [];
     const widgets = dashboard
       .filter(widget => (this.isButtonWidget(widget) || this.isSliderWidget(widget)) && widget?.key)
@@ -48,21 +58,24 @@ export class DeviceActionConfigService {
         return Number(left.x || 0) - Number(right.x || 0);
       });
 
-    const actions: Array<{ cmd: Record<string, string>; text: string }> = [];
+    const actions: LocalDeviceAction[] = [];
 
     widgets.forEach((widget, index) => {
       if (this.isSliderWidget(widget)) {
         const title = this.getSliderTitle(widget, index + 1);
         const min = this.normalizeSliderValue(widget?.min, 0);
         const max = this.normalizeSliderValue(widget?.max, 100);
+        const step = Math.max(0.001, this.normalizeSliderValue(widget?.step, 1));
+        const value = Math.min(max, Math.max(min, this.normalizeSliderValue(widget?.val, min)));
 
         actions.push({
-          cmd: { [widget.key]: String(max) },
-          text: `滑动${widget.key}${title}到${max}`
-        });
-        actions.push({
-          cmd: { [widget.key]: String(min) },
-          text: `滑动${widget.key}${title}到${min}`
+          cmd: { [widget.key]: String(value) },
+          text: `设置${title}`,
+          kind: 'slider',
+          key: widget.key,
+          min,
+          max,
+          step
         });
         return;
       }

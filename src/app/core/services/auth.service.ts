@@ -6,6 +6,7 @@ import { API } from 'src/app/configs/api.config';
 import { sha256 } from '../functions/func';
 import { NavController } from '@ionic/angular';
 import { environment } from 'src/environments/environment';
+import { solveAltchaChallenge } from '../functions/altcha';
 
 
 @Injectable({
@@ -14,11 +15,11 @@ import { environment } from 'src/environments/environment';
 export class AuthService {
 
     get uuid() {
-        return this.dataService.auth.uuid
+        return this.dataService.auth && this.dataService.auth.uuid
     }
 
     get token() {
-        return this.dataService.auth.token
+        return this.dataService.auth && this.dataService.auth.token
     }
 
     constructor(
@@ -35,47 +36,63 @@ export class AuthService {
     }
 
     isLogin() {
-        if (typeof this.dataService.auth != 'undefined')
-            return true
-        return false
+        return !!(this.dataService.auth && this.dataService.auth.token)
     }
 
     // 检查是否有其他设备登录
-    checkAuthState() {
-        console.log('check auth expires');
+    async checkAuthState(): Promise<boolean> {
         if (environment.devAuthBypass) {
-            console.log('dev auth bypass');
-            return;
+            return true;
         }
-        this.http.get(API.AUTH.CHECK, {
-            params: {
-                uuid: this.uuid,
-                token: this.token
-            }
-        }).subscribe(resp => {
-            console.log(resp);
-        })
+        if (!this.isLogin()) return false;
+        const request = environment.authMode === 'aily'
+            ? this.http.get(API.AUTH.ME)
+            : this.http.get(API.AUTH.CHECK, {
+                params: { uuid: this.uuid, token: this.token }
+            });
+        return request.toPromise()
+            .then(() => true)
+            .catch(this.handleError);
     }
 
-    async login(username, password): Promise<boolean> {
+    async sendEmailCode(email: string): Promise<boolean> {
+        if (environment.authMode !== 'aily') return false;
+        if (environment.devAuthBypass) return true;
+        try {
+            const challenge: any = await this.http.get(API.AUTH.CHALLENGE).toPromise();
+            const rawChallenge = challenge && challenge.data ? challenge.data : challenge;
+            const altcha = await solveAltchaChallenge(rawChallenge);
+            const response: any = await this.http.post(API.AUTH.EMAIL_CODE, {
+                email,
+                altcha
+            }).toPromise();
+            return response && response.status === 200;
+        } catch (error) {
+            return this.handleError(error);
+        }
+    }
+
+    async login(identifier: string, credential: string): Promise<boolean> {
         if (environment.devAuthBypass) {
-            // 开发模式：任意账号密码直接登录，使用静态 token
             this.dataService.auth = {
-                uuid: username || 'localuser',
+                uuid: identifier || 'localuser',
                 token: environment.userToken
             };
             return true;
         }
 
+        if (environment.authMode === 'aily') {
+            return this.loginWithEmail(identifier, credential);
+        }
+
         return this.http.get<BlinkerResponse>(API.AUTH.LOGIN, {
             params: {
-                username: username,
-                password: sha256(password)
+                username: identifier,
+                password: sha256(credential)
             }
         })
             .toPromise()
             .then(resp => {
-                console.log(resp);
                 if (resp.message == 1000) {
                     this.dataService.auth = resp.detail
                     return true
@@ -86,7 +103,34 @@ export class AuthService {
             .catch(this.handleError);
     }
 
+    private async loginWithEmail(email: string, code: string): Promise<boolean> {
+        try {
+            const response: any = await this.http.post(API.AUTH.EMAIL_LOGIN, {
+                email,
+                code
+            }).toPromise();
+            const data = response && response.status === 200 ? response.data : null;
+            const accessToken = data && data.access_token;
+            const refreshToken = data && data.refresh_token;
+            if (typeof accessToken !== 'string' || accessToken.trim().length === 0) {
+                return false;
+            }
+            this.dataService.auth = {
+                uuid: data.user && typeof data.user.id === 'string' ? data.user.id : email,
+                token: accessToken,
+                refreshToken: typeof refreshToken === 'string' ? refreshToken : undefined
+            };
+            return true;
+        } catch (error) {
+            return this.handleError(error);
+        }
+    }
+
     logout() {
+        if (environment.authMode === 'aily' && this.token && !environment.devAuthBypass) {
+            this.http.post(API.AUTH.LOGOUT, {})
+                .subscribe(() => undefined, () => undefined);
+        }
         this.dataService.removeAuthData();
         this.dataService.authDataExpire.next(true);
         this.dataService.authDataLoader.next(false);
@@ -112,7 +156,6 @@ export class AuthService {
         })
             .toPromise()
             .then(response => {
-                console.log(response);
                 let data = JSON.parse(JSON.stringify(response));
                 if (data.message == 1000) {
                     this.dataService.auth = data.detail
@@ -136,7 +179,6 @@ export class AuthService {
         })
             .toPromise()
             .then(response => {
-                console.log(response);
                 let data = JSON.parse(JSON.stringify(response));
                 if (data.message == 1000) {
                     return true;
@@ -159,7 +201,6 @@ export class AuthService {
             })
             .toPromise()
             .then(response => {
-                console.log(response);
                 let data = JSON.parse(JSON.stringify(response));
                 if (data.message == 1000) {
                     return true;

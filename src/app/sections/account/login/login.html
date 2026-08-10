@@ -8,13 +8,13 @@
     <img class="logo" src="{{LOGO}}">
   </div>
   <form class="form-box" (ngSubmit)="login()" #formBox="ngForm">
-    <div class="input-box">
+    <div class="input-box" *ngIf="!useEmailLogin">
       <div class="item-img">
         <i class="fal fa-user"></i>
       </div>
       <input [(ngModel)]="username" name="username" placeholder="{{'ACCOUNT.USERNAME' | translate}}" (focus)="onFocus()" (blur)="onBlur()">
     </div>
-    <div class="input-box">
+    <div class="input-box" *ngIf="!useEmailLogin">
       <div class="item-img">
         <i class="fal fa-lock-alt"></i>
       </div>
@@ -22,9 +22,27 @@
         (focus)="onFocus()" (blur)="onBlur()">
       <i class="iconfont" [ngClass]="{'icon-eye-open': pwshow,'icon-eye-close':!pwshow}" (click)="showPassword()"></i>
     </div>
+    <div class="input-box" *ngIf="useEmailLogin">
+      <div class="item-img">
+        <i class="fal fa-envelope"></i>
+      </div>
+      <input type="email" [(ngModel)]="email" name="email" autocomplete="email"
+        placeholder="{{'ACCOUNT.EMAIL' | translate}}" (focus)="onFocus()" (blur)="onBlur()">
+    </div>
+    <div class="input-box" *ngIf="useEmailLogin">
+      <div class="item-img">
+        <i class="fal fa-lock-alt"></i>
+      </div>
+      <input type="text" inputmode="numeric" maxlength="6" [(ngModel)]="code" name="code"
+        autocomplete="one-time-code" placeholder="{{'ACCOUNT.EMAIL_CODE' | translate}}"
+        (focus)="onFocus()" (blur)="onBlur()">
+      <button class="code-button" type="button" [disabled]="sendingCode" (click)="sendCode()">
+        {{'ACCOUNT.SEND_EMAIL_CODE' | translate}}
+      </button>
+    </div>
     <button type="submit" fullbtn>{{'ACCOUNT.LOGIN' | translate}}</button>
   </form>
-  <div class="other-btn">
+  <div class="other-btn" *ngIf="!useEmailLogin">
     <div [routerLink]="['/retrieve']">{{'ACCOUNT.RETRIEVE' | translate}}</div>
     <div [routerLink]="['/register']">{{'ACCOUNT.REGISTER' | translate}}</div>
   </div>

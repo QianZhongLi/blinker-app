@@ -5,6 +5,7 @@ import { DataService } from 'src/app/core/services/data.service';
 import { NoticeService } from 'src/app/core/services/notice.service';
 import { SpeechPage } from 'src/app/sections/speech/speech';
 import { SpeechService } from '../speech.service';
+import { environment } from 'src/environments/environment';
 
 @Component({
   selector: 'speech-button',
@@ -20,7 +21,7 @@ export class SpeechButtonComponent {
   ) { }
 
   async speech() {
-    if ((!this.dataService.isAdvancedDeveloper) && (!this.dataService.hasProDevice)) {
+    if (environment.production && (!this.dataService.isAdvancedDeveloper) && (!this.dataService.hasProDevice)) {
       this.noticeService.showToast('该功能仅限点灯专业版使用')
       return
     }

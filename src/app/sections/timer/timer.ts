@@ -81,7 +81,11 @@ export class TimerPage {
     if (sessionStorage.getItem(promptKey) === '1') return;
     sessionStorage.setItem(promptKey, '1');
 
-    const shouldGenerate = window.confirm('是否拉取按钮/滑块生成动作配置以便定时控制？');
+    const shouldGenerate = await this.noticeService.confirmAction(
+      '是否拉取按钮/滑块生成动作配置以便定时控制？',
+      '是',
+      '否'
+    );
     if (!shouldGenerate) return;
 
     const count = await this.deviceActionConfigService.ensureLocalActions(this.device);

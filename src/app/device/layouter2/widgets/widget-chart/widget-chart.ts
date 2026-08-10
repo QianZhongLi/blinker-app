@@ -1,11 +1,13 @@
 import { Component, Input, ViewChild, ElementRef } from '@angular/core';
 import { Layouter2Widget } from '../config';
 import { CloudStorageService } from 'src/app/core/services/cloudStorage.service';
+import { DeviceService } from 'src/app/core/services/device.service';
 import { LayouterService } from '../../../layouter.service';
 import { DataService } from 'src/app/core/services/data.service';
 import { NoticeService } from 'src/app/core/services/notice.service';
 import { BlinkerDevice } from 'src/app/core/model/device.model';
 import { Storage } from '@ionic/storage';
+import { Subscription } from 'rxjs';
 
 
 @Component({
@@ -24,6 +26,7 @@ export class WidgetChartComponent implements Layouter2Widget {
   showChart = false;
   historyLoading = false;
   historyLoadFailed = false;
+  historyLatestFailed = false;
 
   get isHidden() {
     if (this.quickCode == 'rt') return false
@@ -38,7 +41,7 @@ export class WidgetChartComponent implements Layouter2Widget {
       return '正在读取历史数据'
     }
     if (this.quickCode != 'rt' && this.historyLoadFailed) {
-      return '设备未返回本地记录'
+      return '未返回历史记录'
     }
     if (this.quickCode != 'rt' && this.showNoData) {
       return '暂无数据'
@@ -58,11 +61,14 @@ export class WidgetChartComponent implements Layouter2Widget {
   data = [];
 
   getRtData(key) {
-    if (typeof this.device.data[key] != 'undefined') {
-      if (typeof this.device.data[key]['date'] != 'undefined') {
-        return { value: this.device.data[key].val, date: this.device.data[key].date }
-      }
-    }
+    const separator = String(key || '').indexOf('.');
+    const widgetKey = separator > 0 ? key.slice(0, separator) : key;
+    const propKey = separator > 0 ? key.slice(separator + 1) : 'val';
+    const widgetValue = this.device?.data?.[widgetKey];
+    if (!widgetValue || typeof widgetValue.date === 'undefined') return;
+    const value = propKey === '$value' ? widgetValue : widgetValue[propKey];
+    if (typeof value === 'undefined') return;
+    return { value, date: widgetValue.date }
   }
 
   selected0 = true;
@@ -76,11 +82,11 @@ export class WidgetChartComponent implements Layouter2Widget {
   }
 
   get keys() {
-    return [this.key0, this.key1, this.key2];
+    return this.seriesItems.map(item => item.key);
   }
 
   get ts() {
-    return [this.t0, this.t1, this.t2];
+    return this.seriesItems.map(item => item.label);
   }
 
   get chartStyle() {
@@ -90,9 +96,37 @@ export class WidgetChartComponent implements Layouter2Widget {
   }
 
   get chartColor() {
-    if (this.selectedKey == this.key0) return this.color0
-    if (this.selectedKey == this.key1) return this.color1
-    if (this.selectedKey == this.key2) return this.color2
+    const selected = this.seriesItems.find(item => item.key === this.effectiveSelectedKey);
+    return selected?.color || '#389BEE';
+  }
+
+  get effectiveSelectedKey() {
+    return this.keys.includes(this.selectedKey) ? this.selectedKey : this.keys[0];
+  }
+
+  get seriesItems() {
+    if (Array.isArray(this.widget?.series)) {
+      return this.widget.series
+        .map((item, index) => ({
+          key: String(item?.key || '').trim(),
+          label: String(item?.label || '').trim() || this.chartFieldLabel(item?.key),
+          color: item?.color || this.defaultSeriesColor(index)
+        }))
+        .filter(item => !!item.key);
+    }
+    return [
+      { key: this.widget?.key0, label: this.chartFieldLabel(this.widget?.t0 || this.widget?.key0), color: this.color0 },
+      { key: this.widget?.key1, label: this.chartFieldLabel(this.widget?.t1 || this.widget?.key1), color: this.color1 },
+      { key: this.widget?.key2, label: this.chartFieldLabel(this.widget?.t2 || this.widget?.key2), color: this.color2 }
+    ].filter(item => !!item.key);
+  }
+
+  seriesColorAt(index: number) {
+    return this.seriesItems[index]?.color || this.defaultSeriesColor(index);
+  }
+
+  isSelectedKey(key: string) {
+    return this.effectiveSelectedKey === key;
   }
 
   get key0() {
@@ -169,53 +203,164 @@ export class WidgetChartComponent implements Layouter2Widget {
 
   constructor(
     private cloudStorageService: CloudStorageService,
+    private deviceService: DeviceService,
     private LayouterService: LayouterService,
     private dataService: DataService,
     private noticeService: NoticeService,
     private storage: Storage,
   ) { }
 
-  async ngOnInit() {
-    this.selectedKey = this.key0;
-    this.quickCode = await this.storage.get(`${this.device.deviceName}:${this.key}`) ?? '1h'
-    setTimeout(() => {
+  private deviceSub: Subscription;
+  private layouterSub: Subscription;
+  private appForegroundSub: Subscription;
+  private historyPreparePromise: Promise<void> | null = null;
+  private historyPrepareTimer: any;
+  private showChartTimer: any;
+  private initialHistoryTimer: any;
+  private historyPrepareAttempts = 0;
+  private historyInitialLoadDone = false;
+  private historyStorageReady = false;
+  private historyRetryAt = 0;
+  private historyLoadSequence = 0;
+  private lastHistorySignature = '';
+  private destroyed = false;
+
+  ngOnInit() {
+    this.selectedKey = this.effectiveSelectedKey;
+    this.quickCode = '1h';
+    this.storage.get(`${this.device.deviceName}:${this.key}`).then(value => {
+      if (this.destroyed || !['rt', '1h', '1d', '1w', '1m'].includes(value)) return;
+      this.quickCode = value;
+      if (value !== 'rt') this.processData();
+    });
+    this.showChartTimer = setTimeout(() => {
+      if (this.destroyed) return;
       this.showChart = true
-    }, 500)
+    }, 10)
+    this.appForegroundSub = this.deviceService.appForegroundState.subscribe(foreground => {
+      if (!foreground) {
+        clearInterval(this.updateTimer);
+        clearTimeout(this.historyPrepareTimer);
+        clearTimeout(this.initialHistoryTimer);
+        this.historyLoadSequence++;
+        this.historyLoading = false;
+        return;
+      }
+      if (this.destroyed) return;
+      if (this.quickCode === 'rt') this.renderRtChart();
+      else this.prepareAndLoadHistory();
+    });
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
     clearInterval(this.updateTimer)
+    clearTimeout(this.historyPrepareTimer)
+    clearTimeout(this.showChartTimer)
+    clearTimeout(this.initialHistoryTimer)
+    this.deviceSub?.unsubscribe();
+    this.layouterSub?.unsubscribe();
+    this.appForegroundSub?.unsubscribe();
   }
 
 
   ngAfterViewInit() {
     if (this.device.config.mode == 'test') return
-    setTimeout(() => {
-      this.changeQuickCode()
+    this.initialHistoryTimer = setTimeout(() => {
+      if (this.destroyed) return;
+      this.prepareAndLoadHistory()
     }, this.isDemo ? 500 : 100);
-    if (!this.isDemo)
-      this.LayouterService.action.subscribe(act => {
-        if (act.data == this.widget) {
-          this.changeQuickCode()
+    if (!this.isDemo) {
+      this.deviceSub = this.device.subject?.subscribe(event => {
+        if (!this.selectedKey || this.quickCode === 'rt') return;
+        if (event?.key === 'localHistoryReady') {
+          const sameKey = !event.dataKey || event.dataKey === this.selectedKey;
+          const sameRange = !event.quickCode
+            || event.quickCode === '*'
+            || event.quickCode === this.quickCode;
+          if (sameKey && sameRange) {
+            this.processData();
+            this.refreshHistoryStatus();
+          }
+          return;
         }
-      })
+        if (event?.key === 'dataSchemaConfig') {
+          this.historyStorageReady = false;
+          this.prepareAndLoadHistory();
+          return;
+        }
+        if (!this.historyStorageReady) {
+          this.prepareAndLoadHistory();
+        }
+        const liveKeys = this.getChangedChartKeys(event);
+        if (liveKeys.length === 0) {
+          this.maybeRetryLatestHistory();
+          return;
+        }
+        Promise.all(
+          liveKeys
+            .map(key => this.cloudStorageService.ingestLivePoint(this.device, key))
+        )
+          .then(results => {
+            if (this.destroyed) return;
+            if (results.some(updated => updated)
+              && this.device?.data?.history?.[this.selectedKey]?.[this.quickCode]) {
+              this.processData();
+            }
+            this.maybeRetryLatestHistory();
+          })
+          .catch(error => console.warn('chart live-tail update failed', error));
+      });
+      this.layouterSub = this.LayouterService.action.subscribe(act => {
+        if (act.data == this.widget) {
+          this.selectedKey = this.key0;
+          this.prepareAndLoadHistory();
+        }
+      });
+    }
 
   }
 
   // times;
-  processData() {
+  processData(force = false) {
     let min = null;
     let max = null;
     let data = [];
+    let contentHash = 2166136261;
     // this.times = []
-    this.device.data['history'][this.selectedKey][this.quickCode].forEach(element => {
+    const records = this.device?.data?.['history']?.[this.selectedKey]?.[this.quickCode] || [];
+    records.forEach(element => {
       let date = new Date(element.date * 1000);
       data.push({ date: date, value: element.value })
+      const token = `${element.date}:${element.value}|`;
+      for (let index = 0; index < token.length; index++) {
+        contentHash ^= token.charCodeAt(index);
+        contentHash = Math.imul(contentHash, 16777619);
+      }
       // 计算最大最小值
       // if (element.value > max || max == null) max = Math.ceil(element.value);
       // if (element.value < min || min == null) min = Math.floor(element.value);
     });
+    const first = records[0];
+    const last = records[records.length - 1];
+    const signature = [
+      this.selectedKey,
+      this.quickCode,
+      records.length,
+      first?.date,
+      first?.value,
+      last?.date,
+      last?.value,
+      contentHash >>> 0
+    ].join('|');
+    if (!force && signature === this.lastHistorySignature) {
+      this.showNoData = data.length === 0;
+      return false;
+    }
+    this.lastHistorySignature = signature;
     this.data = data
+    this.showNoData = data.length === 0;
+    return true;
   }
 
   switch(item) {
@@ -229,47 +374,146 @@ export class WidgetChartComponent implements Layouter2Widget {
       this.renderRtChart();
     } else {
       clearInterval(this.updateTimer)
+      this.processData();
       this.getDataFromCloud();
     }
     this.storage.set(`${this.device.deviceName}:${this.key}`, this.quickCode)
   }
 
   changeKey(key) {
-    if (this.selectedKey == key) return;
+    if (this.effectiveSelectedKey == key) return;
     this.selectedKey = key;
+    this.lastHistorySignature = '';
     if (this.quickCode == 'rt') {
       this.renderRtChart();
     } else {
-      this.getDataFromCloud();
+      this.processData();
+      this.prepareAndLoadHistory();
     }
 
 
   }
 
   getDataFromCloud() {
-    if (typeof this.selectedKey == 'undefined') return;
+    if (typeof this.selectedKey == 'undefined' || !this.deviceService.isAppForeground()) return;
 
+    const selectedKey = this.selectedKey;
+    const quickCode = this.quickCode;
+    // Render cached history immediately. The background pull only causes a
+    // second render when it actually changes the selected range.
+    this.processData();
+    const loadSequence = ++this.historyLoadSequence;
     this.historyLoading = true;
     this.historyLoadFailed = false;
+    this.historyLatestFailed = false;
     this.showNoData = false;
-    this.cloudStorageService.getTimeSeriesData(this.device, this.selectedKey, this.quickCode)
+    this.cloudStorageService.getTimeSeriesData(this.device, selectedKey, quickCode)
       .then(result => {
-        const records = this.device?.data?.['history']?.[this.selectedKey]?.[this.quickCode] || [];
+        if (!this.isCurrentHistoryLoad(loadSequence, selectedKey, quickCode)) return;
+        const records = this.device?.data?.['history']?.[selectedKey]?.[quickCode] || [];
         if (result && records.length > 0) {
           this.processData();
           this.showNoData = false;
+          this.refreshHistoryStatus();
           return;
         }
-        this.showNoData = result;
+        this.showNoData = records.length === 0;
         this.historyLoadFailed = !result;
+        this.refreshHistoryStatus();
       })
       .catch(() => {
+        if (!this.isCurrentHistoryLoad(loadSequence, selectedKey, quickCode)) return;
         this.historyLoadFailed = true;
+        this.historyLatestFailed = true;
         this.showNoData = false;
       })
       .finally(() => {
-        this.historyLoading = false;
+        if (this.isCurrentHistoryLoad(loadSequence, selectedKey, quickCode)) {
+          this.historyLoading = false;
+        }
       });
+  }
+
+  private isCurrentHistoryLoad(sequence: number, selectedKey: string, quickCode: string) {
+    return !this.destroyed
+      && sequence === this.historyLoadSequence
+      && selectedKey === this.selectedKey
+      && quickCode === this.quickCode;
+  }
+
+  private getChangedChartKeys(event: any): string[] {
+    if (event?.key !== 'loaded' || !Array.isArray(event.dataKeys)) return [];
+    const changedKeys = new Set(
+      event.dataKeys
+        .map(key => String(key || '').trim())
+        .filter(key => !!key)
+    );
+    return this.keys.filter(key => {
+      const normalized = String(key || '').trim();
+      if (!normalized) return false;
+      const separator = normalized.indexOf('.');
+      const widgetKey = separator > 0 ? normalized.slice(0, separator) : normalized;
+      return changedKeys.has(normalized) || changedKeys.has(widgetKey);
+    });
+  }
+
+  private refreshHistoryStatus() {
+    const status = this.cloudStorageService.getLocalHistoryStatus(
+      this.device,
+      this.selectedKey,
+      this.quickCode
+    );
+    this.historyLatestFailed = status?.latestPullFailed === true;
+  }
+
+  private maybeRetryLatestHistory() {
+    if (!this.historyLatestFailed || this.historyLoading || this.destroyed) return;
+    const now = Date.now();
+    if (now < this.historyRetryAt) return;
+    this.historyRetryAt = now + 30000;
+    this.getDataFromCloud();
+  }
+
+  private prepareAndLoadHistory(): Promise<void> {
+    if (!this.selectedKey || this.destroyed || !this.deviceService.isAppForeground()) return Promise.resolve();
+    if (this.historyPreparePromise) return this.historyPreparePromise;
+
+    clearTimeout(this.historyPrepareTimer);
+    this.historyPrepareAttempts++;
+    this.historyPreparePromise = this.runHistoryPreparation()
+      .finally(() => {
+        this.historyPreparePromise = null;
+      });
+    return this.historyPreparePromise;
+  }
+
+  private async runHistoryPreparation() {
+    const localReady = this.isDemo
+      ? false
+      : await this.cloudStorageService.ensureChartLocalStorage(
+        this.device,
+        this.keys.filter(key => !!key)
+      );
+    this.historyStorageReady = localReady;
+
+    // Keep one compatibility load for old JSON devices. When a TLV schema
+    // arrives slightly later during cold start, retry without repeating work
+    // on every widget update.
+    if (localReady || !this.historyInitialLoadDone) {
+      this.historyInitialLoadDone = true;
+      this.changeQuickCode();
+    }
+
+    if (!localReady && !this.isDemo && this.historyPrepareAttempts < 10 && !this.destroyed) {
+      this.historyPrepareTimer = setTimeout(() => {
+        this.prepareAndLoadHistory();
+      }, 1000);
+      return;
+    }
+
+    if (localReady) {
+      this.historyPrepareAttempts = 0;
+    }
   }
 
   renderRtChart() {
@@ -308,12 +552,21 @@ export class WidgetChartComponent implements Layouter2Widget {
     return fields[key] || fields[`${key}.val`] || fields[`${key}.$value`] || null;
   }
 
+  private chartFieldLabel(value: string) {
+    return String(value || '').replace(/\.(val|\$value)$/i, '');
+  }
+
+  private defaultSeriesColor(index: number) {
+    return ['#389BEE', '#00A90C', '#F4C430', '#FF9F1C', '#F31C24', '#641AE6', '#333333', '#FFFFFF'][index % 8];
+  }
+
   updateTimer;
   // getDataTimer;
   updateData() {
     clearInterval(this.updateTimer)
     this.data = []
     this.updateTimer = setInterval(() => {
+      if (!this.deviceService.isAppForeground()) return;
       let newData = this.data.map(el => {
         return {
           date: el.date,

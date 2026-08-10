@@ -2,6 +2,7 @@
 // 用于服务和组件间共享数据、数据加载与初始化
 import { Injectable } from '@angular/core';
 import { Storage } from '@ionic/storage';
+import { clearAccountDeviceConfigCacheEntries } from './revisioned-device-config';
 import { BehaviorSubject, Subject } from 'rxjs';
 import CryptoJS from 'crypto-js';
 import { getDeviceId, randomId } from '../functions/func';
@@ -73,15 +74,28 @@ export class DataService {
     }
 
     removeAuthData() {
+        const accountId = this._auth && this._auth.uuid;
+        if (accountId) this.clearAccountDeviceConfigCache(accountId);
         this.storage.remove('auth');
         this.auth = null;
         this.initCompleted.next(false);
         this.firstBoot = true;
     }
 
+    private async clearAccountDeviceConfigCache(accountId: string) {
+        try {
+            await clearAccountDeviceConfigCacheEntries(this.storage, accountId);
+        } catch (error) {
+            console.warn('clear account device config cache failed', accountId, error);
+        }
+    }
+
     load(data) {
+        const avatarName = String(data?.profiles?.avatar || '').trim();
         this.user = {
-            avatar: API.USER.AVATAR + `/${data.profiles.avatar}.jpg?date = ${(new Date()).getTime()}`,
+            avatar: avatarName
+                ? API.USER.AVATAR + `/${avatarName}.jpg?date=${(new Date()).getTime()}`
+                : 'assets/img/avatar.png',
             username: data.profiles.username,
             phone: data.profiles.phone,
             level: data.profiles.userLevel
@@ -152,8 +166,6 @@ export class DataService {
         //         this.scene.dict[sceneName] = this.checkInvalidDevice(this.scene.dict[sceneName])
         //     });
         // }
-        console.log(this.device);
-
     }
 
     addAttribute() {
@@ -237,7 +249,9 @@ export class DataService {
         for (let broker of brokers) {
             // 不再适配onenet
             if (broker.vender == 'onenet') continue
-            const key = broker.deviceName || broker.vender
+            const key = broker.vender === 'blinker' && (broker.accountId || broker.deviceName === 'blinker')
+                ? 'blinker'
+                : (broker.deviceName || broker.vender)
             const existing = typeof this.brokers != 'undefined' ? this.brokers.dict[key] : undefined
             if (typeof existing != 'undefined' && !this.firstBoot) {
                 newBrokers[key] = existing
@@ -262,7 +276,10 @@ export class DataService {
         let brokerArray = []
         for (let broker of brokers) {
             if (broker.vender == 'onenet') continue
-            brokerArray.push(broker.deviceName || broker.vender)
+            const key = broker.vender === 'blinker' && (broker.accountId || broker.deviceName === 'blinker')
+                ? 'blinker'
+                : (broker.deviceName || broker.vender)
+            if (brokerArray.indexOf(key) === -1) brokerArray.push(key)
         }
         return brokerArray
     }
@@ -270,26 +287,28 @@ export class DataService {
 
     initBlinkerBroker(broker) {
         // console.log(broker);
+        const clientId = broker.clientId || broker.deviceName;
         let options = {
             keepalive: 65,
-            clientId: broker.deviceName,
+            clientId,
             protocolId: 'MQTT',
             protocolVersion: 4,
             clean: true,
-            reconnectPeriod: 1000,
+            reconnectPeriod: 0,
             connectTimeout: 30 * 1000,
+            queueQoSZero: false,
             username: broker.iotId,
             password: broker.iotToken
         }
         let dataTemplate = {
-            fromDevice: broker.deviceName,
+            fromDevice: broker.accountId || clientId,
             toDevice: '',
             deviceType: '',
             data: ''
         }
         let topic = {
-            receive: '/device/' + broker.deviceName + '/r',
-            send: '/device/' + broker.deviceName + '/s',
+            receive: '/device/' + clientId + '/r',
+            send: '/device/' + clientId + '/s',
         }
         return {
             vender: "blinker",
@@ -318,8 +337,9 @@ export class DataService {
             protocolId: 'MQTT',
             protocolVersion: 4,
             clean: true,
-            reconnectPeriod: 1000,
+            reconnectPeriod: 0,
             connectTimeout: 30 * 1000,
+            queueQoSZero: false,
             username: mqttusername,
             password: mqttpassword,
         }

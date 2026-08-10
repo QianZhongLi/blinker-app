@@ -46,6 +46,49 @@
         margin-bottom: 15px;
     }
 
+    .success-title {
+        margin-bottom: 18px;
+        color: #333;
+        font-size: 18px;
+        font-weight: 600;
+    }
+
+    .device-summary {
+        width: 100%;
+        margin-bottom: 14px;
+        border-top: 1px solid #eeeeee;
+
+        div {
+            min-height: 42px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            border-bottom: 1px solid #eeeeee;
+        }
+
+        span {
+            color: #888888;
+            flex: 0 0 auto;
+        }
+
+        strong {
+            min-width: 0;
+            color: #333333;
+            font-weight: 500;
+            overflow-wrap: anywhere;
+            text-align: right;
+        }
+    }
+
+    .security-warning {
+        width: 100%;
+        margin-bottom: 14px;
+        color: #e54b4b;
+        font-size: 12px;
+        text-align: left;
+    }
+
     .loaddesc {
         margin-top: 30px;
         font-size: 13px;
@@ -60,6 +103,8 @@
         padding: 3px 0 3px 0;
         width: 100%;
         padding: 8px;
+        overflow-wrap: anywhere;
+        user-select: text;
     }
 
     .copybtn {

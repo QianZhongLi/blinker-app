@@ -7,6 +7,7 @@
         justify-content: center;
         width: 100%;
         height: 100%;
+        min-height: 0;
         flex-shrink: 0;
     }
 
@@ -15,33 +16,99 @@
         align-items: center;
         justify-content: space-between;
         width: 95%;
-        height: 3rem;
+        height: calc(100% - 6px);
+        min-height: 28px;
+        max-height: 46px;
         background-color: rgba(255, 255, 255, 0.5);
         box-shadow: 0px 2px 4px 1px rgba(0, 0, 0, 0.3);
         border: 1px solid #E6E6E6;
-        border-radius: 1.5rem;
-        margin: 6px 0 5px 0;
+        border-radius: 10px;
+        margin: 3px 0;
+        overflow: hidden;
 
         .input {
             flex-grow: 9;
-            height: 90%;
+            height: 100%;
             border: 0;
-            margin-left: 16px;
+            margin-left: 12px;
             margin-right: 8px;
-            font-size: 1.2rem;
+            color: #959595;
+            font-size: 14px;
+            display: flex;
+            align-items: center;
+            min-width: 0;
         }
 
         .btn {
-            width: 2.6rem;
-            height: 2.6rem;
-            margin-right: 2px;
+            width: 28px;
+            height: 28px;
+            margin-right: 4px;
+            flex: 0 0 28px;
             display: flex;
             align-items: center;
             justify-content: center;
             border-radius: 50%;
             border: 1px solid rgba(0, 0, 0, 0.5);
             color: rgba(0, 0, 0, 0.5);
-            font-size: 1.5rem;
+            font-size: 16px;
+            background: transparent;
         }
+    }
+}
+
+.number-stepper {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr) 42px;
+    align-items: center;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+
+    button {
+        height: 100%;
+        min-height: 0;
+        border: 0;
+        background: transparent;
+        color: #555555;
+    }
+
+    button {
+        font-size: 17px;
+    }
+
+    .number-content {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-width: 0;
+        height: 100%;
+        color: #666666;
+        font-size: 12px;
+
+        .number-label {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        input {
+            width: 62px;
+            height: 100%;
+            min-height: 0;
+            padding: 0 4px;
+            border: 0;
+            background: transparent;
+            color: #666666;
+            text-align: center;
+            appearance: textfield;
+            outline: none;
+        }
+    }
+
+    .number-content input::-webkit-inner-spin-button,
+    .number-content input::-webkit-outer-spin-button {
+        margin: 0;
+        appearance: none;
     }
 }

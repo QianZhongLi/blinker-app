@@ -17,6 +17,11 @@ declare var window;
 })
 export class DeviceConfigService {
 
+  private catalogRequestInFlight: Promise<boolean> | null = null;
+  private readonly catalogCacheMetaKey = 'deviceCatalogCacheMetaV1';
+  private readonly catalogCacheVersion = 1;
+  private readonly catalogCacheTtlMs = 24 * 60 * 60 * 1000;
+
   get uuid() {
     return this.dataService.auth.uuid
   }
@@ -111,14 +116,66 @@ export class DeviceConfigService {
         this._publicDeviceConfig = await this.storage.get('publicDeviceConfig')
 
         this.getLocalDeviceConfig();
-        await this.getPublicDeviceConfig();
-        await this.getDevDeviceConfig();
+        const catalogsLoaded = await this.getDeviceCatalogs();
+        if (!catalogsLoaded) {
+          await this.getPublicDeviceConfig();
+          await this.getDevDeviceConfig();
+        }
         this.loaded.next(true)
       }
     })
   }
 
   // 获取开发中的设备
+  private async getDeviceCatalogs(): Promise<boolean> {
+    const cacheMeta = await this.storage.get(this.catalogCacheMetaKey);
+    const cacheFresh = Number(cacheMeta?.version) === this.catalogCacheVersion
+      && Date.now() - Number(cacheMeta?.fetchedAt || 0) < this.catalogCacheTtlMs;
+    const hasPublicCache = this._publicDeviceConfig
+      && Object.keys(this._publicDeviceConfig).length > 0;
+    const hasDevCache = !window.hasDevCenterModule
+      || (this._devDeviceConfig && Object.keys(this._devDeviceConfig).length > 0);
+
+    if (cacheFresh && hasPublicCache && hasDevCache) {
+      this._addPublicDeviceList = this.pushAddDeviceList(this._publicDeviceConfig);
+      if (window.hasDevCenterModule) {
+        this._addDevDeviceList = this.pushAddDeviceList(this._devDeviceConfig, { isDev: true });
+      }
+      return true;
+    }
+
+    if (this.catalogRequestInFlight) return this.catalogRequestInFlight;
+    this.catalogRequestInFlight = this.fetchDeviceCatalogs()
+      .finally(() => this.catalogRequestInFlight = null);
+    return this.catalogRequestInFlight;
+  }
+
+  private fetchDeviceCatalogs(): Promise<boolean> {
+    return this.http.get(API.DEVICE_CONFIG.CATALOGS, {
+      params: {
+        _silent: '1'
+      }
+    })
+      .toPromise()
+      .then(response => {
+        const data = JSON.parse(JSON.stringify(response));
+        if (data.message != 1000 || !data.detail) return false;
+
+        this.publicDeviceConfig = data.detail.public || {};
+        this.addPublicDeviceList = this.pushAddDeviceList(this.publicDeviceConfig);
+        if (window.hasDevCenterModule) {
+          this.devDeviceConfig = data.detail.dev || {};
+          this.addDevDeviceList = this.pushAddDeviceList(this.devDeviceConfig, { isDev: true });
+        }
+        this.storage.set(this.catalogCacheMetaKey, {
+          version: this.catalogCacheVersion,
+          fetchedAt: Date.now()
+        });
+        return true;
+      })
+      .catch(() => false);
+  }
+
   getDevDeviceConfig() {
     if (window.hasDevCenterModule)
       return this.http.get(API.DEVICE_CONFIG.DEV, {
@@ -126,10 +183,9 @@ export class DeviceConfigService {
           uuid: this.uuid,
           token: this.token
         }
-      })
+        })
         .toPromise()
         .then(response => {
-          console.log(response);
           let data = JSON.parse(JSON.stringify(response));
           if (data.message == 1000) {
             this.devDeviceConfig = data.detail
@@ -146,10 +202,9 @@ export class DeviceConfigService {
         uuid: this.uuid,
         token: this.token
       }
-    })
+      })
       .toPromise()
       .then(response => {
-        console.log(response);
         let data = JSON.parse(JSON.stringify(response));
         if (data.message == 1000) {
           this.publicDeviceConfig = data.detail

@@ -77,9 +77,12 @@ export class WidgetMapComponent implements Layouter2Widget {
   }
 
   initMap() {
+    const zoom = Number.isFinite(Number(this.widget.zoom))
+      ? Math.min(18, Math.max(5, Number(this.widget.zoom)))
+      : 18;
     this.mymap = L.map(this.map.nativeElement, {
       center: [this.latitude, this.longitude],
-      zoom: 10,
+      zoom,
       attributionControl: false
     });
     L.tileLayer.chinaProvider('GaoDe.Normal.Map', {

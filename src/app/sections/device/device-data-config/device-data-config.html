@@ -151,16 +151,16 @@
   <div class="section-note">受云端流量高峰期影响，您设定的间隔可能会在某些时候被服务器加长。</div>
   <div class="interval-panel">
     <div class="interval-row">
-      <div class="interval-label">存储 {{intervalConfig.storageSec}} 秒/次</div>
-      <ion-range min="60" max="3600" step="60" snaps="true" [(ngModel)]="intervalConfig.storageSec" (ionChange)="onIntervalChange()"></ion-range>
+      <div class="interval-label">存储 {{formatStorageInterval()}}</div>
+      <ion-range min="0" max="12" step="1" snaps="true" [(ngModel)]="storageStepIndex" (ionChange)="onStorageStepChange()"></ion-range>
     </div>
     <div class="interval-row">
       <div class="interval-label">普速 {{intervalConfig.normalSec}} 秒/次</div>
-      <ion-range min="1" max="60" step="1" snaps="true" [(ngModel)]="intervalConfig.normalSec" (ionChange)="onIntervalChange()"></ion-range>
+      <ion-range min="5" max="60" step="5" snaps="true" [(ngModel)]="intervalConfig.normalSec" (ionChange)="onIntervalChange()"></ion-range>
     </div>
     <div class="interval-row">
-      <div class="interval-label">实时 {{intervalConfig.realtimeSec}} 秒/次</div>
-      <ion-range min="0.01" max="1" step="0.01" [(ngModel)]="intervalConfig.realtimeSec" (ionChange)="onIntervalChange()"></ion-range>
+      <div class="interval-label">实时 {{formatRealtimeInterval()}}</div>
+      <ion-range min="0.1" max="1" step="0.1" snaps="true" [(ngModel)]="intervalConfig.realtimeSec" (ionChange)="onIntervalChange()"></ion-range>
     </div>
   </div>
 
@@ -229,8 +229,9 @@
     <div class="dialog-title">数据存储配置</div>
     <div class="dialog-subtitle">{{storageDialogRow?.label || storageDialogRow?.name}}</div>
     <div class="storage-target-tabs">
-      <button type="button" [class.active]="storageDialogTarget === 'local'" (click)="storageDialogTarget = 'local'">
-        <span>本地存储</span>
+      <button type="button" class="recommended-option" [class.active]="storageDialogTarget === 'local'" (click)="storageDialogTarget = 'local'">
+        <b class="recommended-badge">推荐</b>
+        <span>本地存储(免费)</span>
         <small>便于导出</small>
       </button>
       <button type="button" [class.active]="storageDialogTarget === 'cloud'" (click)="storageDialogTarget = 'cloud'">

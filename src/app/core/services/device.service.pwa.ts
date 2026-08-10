@@ -17,7 +17,21 @@ import { ToastService } from './toast.service';
 import { WebAdapterService } from './web-adapter.service';
 import { DeviceProtocolService, DecodedIncomingPayload } from './device-protocol.service';
 import { Storage } from '@ionic/storage';
-import { parse as zipsonParse, stringify as zipsonStringify } from 'zipson';
+import { LeadingTrailingMergeWindow } from './leading-trailing-merge-window';
+import {
+  parseLayouterConfigText,
+  prepareDeviceConfigForWire,
+  restoreDeviceConfigFromWire
+} from '../functions/layouter-config-codec';
+import {
+  KeyedSerialTaskQueue,
+  LatestRequestGuard
+} from './keyed-request-coordinator';
+import {
+  getDeviceConfigCacheKey,
+  getLegacyDeviceConfigCacheKey,
+  resolveRevisionedDeviceConfig
+} from './revisioned-device-config';
 
 declare var mqtt;
 
@@ -70,7 +84,15 @@ export class DeviceService {
   userUrl: string;
 
   newDeviceSubject = new Subject;
+  private readonly deviceConfigLoads = new Map<string, Promise<any>>();
+  private readonly deviceConfigSaveQueue = new KeyedSerialTaskQueue();
+  private readonly deviceConfigLoadGuard = new LatestRequestGuard();
+  private readonly deviceConfigWriteGuard = new LatestRequestGuard();
   private readonly cloudMqttSendIntervalMs = 1000;
+  private readonly cloudMqttSendWindow = new LeadingTrailingMergeWindow<Record<string, any>>(
+    this.cloudMqttSendIntervalMs,
+    (current, incoming) => Object.assign({}, current, incoming)
+  );
   private readonly feedbackTimeoutMs = 5000;
   private readonly feedbackOrderTtlMs = 3000;
   private readonly feedbackReplayStepMs = 333;
@@ -295,6 +317,7 @@ export class DeviceService {
 
     let applied = false;
     Object.keys(data || {}).forEach(key => {
+      if (key === 'config' || key === 'deviceName' || key === 'deviceType') return;
       if (key === 'notice' || key === 'notify') {
         if (localStorage.getItem('blinker.allowNotice') === '1') {
           this.webAdapter.showNotification(device?.config?.customName || device?.deviceName || '点灯通知', {
@@ -360,12 +383,6 @@ export class DeviceService {
             const targetDevice = this.resolvePayloadDevice(device, payload);
             if (!targetDevice) return;
 
-            if (typeof payload.raw === 'string') {
-              console.log('mqtt receive:\n' + payload.raw);
-            } else {
-              console.log('mqtt receive:', payload.protocol, payload);
-            }
-
             this.traceProtocolPayload(targetDevice, 'receive', payload);
             this.applyIncomingPayload(targetDevice, payload);
           } catch (error) {
@@ -407,11 +424,12 @@ export class DeviceService {
   sendData(device, message) {
     if (device?.config?.mode == 'mqtt' && isJson(message)) {
       const key = device.deviceName;
-      if (typeof this.queuedMqttDataList[key] == 'undefined') this.queuedMqttDataList[key] = '';
-      const previous = this.queuedMqttDataList[key] == '' ? {} : JSON.parse(this.queuedMqttDataList[key]);
       const next = JSON.parse(message);
-      this.queuedMqttDataList[key] = JSON.stringify(Object.assign(previous, next));
-      this.scheduleQueuedMqttSend(device);
+      this.cloudMqttSendWindow.push(
+        key,
+        next,
+        payload => this.publishMessageNow(device, JSON.stringify(payload))
+      );
       return;
     }
 
@@ -426,7 +444,6 @@ export class DeviceService {
     this.deviceProtocolService.buildOutgoingPayload(device, message)
       .then(tlvPayload => {
         if (tlvPayload && broker.topic && broker.topic.send) {
-          console.log('mqtt send tlv:', tlvPayload);
           broker.client.publish(broker.topic.send, tlvPayload, { qos: 0 });
           this.markCloudMqttPublished(device);
           this.send2debug(device, 'send', `[手机发送] ${this.formatMonitorCommand(message)}`);
@@ -447,9 +464,6 @@ export class DeviceService {
             mqttJson.data = message;
           }
         }
-
-        if (JSON.stringify(mqttJson.data) != '{"get":"state"}')
-          console.log(`mqtt send:\n${JSON.stringify(mqttJson)}`);
 
         if (broker.topic && broker.topic.send) {
           broker.client.publish(broker.topic.send, JSON.stringify(mqttJson), { qos: 0 });
@@ -727,56 +741,116 @@ export class DeviceService {
     return this.deviceDataDict[deviceOrName] || this.deviceDataDict[deviceName2id(deviceOrName)] || null;
   }
 
-  loadDeviceConfig(device) {
-    const url = `${API.DEVICE.LOAD_CONFIG}/${device.deviceName}`;
-    return this.http.get(url)
-      .toPromise()
-      .then(async (response: any) => {
-        console.log(response);
-        let data = JSON.parse(JSON.stringify(response));
-        if (data.message == 1000) {
-          const restored = this.restoreCachedConfig(data.detail.config || {});
-          await this.cacheDeviceConfig(device, restored);
-          return restored;
-        } else {
-          return await this.readCachedDeviceConfig(device);
-        }
-      })
-      .catch(async (error) => {
-        this.handleError(error);
-        return await this.readCachedDeviceConfig(device);
-      });
+  async loadDeviceConfig(device) {
+    const operationKey = this.getDeviceConfigOperationKey(device);
+    await this.deviceConfigSaveQueue.wait(operationKey);
+    const loadKey = [
+      String(this.uuid || 'anonymous'),
+      String(device?.deviceName || 'unknown'),
+      String(device?.config?.layouterRevision || 'unversioned')
+    ].join(':');
+    const activeLoad = this.deviceConfigLoads.get(loadKey);
+    if (activeLoad) return activeLoad;
+
+    const loadGeneration = this.deviceConfigLoadGuard.begin(operationKey);
+    const writeGeneration = this.deviceConfigWriteGuard.current(operationKey);
+    const load = this.loadDeviceConfigOnce(device, operationKey, loadGeneration, writeGeneration);
+    this.deviceConfigLoads.set(loadKey, load);
+    try {
+      return await load;
+    } finally {
+      if (this.deviceConfigLoads.get(loadKey) === load) {
+        this.deviceConfigLoads.delete(loadKey);
+      }
+    }
+  }
+
+  private async loadDeviceConfigOnce(
+    device,
+    operationKey: string,
+    loadGeneration: number,
+    writeGeneration: number
+  ) {
+    const cached = await this.readCachedDeviceConfig(device);
+    const expectedRevision = String(device?.config?.layouterRevision || '');
+    const result = await resolveRevisionedDeviceConfig({
+      expectedRevision,
+      cached,
+      fetchRemote: async () => {
+        const url = `${API.DEVICE.LOAD_CONFIG}/${device.deviceName}`;
+        const response: any = await this.http.get(url).toPromise();
+        const data = JSON.parse(JSON.stringify(response));
+        if (data.message != 1000) throw new Error(`load device config failed: ${data.message}`);
+        return restoreDeviceConfigFromWire(data.detail.config || {});
+      },
+      isCurrent: () => this.canApplyDeviceConfigLoad(operationKey, loadGeneration, writeGeneration)
+    });
+
+    if (result.source === 'cache') {
+      const merged = { ...(cached || {}), ...(device?.config || {}), layouter: cached.layouter };
+      if (this.canApplyDeviceConfigLoad(operationKey, loadGeneration, writeGeneration)
+        && device?.config) {
+        Object.assign(device.config, merged);
+      }
+      return merged;
+    }
+
+    if (result.source === 'remote') {
+      if (device?.config) Object.assign(device.config, result.config);
+      await this.cacheDeviceConfig(device, result.config);
+      return result.config;
+    }
+    if (result.source === 'superseded') return device?.config || cached || {};
+    if (result.error) this.handleError(result.error);
+    return result.config || {};
   }
 
   saveDeviceConfig(device, deviceConfig) {
+    if (!device) return Promise.resolve(false);
+    device.config = device.config || {};
+    device.data = device.data || {};
+    const operationKey = this.getDeviceConfigOperationKey(device);
+    this.deviceConfigWriteGuard.begin(operationKey);
+    this.deviceConfigLoadGuard.invalidate(operationKey);
     const url = `${API.DEVICE.SAVE_CONFIG}/${device.deviceName}`;
-    return this.http.put(url, { config: deviceConfig })
+    let wireConfig;
+    try {
+      wireConfig = prepareDeviceConfigForWire(deviceConfig);
+    } catch (error) {
+      console.error('prepare layouter wire config failed', error);
+      return Promise.resolve(false);
+    }
+    const requestedLayouter = this.parseLayouterValue(deviceConfig?.layouter);
+    return this.deviceConfigSaveQueue.run(operationKey, () => this.http.put(url, { config: wireConfig })
       .toPromise()
       .then(async (response: any) => {
-        console.log(response);
         let data = JSON.parse(JSON.stringify(response));
         if (data.message == 1000) {
           if (device && device.config && data.detail && data.detail.config) {
-            Object.assign(device.config, data.detail.config);
-            if (typeof deviceConfig.layouter === 'string' && deviceConfig.layouter.length > 0) {
-              try {
-                device.data['layouterData'] = JSON.parse(deviceConfig.layouter);
-              } catch (e) {
-                console.error('layouter parse error', e);
-              }
+            const restored = restoreDeviceConfigFromWire(data.detail.config);
+            if (typeof requestedLayouter !== 'undefined') {
+              restored.layouter = requestedLayouter == null ? 'null' : JSON.stringify(requestedLayouter);
+              device.data['layouterData'] = requestedLayouter;
             }
-            await this.cacheDeviceConfig(device, data.detail.config);
+            Object.assign(device.config, restored);
+            await this.cacheDeviceConfig(device, device.config);
           }
           return true;
         } else {
           return false;
         }
       })
-      .catch(this.handleError);
+      .catch(error => {
+        this.handleError(error);
+        return false;
+      }));
   }
 
   async saveDeviceConfigLocal(device, deviceConfig) {
     if (!device) return false;
+    const operationKey = this.getDeviceConfigOperationKey(device);
+    this.deviceConfigWriteGuard.begin(operationKey);
+    this.deviceConfigLoadGuard.invalidate(operationKey);
     device.config = device.config || {};
     device.data = device.data || {};
 
@@ -817,7 +891,27 @@ export class DeviceService {
   }
 
   private getDeviceConfigCacheKey(device) {
-    return `device-config-cache:${device?.deviceName || device?.id || ''}`;
+    return getDeviceConfigCacheKey(
+      this.uuid || 'anonymous',
+      device?.deviceName || device?.id || ''
+    );
+  }
+
+  private getDeviceConfigOperationKey(device) {
+    return `${this.uuid || 'anonymous'}:${device?.deviceName || device?.id || 'unknown'}`;
+  }
+
+  private getLegacyDeviceConfigCacheKey(device) {
+    return getLegacyDeviceConfigCacheKey(device?.deviceName || device?.id || '');
+  }
+
+  private canApplyDeviceConfigLoad(
+    operationKey: string,
+    loadGeneration: number,
+    writeGeneration: number
+  ): boolean {
+    return this.deviceConfigLoadGuard.isCurrent(operationKey, loadGeneration)
+      && this.deviceConfigWriteGuard.current(operationKey) === writeGeneration;
   }
 
   private async cacheDeviceConfig(device, config) {
@@ -832,8 +926,15 @@ export class DeviceService {
   private async readCachedDeviceConfig(device) {
     if (!device) return {};
     try {
-      const cached = await this.storage.get(this.getDeviceConfigCacheKey(device));
-      return this.restoreCachedConfig(cached || {});
+      let cached = await this.storage.get(this.getDeviceConfigCacheKey(device));
+      if (!cached) {
+        cached = await this.storage.get(this.getLegacyDeviceConfigCacheKey(device));
+        if (cached) {
+          await this.storage.set(this.getDeviceConfigCacheKey(device), cached);
+          await this.storage.remove(this.getLegacyDeviceConfigCacheKey(device));
+        }
+      }
+      return restoreDeviceConfigFromWire(cached || {});
     } catch (error) {
       console.warn('read cached device config failed', device?.deviceName, error);
       return {};
@@ -841,26 +942,22 @@ export class DeviceService {
   }
 
   private buildCachedConfig(config) {
-    const nextConfig = { ...(config || {}) };
-    const layouter = this.parseLayouterValue(nextConfig.layouter);
-    if (typeof layouter !== 'undefined') {
-      nextConfig.layouterZipson = zipsonStringify(layouter == null ? null : layouter);
-      delete nextConfig.layouter;
+    try {
+      const packed = prepareDeviceConfigForWire(config || {});
+      // The cache may use a newer local codec than the server. Keep the
+      // server revision so the next lightweight device list can validate it.
+      if (config?.layouterRevision) {
+        packed.layouterRevision = config.layouterRevision;
+      }
+      return packed;
+    } catch (error) {
+      console.warn('pack cached layouter failed', error);
+      return { ...(config || {}) };
     }
-    return nextConfig;
   }
 
   private restoreCachedConfig(config) {
-    const nextConfig = { ...(config || {}) };
-    if (typeof nextConfig.layouter !== 'string' && typeof nextConfig.layouterZipson === 'string') {
-      try {
-        const parsed = zipsonParse(nextConfig.layouterZipson);
-        nextConfig.layouter = parsed == null ? 'null' : JSON.stringify(parsed);
-      } catch (error) {
-        console.warn('restore layouter zipson failed', error);
-      }
-    }
-    return nextConfig;
+    return restoreDeviceConfigFromWire(config || {});
   }
 
   private parseLayouterValue(layouter) {
@@ -868,7 +965,7 @@ export class DeviceService {
     if (layouter == null || layouter === '' || layouter === 'null') return null;
     if (typeof layouter === 'string') {
       try {
-        return JSON.parse(layouter);
+        return parseLayouterConfigText(layouter).data;
       } catch (error) {
         return undefined;
       }

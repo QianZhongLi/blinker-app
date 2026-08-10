@@ -42,7 +42,6 @@ export class widgetButtonListComponent {
     this.actList = [];
     if (this.device.config.layouter == null) return;    
     let dashboard = JSON.parse(this.device.config.layouter).dashboard;
-    console.log(dashboard);
 
     for (let widget of dashboard) {
       if (widget.type == "btn") {
@@ -112,11 +111,8 @@ export class widgetButtonListComponent {
     // 删除动作
     let n = 0;
     for (let btnAct of this.actList) {
-      console.log(this.buttonList[i].key)
-      console.log(btnAct)
       let index = btnAct.indexOf(this.buttonList[i].key)
       if (index > -1) {
-        console.log(index)
         this.actList.splice(n, 1);
         // console.log('删除动作')
         // console.log(this.actList)

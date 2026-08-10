@@ -7,11 +7,80 @@
   </ion-toolbar>
 </ion-header>
 
-<ion-content>
-  <ion-list>
-    <ion-item>
-      <ion-label>接收设备通知</ion-label>
+<ion-content class="settings-page">
+  <div class="app-info">
+    <div class="app-icon"><i class="fal fa-cloud"></i></div>
+    <div class="app-copy">
+      <strong>BlinkerAPP</strong>
+      <span>MQTT {{ appMqttStatusText }}</span>
+    </div>
+    <button type="button" class="app-refresh-button" title="刷新 APP MQTT 状态" aria-label="刷新 APP MQTT 状态"
+      [disabled]="mqttRefreshing" (click)="reconnectMqtt()">
+      <i class="fal fa-sync" [class.waiting]="mqttRefreshing" aria-hidden="true"></i>
+    </button>
+  </div>
+
+  <section class="settings-band">
+    <div class="setting-row stacked">
+      <div class="setting-title">设备状态显示</div>
+      <div class="segmented four">
+        <button [class.active]="statusDisplayMode=='both'" (click)="setStatusDisplayMode('both')">圆点+文字</button>
+        <button [class.active]="statusDisplayMode=='dot'" (click)="setStatusDisplayMode('dot')">圆点</button>
+        <button [class.active]="statusDisplayMode=='text'" (click)="setStatusDisplayMode('text')">文字</button>
+        <button [class.active]="statusDisplayMode=='off'" (click)="setStatusDisplayMode('off')">关闭</button>
+      </div>
+      <div class="setting-subtitle">文字详细程度</div>
+      <div class="segmented two">
+        <button [class.active]="deviceCardDisplayMode=='compact'" (click)="setDeviceCardDisplayMode('compact')">简洁</button>
+        <button [class.active]="deviceCardDisplayMode=='detail'" (click)="setDeviceCardDisplayMode('detail')">详细</button>
+      </div>
+    </div>
+    <div class="setting-row stacked">
+      <div class="setting-title">首页视图</div>
+      <div class="segmented three">
+        <button [class.active]="viewService.viewMode=='home'" (click)="setViewMode('home')">常规</button>
+        <button [class.active]="viewService.viewMode=='gis'" (click)="setViewMode('gis')">地理</button>
+        <button [class.active]="viewService.isHome3dEnabled()" (click)="setViewMode('3d')">立体</button>
+      </div>
+      <label class="banner-height-setting" *ngIf="viewService.viewMode!=='home'">
+        <span>首页空间卡片高度 {{ viewService.spaceBannerHeight }} px</span>
+        <input type="range" min="120" max="360" step="10" [ngModel]="viewService.spaceBannerHeight"
+          (ngModelChange)="viewService.setSpaceBannerHeight($event)">
+      </label>
+    </div>
+  </section>
+
+  <section class="settings-band planned-settings" aria-label="设备与界面迁移">
+    <button type="button" class="setting-row command" disabled>
+      <i class="fal fa-file-import"></i>
+      <span>一键导入旧版 APP 设备</span>
+      <small>待开放</small>
+    </button>
+    <button type="button" class="setting-row command" (click)="openPasteConfig()">
+      <i class="fal fa-paste"></i>
+      <span>粘贴界面配置导入</span>
+      <i class="fal fa-angle-right arrow"></i>
+    </button>
+    <button type="button" class="setting-row command" disabled>
+      <i class="fal fa-archive"></i>
+      <span>不常用设备界面存档</span>
+      <small>待开放</small>
+    </button>
+    <button type="button" class="setting-row command" disabled>
+      <i class="fal fa-palette"></i>
+      <span>界面风格</span>
+      <small>待确定</small>
+    </button>
+  </section>
+
+  <section class="settings-band">
+    <div class="setting-row notification-row">
+      <i class="fal fa-bell"></i>
+      <div class="setting-copy">
+        <span>接收设备通知</span>
+        <small>允许 MQTT notify 消息显示为系统通知；关闭不影响设备数据和 APP 内提示</small>
+      </div>
       <ion-toggle [(ngModel)]="allowNotice" (ngModelChange)="valueChange()"></ion-toggle>
-    </ion-item>
-  </ion-list>
+    </div>
+  </section>
 </ion-content>

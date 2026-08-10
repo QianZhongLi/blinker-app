@@ -11,7 +11,9 @@ const routes: Routes = [
             { path: ":id/location", loadChildren: () => import('./device-location/device-location.module').then(m => m.DeviceLocationPageModule) },
             { path: ":id/log", loadChildren: () => import('./device-log/device-log.module').then(m => m.DeviceLogModule) },
             { path: ":id/ieconfig", loadChildren: () => import('./device-ieconfig/device-ieconfig.module').then(m => m.DeviceIeconfigPageModule) },
+            { path: ":id/interface-generator", loadChildren: () => import('./interface-generator/interface-generator.module').then(m => m.InterfaceGeneratorPageModule) },
             { path: ":id/data-config", loadChildren: () => import('./device-data-config/device-data-config.module').then(m => m.DeviceDataConfigPageModule) },
+            { path: ":id/status", loadChildren: () => import('./device-status/device-status.module').then(m => m.DeviceStatusPageModule) },
             { path: ":id/trigger-config", loadChildren: () => import('./device-trigger/device-trigger.module').then(m => m.DeviceTriggerConfigPageModule) },
             { path: ":id/action-config", loadChildren: () => import('./device-action/device-action.module').then(m => m.DeviceActionConfigPageModule) },
         ]

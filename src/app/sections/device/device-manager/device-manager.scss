@@ -15,3 +15,14 @@
 .device-manager-meta .auth-key-inline {
   color: #959595;
 }
+
+.device-manager-detail {
+  margin-top: 3px;
+  padding-right: 32px;
+  overflow: hidden;
+  color: #8c8c8c;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

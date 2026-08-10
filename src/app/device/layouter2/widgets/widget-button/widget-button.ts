@@ -2,6 +2,8 @@ import { Component, Input, ElementRef, ViewChild, Renderer2, Injectable } from '
 import { Layouter2Widget } from '../config';
 import { NativeService } from 'src/app/core/services/native.service';
 import { LayouterService } from '../../../layouter.service';
+import { Router } from '@angular/router';
+import { deviceName12 } from 'src/app/core/functions/func';
 
 
 
@@ -41,6 +43,10 @@ export class WidgetButtonComponent implements Layouter2Widget {
 
   get custom() {
     return this.getValue(['cus', 'custom'])
+  }
+
+  get special() {
+    return this.widget?.special || '';
   }
 
   getValue(valueKeys: string[]): any {
@@ -117,7 +123,8 @@ export class WidgetButtonComponent implements Layouter2Widget {
   constructor(
     public render: Renderer2,
     private nativeService: NativeService,
-    private LayouterService: LayouterService
+    private LayouterService: LayouterService,
+    private router: Router
   ) { }
 
   ngAfterViewInit() {
@@ -142,12 +149,14 @@ export class WidgetButtonComponent implements Layouter2Widget {
   }
 
   press(event) {
+    if (this.special === 'timer' || this.special === 'refresh') return;
     this.pressed = true;
     let data = `{"${this.key}":"press"}\n`;
     this.LayouterService.send(data + '\n')
   }
 
   pressup(event) {
+    if (this.special === 'timer' || this.special === 'refresh') return;
     if (this.pressed) {
       this.pressed = false;
       let data = `{"${this.key}":"pressup"}\n`;
@@ -166,6 +175,12 @@ export class WidgetButtonComponent implements Layouter2Widget {
   }
 
   private sendTapCommand() {
+    if (this.special === 'timer') {
+      if (this.device?.config?.mode !== 'test') {
+        this.router.navigate(['timer', deviceName12(this.device.deviceName)]);
+      }
+      return;
+    }
     let data;
     if (this.mode == 0) {
       data = `{"${this.key}":"tap"}`;

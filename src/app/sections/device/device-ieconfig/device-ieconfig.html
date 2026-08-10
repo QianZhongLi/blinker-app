@@ -6,12 +6,39 @@
     <ion-title *ngIf="device">
       <div class="device-title-inline">
         <span class="device-status-dot" [ngClass]="deviceService.getDeviceStatusTone(device)"></span>
-        <span class="device-title-label">{{device.config.customName}}配置导出</span>
+        <span class="device-title-label">{{device.config.customName}}界面配置</span>
       </div>
     </ion-title>
   </ion-toolbar>
 </ion-header>
 
-<ion-content padding>
-  <layouter-ieconfig [device]="device"></layouter-ieconfig>
+<ion-content>
+  <div class="interface-config-shell" *ngIf="device">
+    <ion-segment class="interface-tabs" [value]="activeSection"
+      (ionChange)="changeSection($event.detail.value)">
+      <ion-segment-button value="transfer">内容转移</ion-segment-button>
+      <ion-segment-button value="recommended">推荐组件</ion-segment-button>
+      <ion-segment-button value="ai">AI整体规划</ion-segment-button>
+    </ion-segment>
+
+    <div class="transfer-section" *ngIf="activeSection === 'transfer'">
+      <layouter-ieconfig [device]="device"></layouter-ieconfig>
+    </div>
+
+    <page-interface-generator
+      *ngIf="activeSection === 'recommended'"
+      [embedded]="true"
+      [deviceInput]="device"
+      [deviceId]="id"
+      [initialMode]="'recommended'">
+    </page-interface-generator>
+
+    <page-interface-generator
+      *ngIf="activeSection === 'ai'"
+      [embedded]="true"
+      [deviceInput]="device"
+      [deviceId]="id"
+      [initialMode]="'ai'">
+    </page-interface-generator>
+  </div>
 </ion-content>

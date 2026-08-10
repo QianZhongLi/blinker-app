@@ -8,6 +8,7 @@ import { PipesModule } from '../pipes/pipes.module';
 import { TranslateModule } from '@ngx-translate/core';
 import { ComponentsModule } from '../components/components.module';
 import { SelectorModalComponent } from './selector-modal/selector-modal.component';
+import { FormsModule } from '@angular/forms';
 
 
 
@@ -23,6 +24,7 @@ import { SelectorModalComponent } from './selector-modal/selector-modal.componen
     CommonModule,
     PipesModule,
     ComponentsModule,
+    FormsModule,
     TranslateModule.forChild()
   ],
   exports: [

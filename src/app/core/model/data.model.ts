@@ -1,6 +1,7 @@
 export interface AuthData {
     uuid: string,
-    token: string
+    token: string,
+    refreshToken?: string
 }
 
 export interface UserData {

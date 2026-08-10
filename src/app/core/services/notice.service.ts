@@ -89,6 +89,58 @@ export class NoticeService {
     });
   }
 
+  async confirmUnsavedChanges(saveAction: () => Promise<boolean>): Promise<boolean> {
+    const decision = await this.presentChoice('是否保存？', [
+      { text: '否', role: 'discard' },
+      { text: '是', role: 'save' }
+    ]);
+
+    if (decision === 'save') {
+      const confirmed = await this.presentChoice('确认保存？', [
+        { text: '取消', role: 'cancel' },
+        { text: '确认', role: 'confirm' }
+      ]);
+      return confirmed === 'confirm' ? !!(await saveAction()) : false;
+    }
+
+    if (decision === 'discard') {
+      const confirmed = await this.presentChoice('确认丢弃？', [
+        { text: '取消', role: 'cancel' },
+        { text: '确认', role: 'confirm' }
+      ]);
+      return confirmed === 'confirm';
+    }
+
+    return false;
+  }
+
+  async confirmAction(
+    header: string,
+    confirmText: string = '确认',
+    cancelText: string = '取消'
+  ): Promise<boolean> {
+    const decision = await this.presentChoice(header, [
+      { text: cancelText, role: 'cancel' },
+      { text: confirmText, role: 'confirm' }
+    ]);
+    return decision === 'confirm';
+  }
+
+  private async presentChoice(
+    header: string,
+    buttons: Array<{ text: string; role: string }>
+  ): Promise<string> {
+    const alert = await this.alertCtrl.create({
+      header,
+      backdropDismiss: false,
+      cssClass: 'blinker-confirm-alert',
+      buttons
+    });
+    await alert.present();
+    const result = await alert.onDidDismiss();
+    return result?.role || 'cancel';
+  }
+
   async showLoading(content) {
     console.log('showLoading');
     await this.hideLoading();

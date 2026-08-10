@@ -1,4 +1,95 @@
-<textarea class="configzone" [(ngModel)]="configData"></textarea>
+<section class="transfer-toolbar">
+  <div>
+    <strong>界面配置与内容转移</strong>
+    <small>粘贴后先校验和预览，当前设备不会被立即修改</small>
+  </div>
+  <div class="transfer-actions">
+    <button type="button" (click)="copy()"><i class="fal fa-copy"></i> 全选复制</button>
+    <button type="button" (click)="pasteAndPreview()"><i class="fal fa-paste"></i> 全选粘贴</button>
+  </div>
+</section>
+
+<ion-segment class="format-segment" [value]="viewMode" (ionChange)="changeMode($event.detail.value)">
+  <ion-segment-button value="table">中文表格</ion-segment-button>
+  <ion-segment-button value="json">JSON</ion-segment-button>
+  <ion-segment-button value="zipson">Zipson</ion-segment-button>
+</ion-segment>
+
+<div class="preview-summary" [class.pasted]="previewStage" [class.accepted]="acceptedDraft">
+  <strong>{{ previewStage ? '导入预览，尚未确认' : (acceptedDraft ? '已确认，等待保存' : '当前界面配置') }}</strong>
+  <span>版本 {{previewSummary.version}}</span>
+  <span>{{previewSummary.widgets}} 个组件</span>
+  <span>{{previewSummary.actions}} 个动作</span>
+  <span>{{previewSummary.triggers}} 个触发器</span>
+</div>
+
+<div class="size-grid">
+  <div><small>粘贴原文</small><strong>{{sizeSummary.source}}</strong></div>
+  <div><small>JSON</small><strong>{{sizeSummary.json}}</strong></div>
+  <div><small>Zipson</small><strong>{{sizeSummary.zipson}}</strong></div>
+  <div><small>线上压缩</small><strong>{{sizeSummary.wire}}</strong></div>
+</div>
+
+<div class="diff-summary" *ngIf="isChanged">
+  <strong>与当前界面的差异</strong>
+  <span class="add">新增 {{previewDiff.added.length}}</span>
+  <span class="change">修改 {{previewDiff.changed.length}}</span>
+  <span class="remove">删除 {{previewDiff.removed.length}}</span>
+  <p *ngIf="previewDiff.added.length">新增：{{previewDiff.added.join('、')}}</p>
+  <p *ngIf="previewDiff.changed.length">修改：{{previewDiff.changed.join('、')}}</p>
+  <p *ngIf="previewDiff.removed.length">删除：{{previewDiff.removed.join('、')}}</p>
+</div>
+
+<div class="parse-error" *ngIf="previewError">{{previewError}}</div>
+<div class="validation-list error-list" *ngIf="previewValidation.errors.length">
+  <strong>必须修正</strong>
+  <p *ngFor="let issue of previewValidation.errors">{{issue.message}}</p>
+</div>
+<div class="validation-list warning-list" *ngIf="previewValidation.warnings.length">
+  <strong>请确认</strong>
+  <p *ngFor="let issue of previewValidation.warnings">{{issue.message}}</p>
+</div>
+
+<textarea *ngIf="viewMode!=='table'" #configTextarea class="configzone" [(ngModel)]="configData"
+  (input)="onTextInput()" spellcheck="false"></textarea>
+
+<div class="config-table-wrap" *ngIf="viewMode==='table'">
+  <table class="config-table">
+    <thead>
+      <tr><th>分组</th><th>路径</th><th>中文字段</th><th>当前值</th><th>类型</th></tr>
+    </thead>
+    <tbody>
+      <tr *ngFor="let row of detailRows">
+        <td>{{row.group}}</td><td selectable>{{row.path}}</td><td>{{row.label}}</td>
+        <td selectable>{{row.value}}</td><td>{{row.type}}</td>
+      </tr>
+      <tr *ngIf="detailRows.length===0"><td colspan="5" class="empty">暂无配置</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<section class="layout-preview" *ngIf="showVisualPreview">
+  <header>
+    <strong>界面实际预览</strong>
+    <small>只读隔离模式，不发送设备消息</small>
+  </header>
+  <div class="layout-preview-screen">
+    <layouter2 [device]="previewDevice" [layouterData]="previewLayouterData" [previewOnly]="true"></layouter2>
+  </div>
+</section>
+
+<div class="preview-actions" *ngIf="previewStage">
+  <button type="button" class="muted" (click)="cancelPreview()">取消</button>
+  <button type="button" class="outline" (click)="returnToEdit()">返回修改</button>
+  <button type="button" class="primary" [disabled]="previewValidation.errors.length>0"
+    (click)="confirmPreview()">确认导入</button>
+</div>
+
+<div class="preview-actions" *ngIf="isChanged && !previewStage && !acceptedDraft">
+  <button type="button" class="primary wide" (click)="beginPreview()">预览修改</button>
+</div>
+
 <div class="btnbox">
-  <div fullbtn class="btn40" (click)="importData()">更新配置</div>
+  <button type="button" fullbtn class="btn40" [disabled]="!isChanged || !acceptedDraft || saveBusy"
+    (click)="requestSave()">保存界面配置</button>
 </div>

@@ -7,6 +7,16 @@ import { API } from 'src/app/configs/api.config';
 import { DataService } from './data.service';
 import { BackendAdapterService } from './backend-adapter.service';
 import { environment } from 'src/environments/environment';
+import { Storage } from '@ionic/storage';
+import { clearDeviceConfigCacheEntries } from './revisioned-device-config';
+
+export interface DeviceAuthorizationRecoveryDetail {
+  uuid: string;
+  action: 'rotate' | 'rebind';
+  authKey?: string;
+  disconnected: number;
+  status: string;
+}
 
 @Injectable({
   providedIn: 'root'
@@ -29,7 +39,8 @@ export class UserService {
     private http: HttpClient,
     private dataService: DataService,
     private noticeService: NoticeService,
-    private adapter: BackendAdapterService
+    private adapter: BackendAdapterService,
+    private storage: Storage
   ) { }
 
   async getAllInfo(): Promise<boolean> {
@@ -56,7 +67,6 @@ export class UserService {
       .get(API.USER.INFO)
       .toPromise()
       .then(response => {
-        console.log(response);
         const data = JSON.parse(JSON.stringify(response));
         return data.message == 1000;
       })
@@ -67,7 +77,6 @@ export class UserService {
     return this.http.get(API.USER.DEVICE)
       .toPromise()
       .then(response => {
-        console.log(response);
         const data = JSON.parse(JSON.stringify(response));
         return data.message == 1000;
       })
@@ -75,7 +84,6 @@ export class UserService {
   }
 
   saveUserConfig(userConfig): Promise<boolean> {
-    console.log('save user config (noop on local backend)', userConfig);
     return Promise.resolve(true);
   }
 
@@ -83,12 +91,43 @@ export class UserService {
     return this.http
       .post(API.USER.DEL_DEVICE, { deviceName: device.deviceName })
       .toPromise()
-      .then(response => {
-        console.log(response);
+      .then(async response => {
         const data = JSON.parse(JSON.stringify(response));
-        return data.message == 1000;
+        const deleted = data.message == 1000;
+        if (deleted) await this.clearDeviceConfigCache(device);
+        return deleted;
       })
       .catch(this.handleError);
+  }
+
+  rotateDeviceAuthKey(device): Promise<DeviceAuthorizationRecoveryDetail | null> {
+    const deviceId = encodeURIComponent(String(device?.deviceName || ''));
+    return this.http
+      .post(`${API.USER.ROTATE_DEVICE_AUTHKEY}/${deviceId}/auth-key/rotate`, {})
+      .toPromise()
+      .then(response => {
+        const data = JSON.parse(JSON.stringify(response));
+        return data.message == 1000 ? data.detail as DeviceAuthorizationRecoveryDetail : null;
+      })
+      .catch(error => {
+        this.handleError(error);
+        return null;
+      });
+  }
+
+  resetDeviceAuthIdentity(device): Promise<DeviceAuthorizationRecoveryDetail | null> {
+    const deviceId = encodeURIComponent(String(device?.deviceName || ''));
+    return this.http
+      .post(`${API.USER.RESET_DEVICE_IDENTITY}/${deviceId}/auth-identity/reset`, {})
+      .toPromise()
+      .then(response => {
+        const data = JSON.parse(JSON.stringify(response));
+        return data.message == 1000 ? data.detail as DeviceAuthorizationRecoveryDetail : null;
+      })
+      .catch(error => {
+        this.handleError(error);
+        return null;
+      });
   }
 
   unbindDevice(device) {
@@ -114,7 +153,6 @@ export class UserService {
       })
       .toPromise()
       .then(response => {
-        console.log(response);
         const data = JSON.parse(JSON.stringify(response));
         return data.message == 1000;
       })
@@ -131,7 +169,6 @@ export class UserService {
       })
       .toPromise()
       .then(response => {
-        console.log(response);
         const data = JSON.parse(JSON.stringify(response));
         return data.message == 1000;
       })
@@ -139,12 +176,10 @@ export class UserService {
   }
 
   uploadAvatar(newAvatar): Promise<boolean> {
-    console.log('upload avatar (noop on local backend)');
     return Promise.resolve(false);
   }
 
   cancelAccount(password) {
-    console.log(password);
     if (environment.devAuthBypass) return Promise.resolve(true);
     return this.http
       .get(API.USER.CANCEL_ACCOUNT, {
@@ -154,7 +189,6 @@ export class UserService {
       })
       .toPromise()
       .then(response => {
-        console.log(response);
         const data = JSON.parse(JSON.stringify(response));
         return data.message == 1000;
       })
@@ -169,15 +203,16 @@ export class UserService {
   private async fetchAllInfo(): Promise<boolean> {
     try {
       const offlineSharedState = this.snapshotOfflineSharedState();
-      const resp = await this.http.get<BlinkerResponse>(API.USER.ALL).toPromise();
-      console.log(JSON.parse(JSON.stringify(resp)));
+      const resp: any = await this.http.get(API.USER.ALL, {
+        params: { view: 'compact-v1' }
+      }).toPromise();
 
-      if (resp.message != 1000) {
+      const adapted = this.adapter.adaptDeviceList(resp);
+      if (adapted.message != 1000) {
         this.lastAllInfoResult = false;
         return false;
       }
 
-      const adapted = this.adapter.adaptDeviceList(resp);
       const devices = adapted.detail.devices || [];
       const brokers = adapted.detail.brokers || [];
       const pendingDevices = devices;
@@ -199,15 +234,110 @@ export class UserService {
   private async loadDeviceConnections(devices: any[], brokers: any[]) {
     if (!devices || devices.length === 0) return;
 
+    const resolvedDevices = await this.loadDeviceConnectionsBatch(devices, brokers);
+    const pendingDevices = devices.filter(device => !resolvedDevices.has(device.deviceName));
+    if (pendingDevices.length === 0) return;
+
     const concurrency = this.getConnectionConcurrency();
-    for (let i = 0; i < devices.length; i += concurrency) {
-      const batch = devices.slice(i, i + concurrency);
+    for (let i = 0; i < pendingDevices.length; i += concurrency) {
+      const batch = pendingDevices.slice(i, i + concurrency);
       await Promise.all(batch.map(device => this.loadDeviceConnection(device, brokers)));
 
-      if (i + concurrency < devices.length) {
+      if (i + concurrency < pendingDevices.length) {
         await this.sleep(this.getConnectionBatchPauseMs());
       }
     }
+  }
+
+  private async loadDeviceConnectionsBatch(devices: any[], brokers: any[]): Promise<Set<string>> {
+    const resolved = new Set<string>();
+    try {
+      const url = `${environment.apiBase}/user/device/connections`;
+      const preferredClientId = this.getAccountMqttClientId();
+      const response = await this.http.get<BlinkerResponse>(url, {
+        params: preferredClientId
+          ? { clientId: preferredClientId, mode: 'account-v1' }
+          : { mode: 'account-v1' }
+      }).toPromise();
+      const detail: any = response?.detail || {};
+      const accountConnection = detail.connection;
+      const aliases = Array.isArray(detail.aliases) ? detail.aliases : [];
+      if (response?.message === 1000 && accountConnection?.clientId) {
+        this.setAccountMqttClientId(String(accountConnection.clientId));
+        const aliasByUuid = new Map<string, number>(
+          aliases
+            .filter(item => item?.uuid && Number(item?.alias) > 0)
+            .map(item => [String(item.uuid), Number(item.alias)] as [string, number])
+        );
+        this.applyAccountConnection(devices, brokers, accountConnection, aliasByUuid);
+        devices.forEach(device => resolved.add(device.deviceName));
+        return resolved;
+      }
+
+      const connections = Array.isArray(detail.connections) ? detail.connections : [];
+      const connectionByUuid = new Map(
+        connections
+          .filter(connection => connection?.uuid)
+          .map(connection => [String(connection.uuid), connection])
+      );
+
+      if (response?.message !== 1000 || connectionByUuid.size === 0) {
+        return resolved;
+      }
+
+      devices.forEach(device => {
+        const connection = connectionByUuid.get(String(device.deviceName));
+        if (!connection) return;
+        this.applyDeviceConnection(device, brokers, connection);
+        resolved.add(device.deviceName);
+      });
+    } catch (error) {
+      console.warn('batch device connection unavailable, using compatibility fallback', error);
+    }
+    return resolved;
+  }
+
+  private getAccountMqttClientId(): string {
+    try {
+      return sessionStorage.getItem('blinkerAccountMqttClientId') || '';
+    } catch (_error) {
+      return '';
+    }
+  }
+
+  private setAccountMqttClientId(clientId: string): void {
+    if (!/^appu-.+-[0-9a-fA-F]{8}$/.test(clientId)) return;
+    try {
+      sessionStorage.setItem('blinkerAccountMqttClientId', clientId);
+    } catch (_error) {
+      // Native WebViews may disable sessionStorage; one runtime still keeps
+      // the server-issued client id in broker.options.
+    }
+  }
+
+  private applyAccountConnection(
+    devices: any[],
+    brokers: any[],
+    connection: any,
+    aliasByUuid: Map<string, number>
+  ) {
+    let broker = brokers.find(item => item?.vender === 'blinker');
+    if (!broker) {
+      broker = { vender: 'blinker', type: 'local', deviceName: 'blinker' };
+      brokers.push(broker);
+    }
+    broker.deviceName = 'blinker';
+    broker.clientId = connection.clientId;
+    broker.accountId = connection.accountId || this.uuid;
+    broker.iotId = connection.username;
+    broker.iotToken = connection.password;
+
+    devices.forEach(device => {
+      device.config = device.config || {};
+      device.config.broker = 'blinker';
+      device.config.appClientId = connection.clientId;
+      device.config.alias = aliasByUuid.get(String(device.deviceName));
+    });
   }
 
   private async loadDeviceConnection(device: any, brokers: any[]) {
@@ -260,6 +390,14 @@ export class UserService {
       broker.deviceName = brokerKey;
       broker.iotId = conn.username;
       broker.iotToken = conn.password;
+    } else {
+      brokers.push({
+        vender: 'blinker',
+        type: 'local',
+        deviceName: brokerKey,
+        iotId: conn.username,
+        iotToken: conn.password
+      });
     }
   }
 
@@ -288,6 +426,16 @@ export class UserService {
 
   private sleep(delayMs: number) {
     return new Promise(resolve => window.setTimeout(resolve, delayMs));
+  }
+
+  private async clearDeviceConfigCache(device: any) {
+    const deviceId = device?.deviceName || device?.id || '';
+    if (!deviceId) return;
+    try {
+      await clearDeviceConfigCacheEntries(this.storage, this.uuid || 'anonymous', deviceId);
+    } catch (error) {
+      console.warn('clear deleted device config cache failed', deviceId, error);
+    }
   }
 
   private snapshotOfflineSharedState() {

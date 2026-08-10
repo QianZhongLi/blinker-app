@@ -1,10 +1,11 @@
 import { Component, OnInit } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { DevcenterService } from '../../devcenter.service';
-import { Observable, of } from 'rxjs';
+import { Observable } from 'rxjs';
 import { Device } from 'src/app/core/model/device.model';
 import { LayouterService } from 'src/app/device/layouter.service';
 import { Mode } from 'src/app/device/layouter2/layouter2-mode';
+import { NoticeService } from 'src/app/core/services/notice.service';
 
 @Component({
   selector: 'prodevice-editlayouter',
@@ -22,7 +23,8 @@ export class EditlayouterPage implements OnInit {
   constructor(
     private devcenterService: DevcenterService,
     private activatedRoute: ActivatedRoute,
-    private LayouterService: LayouterService
+    private LayouterService: LayouterService,
+    private noticeService: NoticeService
   ) { }
 
   ngOnInit() {
@@ -53,12 +55,16 @@ export class EditlayouterPage implements OnInit {
     this.saveLayouterData();
   }
 
-  saveLayouterData() {
+  saveLayouterData(): Promise<boolean> {
     let data = JSON.stringify(this.device.data['layouterData']);
     let layouterConfig = {
       "layouter": data
     }
-    this.devcenterService.setProDeviceConfig(this.deviceType, layouterConfig)
+    return this.devcenterService.setProDeviceConfig(this.deviceType, layouterConfig)
+      .then(result => {
+        if (result) this.editMode = false;
+        return !!result;
+      });
   }
 
   unlock() {
@@ -74,14 +80,13 @@ export class EditlayouterPage implements OnInit {
     this.LayouterService.cleanWidgets()
   }
 
-  canDeactivate(): Observable<boolean> | boolean {
+  canDeactivate(): Observable<boolean> | Promise<boolean> | boolean {
     if (!this.editMode) return true;
     return this.confirm();
   }
 
-  confirm(message?: string): Observable<boolean> {
-    const confirmation = window.confirm("界面布局未保存，是否放弃保存并退出？");
-    return of(confirmation);
+  confirm(message?: string): Observable<boolean> | Promise<boolean> {
+    return this.noticeService.confirmUnsavedChanges(() => this.saveLayouterData());
   };
 
   gotoIeConfig() {

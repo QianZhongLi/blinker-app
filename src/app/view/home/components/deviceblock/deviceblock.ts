@@ -1,6 +1,11 @@
 import {
   Component,
-  Input
+  Input,
+  ChangeDetectorRef,
+  NgZone,
+  OnChanges,
+  OnDestroy,
+  SimpleChanges
 } from '@angular/core';
 import { DeviceService } from 'src/app/core/services/device.service';
 import { UserService } from 'src/app/core/services/user.service';
@@ -13,17 +18,16 @@ import { AudioService } from 'src/app/core/services/audio.service';
   templateUrl: 'deviceblock.html',
   styleUrls: ['deviceblock.scss']
 })
-export class Deviceblock {
+export class Deviceblock implements OnChanges, OnDestroy {
 
   @Input() public device: BlinkerDevice;
 
   get switch() {
-    if (typeof this.device == 'undefined')
-      return
-    if (this.device.data.switch == 'on')
-      return true
-    else
-      return false
+    return this.deviceService.getDeviceSwitchValue(this.device) === 'on';
+  }
+
+  get hasSwitch() {
+    return this.deviceService.hasDeviceSwitch(this.device);
   }
 
   get enable() {
@@ -43,8 +47,50 @@ export class Deviceblock {
     public router: Router,
     public deviceService: DeviceService,
     public userService: UserService,
-    private audio: AudioService
+    private audio: AudioService,
+    private cd: ChangeDetectorRef,
+    private zone: NgZone
   ) { }
+
+  private deviceStateSubscription: any;
+  private destroyed = false;
+  switchWaiting = false;
+  private pendingSwitchValue = '';
+  private switchWaitTimer: any;
+
+  ngOnChanges(_changes: SimpleChanges) {
+    this.bindDeviceState();
+  }
+
+  ngOnDestroy() {
+    this.destroyed = true;
+    this.deviceStateSubscription?.unsubscribe?.();
+    clearTimeout(this.switchWaitTimer);
+  }
+
+  private bindDeviceState() {
+    this.deviceStateSubscription?.unsubscribe?.();
+    this.deviceStateSubscription = null;
+    if (!this.device?.subject?.subscribe) return;
+
+    // MQTT callbacks can run outside Angular's change-detection turn. Each
+    // card listens only to its own device so a reply updates one card instead
+    // of forcing the complete home grid to render again.
+    this.deviceStateSubscription = this.device.subject.subscribe(() => {
+      this.zone.run(() => {
+        if (this.switchWaiting
+          && this.deviceService.getDeviceSwitchValue(this.device) === this.pendingSwitchValue) {
+          this.switchWaiting = false;
+          this.pendingSwitchValue = '';
+          clearTimeout(this.switchWaitTimer);
+          this.audio.switch(this.device.data.switch);
+        }
+        Promise.resolve().then(() => {
+          if (!this.destroyed) this.cd.detectChanges();
+        });
+      });
+    });
+  }
 
   gotoDashboard() {
     this.router.navigate(['device/' + this.device.id])
@@ -54,33 +100,27 @@ export class Deviceblock {
     e.stopPropagation();
     if (this.device.config.mode != "mqtt") return;
     let message;
-    if (this.device.data.switch == "off") {
+    const current = this.deviceService.getDeviceSwitchValue(this.device) || 'off';
+    if (current == "off") {
       message = `{"switch":"on"}`;
-    } else if (this.device.data.switch == "on") {
+    } else if (current == "on") {
       message = `{"switch":"off"}`;
     } else {
       return;
     }
     this.deviceService.pubMessage(this.device, message);
-    this.waiting();
+    this.waiting(message.indexOf('"on"') >= 0 ? 'on' : 'off');
   }
 
-  waiting() {
-    //显示等待反馈动画
-    let oldSwitch = this.device.data.switch
-    this.device.data.switch = "waiting";
-    let timer;
-    let timer2;
-    timer = window.setInterval(() => {
-      if (this.device.data.switch != "waiting") {
-        window.clearInterval(timer);
-        window.clearTimeout(timer2);
-        this.audio.switch(this.device.data.switch)
-      }
-    }, 20);
-    timer2 = window.setTimeout(() => {
-      window.clearInterval(timer);
-      this.device.data.switch = oldSwitch;
-    }, 3000);
+  waiting(target: 'on' | 'off') {
+    // 等待反馈只是一层 UI 状态，绝不能覆盖设备最后确认的真实开关值。
+    this.switchWaiting = true;
+    this.pendingSwitchValue = target;
+    clearTimeout(this.switchWaitTimer);
+    this.switchWaitTimer = window.setTimeout(() => {
+      this.switchWaiting = false;
+      this.pendingSwitchValue = '';
+      if (!this.destroyed) this.cd.detectChanges();
+    }, 10000);
   }
 }

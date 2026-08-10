@@ -42,14 +42,48 @@ ion-header {
   ion-toolbar {
     ion-title {
       display: flex;
-      flex-direction: row;
+      flex-direction: column;
       align-items: center;
       justify-content: center;
       min-width: 0;
 
+      .device-title {
+        max-width: 100%;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .device-title-row {
+        max-width: 100%;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+      }
+
       .name {
         font-size: 15px;
-        font-weight: 500;
+        font-weight: 400;
+      }
+
+      .state {
+        min-height: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 10px;
+        font-weight: 400;
+        line-height: 12px;
+        white-space: nowrap;
+
+        i {
+          margin-left: 3px;
+          font-size: 10px;
+        }
       }
     }
 
@@ -82,4 +116,43 @@ ion-content.offline {
 [redpoint] {
   top: 6px;
   right: 6px;
+}
+
+.generated-placement-bar {
+  align-items: center;
+  background: rgba(255, 255, 255, .96);
+  border-radius: 6px;
+  bottom: calc(58px + env(safe-area-inset-bottom));
+  box-shadow: 0 3px 12px rgba(0, 0, 0, .16);
+  color: #555;
+  display: flex;
+  gap: 8px;
+  left: 50%;
+  max-width: calc(100% - 24px);
+  min-height: 42px;
+  padding: 5px 7px 5px 12px;
+  position: absolute;
+  transform: translateX(-50%);
+  z-index: 20;
+
+  span {
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  button {
+    align-items: center;
+    background: transparent;
+    border: 0;
+    color: #389bee;
+    display: inline-flex;
+    height: 32px;
+    justify-content: center;
+    padding: 0;
+    width: 32px;
+  }
+
+  button:last-child {
+    color: #f31c24;
+  }
 }

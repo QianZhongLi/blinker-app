@@ -12,37 +12,34 @@ export interface Layouter2Widget {
 export let widgetList = [
   { name: '文字', icon: 'iconfont icon-text', type: 'tex' },
   { name: '按键', icon: 'iconfont icon-button', type: 'btn' },
-  { name: '刷新', icon: 'fal fa-sync', type: 'refreshBtn' },
-  { name: '透明键', icon: 'fal fa-square', type: 'transparentBtn' },
   { name: '数据', icon: 'iconfont icon-number', type: 'num' },
   { name: '滑块', icon: 'iconfont icon-slider', type: 'ran' },
-  { name: '颜色', icon: 'iconfont icon-color', type: 'col' },
+  { name: '调色盘', icon: 'iconfont icon-color', type: 'col' },
   { name: '摇杆', icon: 'fal fa-gamepad', type: 'joy' },
-  { name: '定时', icon: 'iconfont icon-timer', type: 'tim' },
   { name: '调试', icon: 'iconfont icon-debug', type: 'deb' },
   { name: '图表', icon: 'iconfont icon-chart', type: 'cha' },
   { name: '地图', icon: 'iconfont icon-map', type: 'map' },
   // { name: '选项卡', icon: 'iconfont icon-tabs', type: 'tab' },
   { name: '视频', icon: 'fal fa-camera-retro', type: 'vid' },
   { name: '输入框', icon: 'fal fa-keyboard', type: 'inp' },
-  { name: '图片', icon: 'fal fa-images', type: 'img' },
+  { name: '网络图片', icon: 'fal fa-images', type: 'img' },
 ]
 
 export let configList = {
   "tex": { type: "tex", t0: "文本1", t1: "文本2", size: 14,bg: 0, ico: "fal fa-font" },
   "num": { type: "num", t0: "文本1", ico: "fal fa-question", clr: "#389BEE", min: 0, max: 100, uni: "单位", bg: 0 },
-  "btn": { type: "btn", ico: "fal fa-power-off", mode: 0, t0: "文本1", t1: "文本2", bg: 0 },
+  "btn": { type: "btn", ico: "fal fa-power-off", mode: 1, t0: "文本1", t1: "文本2", bg: 0 },
   "col": { type: "col", t0: "颜色拾取", clr: "#389BEE", bg: 0 },
   "ran": { type: "ran", t0: "滑动条", clr: "#389BEE", max: 100, min: 0, bg: 0 },
-  "cha": { type: "cha", bg: 0, sty: 'line', clr: '#389BEE', sty1: 'line', clr1: '#389BEE', sty2: 'line', clr2: '#389BEE' },
-  "map": { type: "map", bg: 0 },
+  "cha": { type: "cha", bg: 0, series: [] },
+  "map": { type: "map", bg: 0, api: 'amap', mapKey: '', zoom: 18 },
   "joy": { type: "joy", bg: 0 },
   "deb": { type: "deb", mode: 0, bg: 0 },
   "tim": { type: "tim", t0: "定时任务", bg: 0 },
   "vid": { type: "vid", bg: 0 },
   "tab": { type: "tab", bg: 0 },
-  "inp": { type: "inp", bg: 0 },
-  "img": { type: "img", bg: 0, list: [{ url: '' }, { url: '' }, { url: '' }, { url: '' }, { url: '' }], img: 0 },
+  "inp": { type: "inp", bg: 0, t0: '', inputMode: 'text', min: 0, max: 100, step: 1, value: 0 },
+  "img": { type: "img", bg: 0, list: [{ url: '' }], img: 0 },
 }
 
 export let styleList = {
@@ -111,7 +108,9 @@ export let styleList = {
     { cols: 8, rows: 2 },
   ],
   "inp": [
-    // { cols: 4, rows: 2 },
+    { cols: 4, rows: 1 },
+    { cols: 8, rows: 1 },
+    { cols: 4, rows: 2 },
     { cols: 8, rows: 2 },
   ],
   "img": [

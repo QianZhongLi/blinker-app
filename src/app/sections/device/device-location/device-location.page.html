@@ -6,17 +6,22 @@
     <ion-title *ngIf="device">
       <div class="device-title-inline">
         <span class="device-status-dot" [ngClass]="deviceService.getDeviceStatusTone(device)"></span>
-        <span class="device-title-label">{{device.config.customName}} 位置</span>
+        <span class="device-title-label">{{device.config.customName}} 位置/空间</span>
       </div>
     </ion-title>
   </ion-toolbar>
 </ion-header>
 
 <ion-content>
-  <div class="mapbox" #mapbox>
+  <div class="location-mode" role="group" aria-label="位置类型">
+    <button type="button" [class.active]="locationMode==='geo'" (click)="setLocationMode('geo')">地理位置</button>
+    <button type="button" [class.active]="locationMode==='space'" (click)="setLocationMode('space')">立体空间</button>
   </div>
 
-  <div *ngIf="device" class="blinker-box">
+  <div class="mapbox" #mapbox [class.hidden]="locationMode!=='geo'">
+  </div>
+
+  <div *ngIf="device && locationMode==='geo'" class="blinker-box">
     <div class="addr">
       <div class="title">当前设定位置：</div>
       <div>{{address}}</div>
@@ -26,4 +31,26 @@
         (click)="saveGeolocation()">更新位置</button>
     </div>
   </div>
+
+  <section *ngIf="device && locationMode==='space'" class="space-location-panel">
+    <div class="space-heading">
+      <strong>设备所在空间</strong>
+      <span>房间模型仅保存在 APP 本机，不重复上传设备配置。</span>
+    </div>
+    <label>
+      <span>住宅</span>
+      <select [ngModel]="selectedHomeId" (ngModelChange)="selectSpatialHome($event)">
+        <option *ngFor="let home of spatialHomes" [value]="home.id">{{ home.name }}</option>
+      </select>
+    </label>
+    <label>
+      <span>房间</span>
+      <select [ngModel]="selectedRoomId" (ngModelChange)="selectSpatialRoom($event)">
+        <option *ngFor="let room of availableRooms" [value]="room.id">{{ room.name }}</option>
+      </select>
+    </label>
+    <button type="button" class="secondary-button" (click)="openSpatialRoom()">进入房间摆放设备</button>
+    <button type="button" class="savebtn" fullbtn [disabled]="btnDisabled"
+      [ngStyle]="{'opacity': btnDisabled?'0.5':'1'}" (click)="saveSpatialLocation()">保存空间位置</button>
+  </section>
 </ion-content>

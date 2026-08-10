@@ -2,6 +2,7 @@ import { Component, Input } from '@angular/core';
 import { Layouter2Widget } from '../config';
 import { ModalController } from '@ionic/angular';
 import { InputBoxComponent } from 'src/app/core/components/input-box/input-box.component';
+import { LayouterService } from '../../../layouter.service';
 
 @Component({
   selector: 'widget-input',
@@ -38,7 +39,21 @@ export class WidgetInputComponent implements Layouter2Widget {
     if (value != null && typeof value !== 'object') {
       return String(value);
     }
-    return this.t0 || '点击输入';
+    const label = String(this.t0 || '').trim();
+    return label && !/^输入\d+$/.test(label) ? label : '';
+  }
+
+  get inputMode() {
+    return this.widget?.inputMode || 'text';
+  }
+
+  get numericValue() {
+    const deviceValue = this.device?.data?.[this.key];
+    const raw = deviceValue && typeof deviceValue === 'object'
+      ? (deviceValue.val ?? deviceValue.value)
+      : deviceValue;
+    const value = Number(raw ?? this.widget?.value ?? 0);
+    return Number.isFinite(value) ? value : 0;
   }
 
   getValue(valueKeys: string[]): any {
@@ -69,6 +84,7 @@ export class WidgetInputComponent implements Layouter2Widget {
 
   constructor(
     private modalCtrl: ModalController,
+    private layouterService: LayouterService
   ) {}
 
 
@@ -87,6 +103,27 @@ export class WidgetInputComponent implements Layouter2Widget {
       }
     });
     await modal.present();
+  }
+
+  adjustValue(direction: number) {
+    const step = Math.max(0.000001, Number(this.widget?.step) || 1);
+    this.sendNumericValue(this.numericValue + direction * step);
+  }
+
+  onNumberInput(event: Event) {
+    const input = event.target as HTMLInputElement;
+    this.sendNumericValue(Number(input.value));
+  }
+
+  private sendNumericValue(value: number) {
+    if (!Number.isFinite(value)) return;
+    const min = Number(this.widget?.min);
+    const max = Number(this.widget?.max);
+    let next = value;
+    if (Number.isFinite(min)) next = Math.max(min, next);
+    if (Number.isFinite(max)) next = Math.min(max, next);
+    this.widget.value = next;
+    this.layouterService.send(`${JSON.stringify({ [this.key]: next })}\n`);
   }
 
 }

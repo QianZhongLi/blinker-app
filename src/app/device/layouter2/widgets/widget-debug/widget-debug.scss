@@ -4,6 +4,8 @@
     justify-content: space-between;
     position: relative;
     height: 100%;
+    min-height: 0;
+    overflow: hidden;
 }
 
 .header {
@@ -53,11 +55,17 @@
         opacity: 0.45;
         cursor: pointer;
         touch-action: manipulation;
+
+        i {
+            margin: 0;
+            font-size: 14px;
+        }
     }
 }
 
 .display {
     flex-grow: 1;
+    min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
     position: relative;
@@ -76,8 +84,20 @@
         user-select: text;
         -webkit-user-select: text;
 
-        .senddata {
+        ::ng-deep .senddata {
             color: #389BEE;
+        }
+
+        ::ng-deep .receivedata {
+            color: #222;
+        }
+
+        ::ng-deep .retrydata {
+            color: #d97706;
+        }
+
+        ::ng-deep .errordata {
+            color: #e53935;
         }
 
         ::ng-deep .debug-ts {

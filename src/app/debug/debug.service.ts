@@ -30,20 +30,32 @@ export class DebugService {
   update(message) {
     const text = this.processMessage(message.data);
     const timestamp = `<span class="debug-ts">[${this.formatTime(Date.now())}] </span>`;
-    const className = message.type == 'send' ? 'senddata' : 'receivedata';
-    const style = message.type == 'send' ? ' style="color: #389BEE"' : '';
-    const newData = `<div class="${className}"${style}>${timestamp}${text}</div>`;
+    const className = message.type == 'send'
+      ? 'senddata'
+      : message.type == 'unknown'
+        ? 'errordata'
+        : message.type == 'retry'
+          ? 'retrydata'
+          : 'receivedata';
+    const newData = `<div class="${className}">${timestamp}${text}</div>`;
     if (typeof this.dataList[message.deviceName] == 'undefined') this.dataList[message.deviceName] = '';
     this.dataList[message.deviceName] = this.dataList[message.deviceName] + newData;
     if (this.dataList[message.deviceName].length > 12000) {
-      this.dataList[message.deviceName] = this.dataList[message.deviceName].substr(1000);
+      const raw = this.dataList[message.deviceName];
+      const cutoff = raw.length - 12000;
+      const nextEntry = raw.indexOf('<div class=', cutoff);
+      const lastEntry = raw.lastIndexOf('<div class=');
+      const safeEntry = nextEntry >= 0 ? nextEntry : lastEntry;
+      if (safeEntry > 0) {
+        this.dataList[message.deviceName] = raw.substring(safeEntry);
+      }
     }
-    this.state.next('update');
+    this.state.next({ type: 'update', deviceName: message.deviceName });
   }
 
   clean(device) {
     this.dataList[device.deviceName] = '';
-    this.state.next('clean');
+    this.state.next({ type: 'clean', deviceName: device.deviceName });
   }
 
   setAutoScroll(value: boolean) {

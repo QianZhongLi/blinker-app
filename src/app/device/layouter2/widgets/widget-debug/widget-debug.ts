@@ -4,6 +4,7 @@ import { ModalController } from '@ionic/angular';
 import { DebugComponent } from 'src/app/debug/debug.component';
 import { DebugService } from 'src/app/debug/debug.service';
 import { DeviceService } from 'src/app/core/services/device.service';
+import { TrafficStatisticsComponent } from 'src/app/debug/traffic-statistics.component';
 
 @Component({
   selector: 'widget-debug',
@@ -19,6 +20,9 @@ export class WidgetDebugComponent implements Layouter2Widget {
   @Input() mode = 0;
 
   oldDataLength = 0;
+  private wheelListener: (event: WheelEvent) => void;
+  private touchListener: (event: TouchEvent) => void;
+  private destroyed = false;
 
   get data() {
     return this.debugService.dataList[this.device.deviceName]
@@ -43,9 +47,12 @@ export class WidgetDebugComponent implements Layouter2Widget {
   ) { }
 
   ngAfterViewInit() {
-    this.debugServiceSubject = this.debugService.state.subscribe(() => {
+    this.installScrollHandlers();
+    this.debugServiceSubject = this.debugService.state.subscribe((event: any) => {
+      if (event?.deviceName && event.deviceName !== this.device?.deviceName) return;
       if (this.autoScroll) {
         setTimeout(() => {
+          if (this.destroyed) return;
           this.scrollToBottom();
         }, 50);
       }
@@ -53,7 +60,9 @@ export class WidgetDebugComponent implements Layouter2Widget {
   }
 
   ngOnDestroy() {
-    this.debugServiceSubject.unsubscribe();
+    this.destroyed = true;
+    this.debugServiceSubject?.unsubscribe();
+    this.removeScrollHandlers();
   }
 
   scrollToBottom() {
@@ -62,7 +71,7 @@ export class WidgetDebugComponent implements Layouter2Widget {
 
   sync(event?: Event) {
     event?.stopPropagation();
-    this.deviceService.sendData(this.device, `{"get":"state"}`);
+    this.deviceService.queryDevice(this.device, 'control');
   }
 
   clear(event?: Event) {
@@ -92,24 +101,36 @@ export class WidgetDebugComponent implements Layouter2Widget {
     }
   }
 
-  onWheel(event: WheelEvent) {
-    const element = this.scrollContainer.nativeElement;
-    if (element.scrollHeight <= element.clientHeight) return;
-
-    const before = element.scrollTop;
-    element.scrollTop += event.deltaY;
-    if (element.scrollTop != before) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-  }
-
-  stopScrollEvent(event: Event) {
-    event.stopPropagation();
-  }
-
   private isNearBottom(element: HTMLElement): boolean {
     return element.scrollHeight - element.scrollTop - element.clientHeight < 12;
+  }
+
+  private installScrollHandlers() {
+    const element = this.scrollContainer?.nativeElement as HTMLElement;
+    if (!element) return;
+    this.wheelListener = (event: WheelEvent) => {
+      if (element.scrollHeight <= element.clientHeight) return;
+      const before = element.scrollTop;
+      element.scrollTop += event.deltaY;
+      if (element.scrollTop !== before) {
+        event.stopImmediatePropagation();
+        event.preventDefault();
+      }
+    };
+    this.touchListener = (event: TouchEvent) => event.stopImmediatePropagation();
+    element.addEventListener('wheel', this.wheelListener, { passive: false });
+    element.addEventListener('touchstart', this.touchListener, { passive: true });
+    element.addEventListener('touchmove', this.touchListener, { passive: true });
+  }
+
+  private removeScrollHandlers() {
+    const element = this.scrollContainer?.nativeElement as HTMLElement;
+    if (!element) return;
+    if (this.wheelListener) element.removeEventListener('wheel', this.wheelListener);
+    if (this.touchListener) {
+      element.removeEventListener('touchstart', this.touchListener);
+      element.removeEventListener('touchmove', this.touchListener);
+    }
   }
 
   async openDebugModal(event?: Event) {
@@ -122,6 +143,14 @@ export class WidgetDebugComponent implements Layouter2Widget {
       }
     });
     modal.present();
+  }
+
+  async openTrafficStatistics(event?: Event) {
+    event?.stopPropagation();
+    const modal = await this.modalCtrl.create({
+      component: TrafficStatisticsComponent
+    });
+    await modal.present();
   }
 
   async copy(event?: Event) {

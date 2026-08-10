@@ -14,14 +14,14 @@ export var MENU_LIST = [
         icon: "fal fa-user-friends"
     },
     {
-        title: '场景管理',
+        title: '情景模式（一键执行）',
         title2: 'MENU.SCENE_MANAGER',
         url: '/scene-manager',
         // icon: 'sence',
         icon: "fal fa-warehouse-alt"
     },
     {
-        title: '区域管理',
+        title: '房间管理',
         title2: 'MENU.REGIONAL_MANAGER',
         url: '/room-manager',
         // icon: 'room',

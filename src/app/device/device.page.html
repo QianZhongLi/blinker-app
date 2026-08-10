@@ -4,10 +4,18 @@
       <ion-back-button text=""></ion-back-button>
     </ion-buttons>
     <ion-title (click)="enterDebug()">
-      <div class="device-title-inline">
-        <span class="device-status-dot" *ngIf="deviceService.shouldShowDeviceStatusDot()" [ngClass]="deviceService.getDeviceStatusTone(device)"></span>
-        <span class="device-status-text" *ngIf="deviceService.shouldShowDeviceStatusText()" [ngClass]="deviceService.getDeviceStatusTone(device)">{{deviceService.getDeviceStatusShortText(device)}}</span>
-        <div class="device-title-label name">{{device.config.customName}}</div>
+      <div class="device-title">
+        <div class="device-title-row">
+          <span
+            class="device-status-dot"
+            *ngIf="deviceService.shouldShowDeviceStatusDot()"
+            [ngClass]="deviceService.getDeviceStatusTone(device)"></span>
+          <div class="device-title-label name">{{device.config.customName}}</div>
+        </div>
+        <div class="state" *ngIf="deviceService.shouldShowDeviceStatusText()">
+          <span>({{deviceService.getDeviceStatusShortText(device)}})</span>
+          <i [ngClass]="deviceService.getDeviceStatusIcon(device)"></i>
+        </div>
       </div>
     </ion-title>
     <ion-buttons slot="end">
@@ -35,4 +43,13 @@
 </ion-header>
 <ion-content *ngIf="loaded" [ngClass]="{'offline': !deviceService.isDeviceAvailable(device)}" fullscreen=true scrollY=false>
   <ng-template #deviceView></ng-template>
+  <div class="generated-placement-bar" *ngIf="generatedPlacementActive">
+    <span>{{generatedPlacementAwaitingRelease ? '松开放到底部' : '已放到底部，可拖动调整'}}</span>
+    <button type="button" title="放下组件" (click)="commitGeneratedPlacement()">
+      <i class="fal fa-check"></i>
+    </button>
+    <button type="button" title="取消放置" (click)="cancelGeneratedPlacement()">
+      <i class="fal fa-times"></i>
+    </button>
+  </div>
 </ion-content>

@@ -11,7 +11,7 @@ import { AppComponent } from './app.component';
 import { HttpClientModule, HTTP_INTERCEPTORS } from '@angular/common/http';
 
 import { IonicStorageModule } from '@ionic/storage';
-import { DeviceService } from 'src/app/core/services/device.service.pwa';
+import { DeviceService } from 'src/app/core/services/device.service';
 import { UserService } from 'src/app/core/services/user.service';
 import { NoticeService } from 'src/app/core/services/notice.service';
 import { PermissionService } from 'src/app/core/services/permission.service';

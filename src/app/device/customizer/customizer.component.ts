@@ -18,6 +18,7 @@ export class Customizer implements OnInit {
   headerHeight;
   deviceSubject;
   el: any;
+  private customizerOrigin = '*';
   @Input() device: BlinkerDevice;
   @Input() customizerUrl;
   @ViewChild('iframeBox', { read: ElementRef, static: false }) iframeBox: ElementRef;
@@ -30,7 +31,19 @@ export class Customizer implements OnInit {
   ) { }
 
   ngOnInit() {
-    this.url = this.sanitizer.bypassSecurityTrustResourceUrl(this.customizerUrl);
+    try {
+      const parsed = new URL(String(this.customizerUrl || ''), window.location.href);
+      if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.origin || parsed.origin === 'null') {
+        throw new Error('unsupported customizer URL');
+      }
+      this.customizerOrigin = parsed.origin;
+      this.url = this.sanitizer.bypassSecurityTrustResourceUrl(parsed.toString());
+    } catch (_error) {
+      this.url = null;
+      this.customizerOrigin = '';
+      this.isFailed = true;
+      this.showLoading = false;
+    }
   }
 
   ngAfterViewInit() {
@@ -38,8 +51,9 @@ export class Customizer implements OnInit {
   }
 
   ngOnDestroy() {
-    this.deviceSubject.unsubscribe()
-    this.unlistenMessage();
+    clearTimeout(this.failTimer);
+    this.deviceSubject?.unsubscribe();
+    if (typeof this.unlistenMessage === 'function') this.unlistenMessage();
   }
 
   unlistenMessage: Function;
@@ -53,7 +67,9 @@ export class Customizer implements OnInit {
       this.isFailed = true;
     }, 10000);
     this.unlistenMessage = this.render.listen(window, "message", e => {
-      console.log(e.data);
+      const iframeWindow = this.iframeBox?.nativeElement?.contentWindow;
+      if (!iframeWindow || e.source !== iframeWindow) return;
+      if (this.customizerOrigin !== '*' && e.origin !== this.customizerOrigin) return;
       let message = e.data;
       let messageString = JSON.stringify(e.data);
       // 初次加载
@@ -62,7 +78,7 @@ export class Customizer implements OnInit {
         this.hideLoading();
       } else
         // 获取历史数据
-        if (typeof message.get != 'undefined') {
+        if (message && typeof message === 'object' && typeof message.get != 'undefined') {
           if (message.get == "history") {
             this.getDataFromCloud(message.key, message.quickCode)
           }
@@ -80,7 +96,9 @@ export class Customizer implements OnInit {
   sendHeaderHeight() {
     let headerlist = document.querySelectorAll('ion-header')
     this.el = headerlist[headerlist.length - 1];
-    this.send2iframe({ headerHeight: this.el.offsetTop + this.el.offsetHeight })
+    if (this.el) {
+      this.send2iframe({ headerHeight: this.el.offsetTop + this.el.offsetHeight })
+    }
   }
 
   send2device(data) {
@@ -88,7 +106,9 @@ export class Customizer implements OnInit {
   }
 
   send2iframe(data) {
-    this.iframeBox.nativeElement.contentWindow.postMessage(data, '*')
+    const contentWindow = this.iframeBox?.nativeElement?.contentWindow;
+    if (!contentWindow || !this.customizerOrigin) return;
+    contentWindow.postMessage(data, this.customizerOrigin)
   }
 
   sendDeviceData() {
@@ -110,15 +130,13 @@ export class Customizer implements OnInit {
     if (typeof selectedKey != 'undefined')
       return this.cloudStorageService.getTimeSeriesData(this.device, selectedKey, quickCode)
         .then(result => {
-          if (result) {
-            if (this.device.data['history'][selectedKey][quickCode].length > 0) {
-              this.data = [];
-              this.device.data['history'][selectedKey][quickCode].forEach(element => {
-                let date = new Date(element.date * 1000);
-                this.data.push({ date: date, value: element.value })
-              });
-            }
-          }
+          const records = result
+            ? (this.device?.data?.['history']?.[selectedKey]?.[quickCode] || [])
+            : [];
+          this.data = records.map(element => ({
+            date: new Date(element.date * 1000),
+            value: element.value
+          }));
           this.send2iframe(this.data)
           return this.data
         });

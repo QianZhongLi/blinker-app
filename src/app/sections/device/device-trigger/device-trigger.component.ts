@@ -3,7 +3,8 @@ import { DataService } from 'src/app/core/services/data.service';
 import { ActivatedRoute } from '@angular/router';
 import { NoticeService } from 'src/app/core/services/notice.service';
 import { DeviceService } from 'src/app/core/services/device.service';
-import { Observable, of } from 'rxjs';
+import { DeviceActionConfigService } from 'src/app/core/services/device-action-config.service';
+import { Observable, Subscription } from 'rxjs';
 
 @Component({
   selector: 'blinker-device-trigger',
@@ -19,64 +20,79 @@ export class DeviceTriggerComponent implements OnInit {
   configData;
   layouterData;
   private baseline = '';
+  private loaderSub: Subscription;
 
   constructor(
     private noticeService: NoticeService,
     public deviceService: DeviceService,
     private activatedRoute: ActivatedRoute,
-    private dataService: DataService
+    private dataService: DataService,
+    private deviceActionConfigService: DeviceActionConfigService
   ) { }
 
   ngOnInit(): void {
     this.id = this.activatedRoute.snapshot.params['id'];
-    this.device = this.dataService.device.dict[this.id]
-    console.log(this.id);
-    console.log(this.device);
-    this.layouterData = JSON.parse(this.device.config.layouter);
-    console.log(this.device);
-    console.log(this.layouterData);
-    if (this.layouterData == null) {
-      this.setConfigData(`[\n]`)
-      return
-    }
-    if (typeof this.layouterData.triggers == 'undefined') {
-      this.setConfigData(`[\n]`)
-      return
-    }
-    this.setConfigData(JSON.stringify(this.layouterData.triggers))
+    this.loaderSub = this.dataService.userDataLoader.subscribe(loaded => {
+      if (loaded) void this.bindDevice();
+    });
+    void this.bindDevice();
   }
 
-  saveData(silent = false): Promise<boolean> {
+  ngOnDestroy(): void {
+    if (this.loaderSub) this.loaderSub.unsubscribe();
+  }
+
+  async saveData(silent = false): Promise<boolean> {
     try {
       this.layouterData.triggers = JSON.parse(this.configData);
-      let layouterDataString = JSON.stringify(this.layouterData);
-      let layouterDataConfig = {
-        "layouter": layouterDataString
-      }
-      return this.deviceService.saveDeviceConfig(this.device, layouterDataConfig).then(result => {
-        this.device.config['layouter'] = layouterDataString;
-        if (result) {
-          this.baseline = this.configData;
-          if (!silent) this.noticeService.showToast("importSuccess")
-        }
-        return !!result;
+      const localLayouter = JSON.parse(JSON.stringify(this.layouterData));
+      const serverLayouter = this.deviceActionConfigService.stripActions(localLayouter);
+      const result = await this.deviceService.saveDeviceConfig(this.device, {
+        layouter: JSON.stringify(serverLayouter)
       });
+      if (!result) return false;
+
+      this.deviceActionConfigService.writeLocalLayouter(this.device, localLayouter);
+      await this.deviceActionConfigService.cacheLocalLayouter(this.device, localLayouter);
+      this.layouterData = localLayouter;
+      this.baseline = this.configData;
+      if (!silent) this.noticeService.showToast("importSuccess");
+      return true;
     } catch (error) {
       if (!silent) this.noticeService.showToast("notJson")
-      return Promise.resolve(false);
+      return false;
     }
   }
 
   canDeactivate(): Observable<boolean> | Promise<boolean> | boolean {
     if (this.configData === this.baseline) return true;
-    const shouldSave = window.confirm('触发器配置尚未保存，是否保存？\n确定保存并退出，取消放弃保存并退出。');
-    if (!shouldSave) return of(true);
-    return this.saveData(true);
+    return this.noticeService.confirmUnsavedChanges(() => this.saveData(true));
   }
 
   private setConfigData(value: string) {
     this.configData = value;
     this.baseline = value;
+  }
+
+  private async bindDevice() {
+    const device = this.dataService.device?.dict?.[this.id];
+    if (!device) return;
+    this.device = device;
+
+    const loadedConfig = await this.deviceService.loadDeviceConfig(this.device);
+    if (loadedConfig && typeof loadedConfig === 'object') {
+      Object.assign(this.device.config, loadedConfig);
+    }
+    await this.deviceActionConfigService.ensureLocalActions(this.device);
+
+    this.layouterData = this.deviceActionConfigService.getLayouter(this.device);
+    if (!this.layouterData || typeof this.layouterData !== 'object') {
+      this.layouterData = {};
+    }
+    const triggers = Array.isArray(this.layouterData.triggers)
+      ? this.layouterData.triggers
+      : [];
+    this.setConfigData(JSON.stringify(triggers));
   }
 
 }

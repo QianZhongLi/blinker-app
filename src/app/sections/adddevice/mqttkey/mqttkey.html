@@ -3,7 +3,7 @@
     <ion-buttons *ngIf="step!=2" slot="start">
       <ion-back-button text=""></ion-back-button>
     </ion-buttons>
-    <ion-title>网络接入</ion-title>
+    <ion-title>{{ cloneFromId ? '克隆设备接入' : '网络接入' }}</ion-title>
   </ion-toolbar>
 </ion-header>
 <ion-content padding whitebg>
@@ -25,20 +25,26 @@
         <div></div>
       </div>
     </div>
-    <div class="loaddesc">正在注册设备</div>
+    <div class="loaddesc">{{ cloneFromId ? '正在创建新设备并复制界面配置' : '正在注册设备' }}</div>
   </div>
   <div class="card" *ngIf="step==2">
     <div class="broker-item">
       <img src="assets/img/broker/blinker.png" alt="">
     </div>
 
-    <div class="text">复制以下Secret Key到你的源程序中：</div>
+    <div class="success-title">{{ cloneFromId ? '设备克隆完成' : '设备创建完成' }}</div>
+    <div class="device-summary" *ngIf="createdDeviceId">
+      <div><span>设备名称</span><strong>{{createdDeviceName}}</strong></div>
+      <div><span>设备 ID</span><strong selectable>{{createdDeviceId}}</strong></div>
+    </div>
+    <div class="security-warning">不要截图，防止授权码泄露</div>
+    <div class="text">将以下授权码填写到新设备程序中：</div>
     <div keyvalue selectable>{{secretKey}}</div>
-    <button class="copybtn" (click)="copyKey()"><span>复制key</span></button>
+    <button class="copybtn" (click)="copyKey()"><span>复制授权码</span></button>
   </div>
 </ion-content>
 <div class="btnbox" *ngIf="step==2">
   <button fullbtn (click)="gotoHome()">
-    返回我的设备
+    返回主页
   </button>
 </div>

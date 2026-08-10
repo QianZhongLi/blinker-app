@@ -6,6 +6,8 @@ export const BROKER_HOST = environment.mqttHost || 'ws://localhost:1884';
 const SERVER_URL_BASE = environment.apiBase || 'http://localhost:3001';
 const SERVER_URL = SERVER_URL_BASE;
 const SERVER_URL2 = SERVER_URL_BASE;
+const AUTH_SERVER_URL = environment.authApiBase || SERVER_URL_BASE;
+const AUTH_API_V1 = AUTH_SERVER_URL + '/api/v1';
 
 export const API = {
     LOGIN: SERVER_URL + '/user/login',
@@ -13,6 +15,12 @@ export const API = {
     RETRIEVE: SERVER_URL + '/user/password/reset',
     SMSCODE: SERVER_URL + '/user/smscode',
     AUTH: {
+        MODE: environment.authMode,
+        CHALLENGE: AUTH_API_V1 + '/auth/altcha/challenge',
+        EMAIL_CODE: AUTH_API_V1 + '/auth/email/code',
+        EMAIL_LOGIN: AUTH_API_V1 + '/auth/email/login',
+        LOGOUT: AUTH_API_V1 + '/auth/logout',
+        ME: AUTH_API_V1 + '/auth/me',
         LOGIN: SERVER_URL + '/user/login',
         REGISTER: SERVER_URL + '/user/register',
         RETRIEVE: SERVER_URL + '/user/password/reset',
@@ -30,6 +38,8 @@ export const API = {
         CHANGE_PROFILE: SERVER_URL + '/user/profile/modify',
         ADD_DEVICE: SERVER_URL + '/user/device',
         DEL_DEVICE: SERVER_URL + '/user/device/remove',
+        ROTATE_DEVICE_AUTHKEY: SERVER_URL + '/user/device',
+        RESET_DEVICE_IDENTITY: SERVER_URL + '/user/device',
         CANCEL_ACCOUNT: SERVER_URL + '/user/cancel'
     },
     DEVICE: {
@@ -47,6 +57,7 @@ export const API = {
         OBJECT_DATA: ''
     },
     DEVICE_CONFIG: {
+        CATALOGS: SERVER_URL2 + '/device/conf/catalogs',
         DEV: SERVER_URL2 + '/dev/device/conf/all',
         PUBLIC: SERVER_URL2 + '/device/conf/all',
     },

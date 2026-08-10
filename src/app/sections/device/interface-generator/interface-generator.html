@@ -1,0 +1,127 @@
+<ion-header *ngIf="!embedded">
+  <ion-toolbar overlayPadding>
+    <ion-buttons slot="start">
+      <ion-back-button text=""></ion-back-button>
+    </ion-buttons>
+    <ion-title *ngIf="device">
+      <div class="device-title-inline">
+        <span class="device-status-dot" [ngClass]="deviceService.getDeviceStatusTone(device)"></span>
+        <span class="device-title-label">{{device.config.customName}}界面生成</span>
+      </div>
+    </ion-title>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content *ngIf="!embedded">
+  <ng-container *ngTemplateOutlet="generatorContent"></ng-container>
+</ion-content>
+
+<div class="embedded-generator" *ngIf="embedded">
+  <ng-container *ngTemplateOutlet="generatorContent"></ng-container>
+</div>
+
+<ng-template #generatorContent>
+  <ion-segment *ngIf="!embedded" [(ngModel)]="mode" class="mode-tabs">
+    <ion-segment-button value="recommended">推荐的组件</ion-segment-button>
+    <ion-segment-button value="ai">AI整体规划</ion-segment-button>
+  </ion-segment>
+
+  <section *ngIf="mode === 'recommended'" class="generator-section">
+    <button type="button"
+      class="primary-command full-command batch-command"
+      *ngIf="recommendations.length > 0"
+      (click)="addAllRecommendations()">
+      <i class="fal fa-layer-plus"></i><span>全部放到底部并排版</span>
+    </button>
+
+    <div class="empty-state" *ngIf="recommendations.length === 0">
+      <i class="fal fa-check-circle"></i>
+      <span>当前设备数据均已有对应组件</span>
+    </div>
+
+    <article class="recommendation" *ngFor="let item of recommendations">
+      <div class="recommendation-heading">
+        <div>
+          <strong>{{item.title}}</strong>
+          <span>{{item.fieldName}}</span>
+        </div>
+        <span class="reason">{{item.reason}}</span>
+      </div>
+
+      <div class="widget-preview"
+        (click)="handlePreviewClick(item, $event)"
+        (pointerdown)="startHold(item, $event)"
+        (pointerup)="clearHold()"
+        (pointercancel)="clearHold()"
+        (pointerleave)="clearHold()">
+        <div class="widget-preview-frame"
+          [style.width]="previewWidth(item)"
+          [style.max-width]="previewMaxWidth(item)"
+          [style.aspect-ratio]="previewAspectRatio(item)">
+          <widget-dynamic
+            [widget]="selectedWidget(item)"
+            [device]="device"
+            [isDemo]="true">
+          </widget-dynamic>
+        </div>
+      </div>
+
+      <div class="variant-row" *ngIf="item.widgets.length > 1">
+        <button type="button"
+          *ngFor="let widget of item.widgets; let index = index"
+          [class.active]="(selectedVariants[item.id] || 0) === index"
+          (click)="selectVariant(item, index)">
+          {{widget.type === 'ran' ? '滑块' : '数值'}}
+        </button>
+      </div>
+
+      <div class="command-row">
+        <button type="button" class="secondary-command" (click)="editRecommendation(item)">
+          <i class="fal fa-sliders-h"></i><span>编辑样式</span>
+        </button>
+        <button type="button" class="primary-command" (click)="addRecommendation(item, false)">
+          <i class="fal fa-hand-pointer"></i><span>放到底部并排版</span>
+        </button>
+      </div>
+    </article>
+  </section>
+
+  <section *ngIf="mode === 'ai'" class="generator-section ai-section">
+    <label>本地 AI 接口</label>
+    <div class="endpoint-row">
+      <input [(ngModel)]="aiEndpoint" placeholder="http://127.0.0.1:端口/接口">
+      <button type="button" class="primary-command" [disabled]="aiRequesting || !aiEndpoint.trim()" (click)="requestAiLayout()">
+        <i class="fal fa-paper-plane"></i><span>{{aiRequesting ? '生成中' : '生成'}}</span>
+      </button>
+    </div>
+
+    <label>规划请求</label>
+    <textarea readonly selectable [(ngModel)]="aiPrompt"></textarea>
+    <button type="button" class="secondary-command full-command" (click)="copyAiPrompt()">
+      <i class="fal fa-copy"></i><span>复制规划请求</span>
+    </button>
+
+    <label>AI返回的界面配置</label>
+    <textarea [(ngModel)]="aiResultText" (ngModelChange)="clearAiPreview()" placeholder="粘贴 JSON 或 Zipson"></textarea>
+    <button type="button" class="secondary-command full-command" [disabled]="!aiResultText.trim()" (click)="prepareAiPreview()">
+      <i class="fal fa-search"></i><span>校验并预览</span>
+    </button>
+
+    <div class="validation-errors" *ngIf="aiValidationErrors.length">
+      <div *ngFor="let error of aiValidationErrors">{{error}}</div>
+    </div>
+
+    <div class="ai-preview" *ngIf="aiPreviewLayout">
+      <div class="change-summary">{{aiChangeSummary}}</div>
+      <div class="preview-widgets">
+        <div class="preview-widget" *ngFor="let widget of aiPreviewLayout.dashboard">
+          <widget-dynamic [widget]="widget" [device]="device" [isDemo]="true"></widget-dynamic>
+          <span>{{widget.key}}</span>
+        </div>
+      </div>
+      <button type="button" class="primary-command full-command" (click)="applyAiLayout()">
+        <i class="fal fa-check"></i><span>确认替换并保存</span>
+      </button>
+    </div>
+  </section>
+</ng-template>

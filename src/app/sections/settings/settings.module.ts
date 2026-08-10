@@ -9,6 +9,8 @@ import { SettingsPage } from './settings';
 import { ComponentsModule } from 'src/app/core/components/components.module';
 import { DirectivesModule } from 'src/app/core/directives/directives.module';
 import { TranslateModule } from '@ngx-translate/core';
+import { PasteConfigModule } from '../adddevice/paste-config/paste-config.module';
+import { HomeBackgroundPickerComponent } from './home-background-picker';
 
 const routes: Routes = [
   {
@@ -25,8 +27,9 @@ const routes: Routes = [
     RouterModule.forChild(routes),
     ComponentsModule,
     DirectivesModule,
+    PasteConfigModule,
     TranslateModule.forChild()
   ],
-  declarations: [SettingsPage]
+  declarations: [SettingsPage, HomeBackgroundPickerComponent]
 })
 export class BlinkerSettingsModule { }

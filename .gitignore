@@ -13,6 +13,17 @@ log.txt
 npm-debug.log*
 dist
 .idea/
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist
 .ionic/
 .sourcemaps/
 .sass-cache/

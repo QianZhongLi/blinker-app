@@ -42,6 +42,11 @@ export class LineChartAreaComponent implements OnInit {
         data: [],
         type: 'line',
         smooth: true,
+        smoothMonotone: 'x',
+        connectNulls: true,
+        sampling: 'average',
+        animationDurationUpdate: 300,
+        animationEasingUpdate: 'cubicOut',
         lineStyle: {
           width: 0
         },
@@ -109,6 +114,7 @@ export class LineChartAreaComponent implements OnInit {
   }
 
   updata() {
+    if (!this.echartsInstance) return;
     let dataList = [];
     (this.data || []).forEach(item => {
       let time = new Date(item.date)
@@ -123,6 +129,17 @@ export class LineChartAreaComponent implements OnInit {
       series: [
         {
           data: dataList,
+          type: 'line',
+          smooth: true,
+          smoothMonotone: 'x',
+          connectNulls: true,
+          sampling: 'average',
+          animationDurationUpdate: 300,
+          animationEasingUpdate: 'cubicOut',
+          lineStyle: {
+            width: 0
+          },
+          showSymbol: false,
           areaStyle: {
             opacity: 0.8,
             color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [

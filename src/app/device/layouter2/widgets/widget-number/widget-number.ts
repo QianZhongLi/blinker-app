@@ -131,7 +131,6 @@ export class WidgetNumberComponent implements Layouter2Widget {
 
   ngOnChanges(changes: SimpleChanges): void {
     if (typeof this.bar != 'undefined') {
-      console.log('change color');
       // this.bar.destroy()
       this.refresh()
     }

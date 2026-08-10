@@ -1,17 +1,21 @@
 {
   "name": "blinker-app",
-  "version": "2.6.1",
+  "version": "3.0.0",
   "author": "Ionic Framework",
   "homepage": "https://ionicframework.com/",
   "scripts": {
     "ng": "ng",
     "start": "ionic cordova run android",
-    "build": "npm run build:ng && node scripts/sync-www-to-dist.js",
+    "build": "npm run build:dev",
+    "build:dev": "npm run build:ng && node scripts/sync-www-to-dist.js",
+    "build:prod": "npm run build:ng:prod && node scripts/sync-www-to-dist.js",
     "build:ng": "node --openssl-legacy-provider ./node_modules/@angular/cli/bin/ng build",
+    "build:ng:prod": "node --openssl-legacy-provider ./node_modules/@angular/cli/bin/ng build --configuration=production",
     "ios": "ionic cordova build ios --configuration production --release",
     "android": "ionic cordova build android --configuration production --release",
     "test": "ng test",
     "test:protocol": "powershell -ExecutionPolicy Bypass -File scripts/protocol-smoke-test.ps1",
+    "benchmark:layouter": "powershell -ExecutionPolicy Bypass -File scripts/layouter-wire-benchmark.ps1",
     "lint": "ng lint",
     "e2e": "ng e2e"
   },
@@ -53,6 +57,7 @@
     "@ionic/storage": "^2.3.1",
     "@juggle/resize-observer": "^3.3.1",
     "@ngx-translate/core": "^13.0.0",
+    "@types/three": "^0.136.1",
     "angular-gridster2": "^12.1.1",
     "animate.css": "^4.1.1",
     "classlist.js": "^1.1.20150312",
@@ -100,6 +105,7 @@
     "leaflet.markercluster": "^1.5.3",
     "loaders.css": "^0.1.2",
     "mqtt": "^3.0.0",
+    "pako": "1.0.11",
     "ng-zorro-antd-mobile": "^5.0.1",
     "ngx-echarts": "^6.0.1",
     "ngx-markdown": "^12.0.1",
@@ -111,6 +117,7 @@
     "svg-gauge-latest": "^1.0.9",
     "swiper": "^8.0.7",
     "text-encoding": "^0.7.0",
+    "three": "^0.136.0",
     "ts-loader": "^5.3.3",
     "tslib": "^2.0.0",
     "web-animations-js": "^2.3.2",
@@ -169,9 +176,9 @@
         "ANDROID_SUPPORT_V4_VERSION": "28.+"
       },
       "cordova-plugin-bdasr2": {
-        "APIKEY": "YyptzePKdgQSfVAsUl7FFuu9",
-        "SECRETKEY": "WDbuWli8mQnXgZWep1uUFaVRthIodsHH",
-        "APPID": "25710696"
+        "APIKEY": "",
+        "SECRETKEY": "",
+        "APPID": ""
       },
       "cordova-plugin-shortcuts-android": {},
       "cordova-plugin-file": {},

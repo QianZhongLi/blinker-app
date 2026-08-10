@@ -17,7 +17,8 @@ export class WidgetImageComponent implements Layouter2Widget {
   }
 
   get list() {
-    return this.getValue(['list'])
+    const list = this.getValue(['list']);
+    return Array.isArray(list) ? list : [];
   }
 
   get img() {
@@ -25,7 +26,7 @@ export class WidgetImageComponent implements Layouter2Widget {
   }
 
   get image() {
-    return this.list[this.img]
+    return this.list[this.img] || this.list[0] || { url: '' }
   }
 
   getValue(valueKeys: string[]): any {

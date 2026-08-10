@@ -26,6 +26,9 @@
           <span class="device-id">{{deviceName}}</span>
           <span class="auth-key-inline" selectable (click)="stopInlineAuthClick($event)">授权码：{{getAuthKeyText(deviceDataDict[deviceName])}}</span>
         </div>
+        <div class="device-manager-detail" *ngIf="deviceService.shouldShowDetailedDeviceCards()">
+          {{deviceService.getDeviceStatusDetailText(deviceDataDict[deviceName])}}
+        </div>
       </div>
     </b-item>
   </b-item-list>

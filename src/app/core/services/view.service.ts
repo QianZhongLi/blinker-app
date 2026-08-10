@@ -9,11 +9,18 @@ import { BehaviorSubject, Subject } from 'rxjs';
 declare var window;
 declare var StatusBar;
 
+export type HomeViewMode = 'home' | 'gis' | '2d' | '3d';
+export interface Home2dBackgroundConfig {
+  img: string;
+  isFull: boolean;
+}
+
 @Injectable({
   providedIn: 'root'
 })
 export class ViewService {
-  viewMode = 'home';
+  viewMode = this.readViewMode();
+  spaceBannerHeight = this.readSpaceBannerHeight();
   swipeEnable = true;
   menuSwipeEnable = false;
   showSpeechModal = false;
@@ -101,15 +108,19 @@ export class ViewService {
       buttons: [{
         text: '常规视图',
         handler: () => {
-          this.viewMode = 'home'
-          this.navCtrl.navigateRoot('/view/home')
+          this.setViewMode('home')
         }
       },
       {
         text: '地理视图',
         handler: () => {
-          this.viewMode = 'gis'
-          this.navCtrl.navigateRoot('/view/gis');
+          this.setViewMode('gis')
+        }
+      },
+      {
+        text: '立体视图',
+        handler: () => {
+          this.setViewMode('3d')
         }
       },
         // {
@@ -136,6 +147,103 @@ export class ViewService {
       ]
     });
     await actionSheet.present();
+  }
+
+  setViewMode(mode: HomeViewMode) {
+    this.viewMode = mode;
+    try {
+      localStorage.setItem('blinker.viewMode', mode);
+      localStorage.setItem('blinker.home3d.enabled', mode === '3d' ? '1' : '0');
+    } catch (_error) { }
+    this.navCtrl.navigateRoot('/view/home');
+  }
+
+  isHome3dEnabled(): boolean {
+    try {
+      return this.viewMode === '3d' || localStorage.getItem('blinker.home3d.enabled') === '1';
+    } catch (_error) {
+      return this.viewMode === '3d';
+    }
+  }
+
+  getHome3dPreview(storageId = 'home-main-glb'): string {
+    try {
+      const scoped = localStorage.getItem(`blinker.home3d.preview.${storageId}`) || '';
+      if (scoped) return scoped;
+      return storageId === 'home-main-glb'
+        ? localStorage.getItem('blinker.home3d.preview') || ''
+        : '';
+    } catch (_error) {
+      return '';
+    }
+  }
+
+  setHome3dPreview(storageId: string, preview: string): boolean {
+    if (!storageId || !preview) return false;
+    try {
+      localStorage.setItem(`blinker.home3d.preview.${storageId}`, preview);
+      if (storageId === 'home-main-glb') {
+        localStorage.setItem('blinker.home3d.preview', preview);
+      }
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  getHome2dBackground(): Home2dBackgroundConfig {
+    try {
+      const raw = localStorage.getItem('blinker.home2d.background');
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && typeof parsed.img === 'string') {
+        return { img: parsed.img, isFull: parsed.isFull !== false };
+      }
+    } catch (_error) { }
+    return { img: 'assets/img/headerbg.jpg', isFull: true };
+  }
+
+  setHome2dBackground(background: Home2dBackgroundConfig): boolean {
+    if (!background || typeof background.img !== 'string') return false;
+    try {
+      localStorage.setItem('blinker.home2d.background', JSON.stringify({
+        img: background.img,
+        isFull: background.isFull !== false
+      }));
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  setSpaceBannerHeight(value: unknown) {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return;
+    this.spaceBannerHeight = Math.round(Math.max(120, Math.min(360, parsed)));
+    try {
+      localStorage.setItem('blinker.spaceBannerHeight', String(this.spaceBannerHeight));
+    } catch (_error) { }
+  }
+
+  private readSpaceBannerHeight(): number {
+    try {
+      const parsed = Number(localStorage.getItem('blinker.spaceBannerHeight'));
+      if (Number.isFinite(parsed) && parsed >= 120 && parsed <= 360) return Math.round(parsed);
+    } catch (_error) { }
+    return 190;
+  }
+
+  private readViewMode(): HomeViewMode {
+    try {
+      const mode = localStorage.getItem('blinker.viewMode');
+      if (mode === '2d') {
+        localStorage.setItem('blinker.viewMode', '3d');
+        localStorage.setItem('blinker.home3d.enabled', '1');
+        return '3d';
+      }
+      return mode === 'gis' || mode === '3d' ? mode : 'home';
+    } catch (_error) {
+      return 'home';
+    }
   }
 
   // lastStatusBar = 'dark';

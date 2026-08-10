@@ -21,7 +21,9 @@
         <div>样式设置</div>
         <div class="h-line"></div>
       </div>
-      <div class="scrollHeight">
+      <div class="scrollHeight" #styleScroller (wheel)="scrollStyles($event, styleScroller)"
+        (mousedown)="startStyleDrag($event, styleScroller)" (mousemove)="moveStyleDrag($event, styleScroller)"
+        (mouseup)="endStyleDrag()" (mouseleave)="endStyleDrag()">
         <div class="widgetitem-box"
           [ngClass]="{'scale07': widget.type!='tex','scale04': widget.type=='vid','scale03':widget.type=='img'||widget.type=='col'}">
           <ng-container *ngFor="let widgetItem of widgets;index as i">
@@ -50,32 +52,29 @@
       <div setting-item *ngIf="widget.type=='btn'">
         <div item-name>按键类型</div>
         <div item-item class="btnmode">
-          <div [ngClass]="{'selected':widget.mode==0}" (click)="choseBtnMode(0)">
-            <i *ngIf="widget.mode==0" class="fal fa-check-square"></i>
-            <i *ngIf="widget.mode!=0" class="fal fa-square"></i>
-            普通按键
-          </div>
-          <div [ngClass]="{'selected':widget.mode==1}" (click)="choseBtnMode(1)">
+          <div class="button-mode-choice" [ngClass]="{'selected':widget.mode==1}" (click)="choseBtnMode(1)">
             <i *ngIf="widget.mode==1" class="fal fa-check-square"></i>
             <i *ngIf="widget.mode!=1" class="fal fa-square"></i>
-            开关按键
+            <i class="fal fa-toggle-on mode-symbol"></i>自锁(连续)
           </div>
-          <div [ngStyle]="{'color': widget.mode!=2?'#FFF':'#CCC'}" [ngClass]="{'selected':widget.mode==2}"
-            (click)="choseBtnMode(2)">
-            <i *ngIf="widget.mode==2" class="fal fa-check-square"></i>
-            <i *ngIf="widget.mode!=2" class="fal fa-square"></i>
-            自定义
+          <div class="button-mode-choice" [ngClass]="{'selected':widget.mode==0}" (click)="choseBtnMode(0)">
+            <i *ngIf="widget.mode==0" class="fal fa-check-square"></i>
+            <i *ngIf="widget.mode!=0" class="fal fa-square"></i>
+            <i class="fal fa-dot-circle mode-symbol"></i>自复位(点动)
           </div>
         </div>
       </div>
-      <div setting-item *ngIf="widget.type=='btn'&&widget.mode==2">
-        <div item-name>承载内容</div>
+      <div class="button-mode-help" *ngIf="widget.type=='btn'">
+        自复位按下后发送 tap，设备单次执行某操作后自行停止；自锁按下后一直执行某操作直到手动关闭。两种模式下均支持长按，点击后设备必须回复才能显示为打开，否则保持关闭状态。<a href="https://diandeng.tech" target="_blank" rel="noopener">详见官网说明</a>
+      </div>
+      <div setting-item *ngIf="widget.type=='btn'&&widget.special=='custom'">
+        <div item-name>发送键值</div>
         <div input-box>
           <input type="text" placeholder={{widget.cus}} [(ngModel)]="widget.cus">
         </div>
       </div>
       <div setting-item
-        *ngIf="widget.type=='tex'||widget.type=='btn'||widget.type=='ran'||widget.type=='col'||widget.type=='num'||widget.type=='tim'">
+        *ngIf="widget.type=='tex'||widget.type=='btn'||widget.type=='ran'||widget.type=='col'||widget.type=='num'||widget.type=='tim'||widget.type=='inp'">
         <div item-name>显示文本1</div>
         <div input-box>
           <input type="text" placeholder={{widget.t0}} [(ngModel)]="widget.t0">
@@ -142,63 +141,30 @@
       </div>
       <!-- 图表配置项 begin -->
       <ng-container *ngIf="widget.type=='cha'">
-        <div setting-item>
-          <div item-name>存储键名0</div>
-          <div input-box>
-            <input type="text" placeholder={{widget.key0}} [(ngModel)]="widget.key0">
+        <div class="dynamic-list-row" *ngFor="let series of chartSeries; index as i">
+          <input class="label-input" type="text" placeholder="标签文字" [(ngModel)]="series.label"
+            (ngModelChange)="changeChartLabel()">
+          <select class="data-select" [(ngModel)]="series.key"
+            (ngModelChange)="selectChartField(series, $event)">
+            <option value="">选择设备上传的数值</option>
+            <option *ngFor="let option of chartFieldOptions" [value]="option.value">{{option.label}}</option>
+          </select>
+          <div class="color-select-wrap" [style.background-color]="series.color" [style.color]="chartColorText(series.color)">
+            <span class="color-dot" [style.background-color]="series.color"></span>
+            <select class="color-select" [(ngModel)]="series.color" (ngModelChange)="changeChartColor()">
+              <option *ngFor="let color of chartColors" [value]="color.value"
+                [style.background-color]="color.value" [style.color]="color.value == '#333333' ? '#ffffff' : '#111111'">
+                {{color.name}}
+              </option>
+            </select>
           </div>
+          <button type="button" class="remove-row" title="删除数据" (click)="removeChartSeries(i)">
+            <i class="fal fa-times"></i>
+          </button>
         </div>
-        <div setting-item>
-          <div item-name>显示文本0</div>
-          <div input-box>
-            <input type="text" placeholder={{widget.t0}} [(ngModel)]="widget.t0">
-          </div>
-        </div>
-        <div setting-item>
-          <div item-name>数据颜色0</div>
-          <div class="color-btn-box">
-            <b-colorpicker-btns [(selected)]="widget.clr">
-            </b-colorpicker-btns>
-          </div>
-        </div>
-        <div setting-item>
-          <div item-name>存储键名1</div>
-          <div input-box>
-            <input type="text" placeholder={{widget.key1}} [(ngModel)]="widget.key1">
-          </div>
-        </div>
-        <div setting-item>
-          <div item-name>显示文本1</div>
-          <div input-box>
-            <input type="text" placeholder={{widget.t1}} [(ngModel)]="widget.t1">
-          </div>
-        </div>
-        <div setting-item>
-          <div item-name>数据颜色1</div>
-          <div class="color-btn-box">
-            <b-colorpicker-btns [(selected)]="widget.clr1">
-            </b-colorpicker-btns>
-          </div>
-        </div>
-        <div setting-item>
-          <div item-name>存储键名2</div>
-          <div input-box>
-            <input type="text" placeholder={{widget.key2}} [(ngModel)]="widget.key2">
-          </div>
-        </div>
-        <div setting-item>
-          <div item-name>显示文本2</div>
-          <div input-box>
-            <input type="text" placeholder={{widget.t2}} [(ngModel)]="widget.t2">
-          </div>
-        </div>
-        <div setting-item>
-          <div item-name>数据颜色2</div>
-          <div class="color-btn-box">
-            <b-colorpicker-btns [(selected)]="widget.clr2">
-            </b-colorpicker-btns>
-          </div>
-        </div>
+        <button type="button" class="add-row" (click)="addChartSeries()">
+          <i class="fal fa-plus-circle"></i><span>添加数据</span>
+        </button>
       </ng-container>
       <!-- 调试配置项 end -->
       <div setting-item *ngIf="widget.type=='deb'">
@@ -257,12 +223,52 @@
       </ng-container>
       <!-- 图片配置项 -->
       <ng-container *ngIf="widget.type=='img'">
-        <div setting-item *ngFor="let item of widget.list;index as i">
-          <div item-name>图片{{i}}</div>
+        <div class="dynamic-list-row" *ngFor="let item of widget.list; index as i">
+          <span class="url-index">URL {{i}}</span>
+          <input class="url-input" type="url" placeholder="https://" [(ngModel)]="item.url">
+          <button type="button" class="remove-row" title="删除 URL" (click)="removeImageUrl(i)">
+            <i class="fal fa-times"></i>
+          </button>
+        </div>
+        <button type="button" class="add-row" (click)="addImageUrl()">
+          <i class="fal fa-plus-circle"></i><span>添加 URL</span>
+        </button>
+      </ng-container>
+      <!-- 地图配置项 -->
+      <ng-container *ngIf="widget.type=='map'">
+        <div setting-item>
+          <div item-name>地图 API</div>
           <div input-box>
-            <input type="text" [(ngModel)]="item.url">
+            <select [(ngModel)]="widget.api">
+              <option value="amap">高德地图</option>
+            </select>
           </div>
         </div>
+        <div setting-item>
+          <div item-name>地图 Key</div>
+          <div input-box>
+            <input type="text" [(ngModel)]="widget.mapKey">
+          </div>
+        </div>
+      </ng-container>
+      <!-- 输入框配置项 -->
+      <ng-container *ngIf="widget.type=='inp'">
+        <div setting-item>
+          <div item-name>输入模式</div>
+          <div item-item class="btnmode">
+            <div [ngClass]="{'selected':widget.inputMode=='text'}" (click)="chooseInputMode('text')">
+              <i [class]="widget.inputMode=='text' ? 'fal fa-check-square' : 'fal fa-square'"></i>文本
+            </div>
+            <div [ngClass]="{'selected':widget.inputMode=='number'}" (click)="chooseInputMode('number')">
+              <i [class]="widget.inputMode=='number' ? 'fal fa-check-square' : 'fal fa-square'"></i>数值步进
+            </div>
+          </div>
+        </div>
+        <ng-container *ngIf="widget.inputMode=='number'">
+          <div setting-item><div item-name>最小值</div><div input-box><input type="number" [(ngModel)]="widget.min"></div></div>
+          <div setting-item><div item-name>最大值</div><div input-box><input type="number" [(ngModel)]="widget.max"></div></div>
+          <div setting-item><div item-name>步进值</div><div input-box><input type="number" min="0.000001" [(ngModel)]="widget.step"></div></div>
+        </ng-container>
       </ng-container>
       <div setting-item *ngIf="widget.type!='deb'">
         <div item-name>背景设置</div>
@@ -300,9 +306,65 @@
           </div>
         </div>
       </div>
+      <div setting-item *ngIf="widget.type=='btn'" class="special-button-row">
+        <div item-name>特殊按钮</div>
+        <div item-item class="btnmode special-options">
+          <div [ngClass]="{'selected':isButtonSpecial('normal')}" (click)="toggleButtonSpecial('normal')">
+            <i [class]="isButtonSpecial('normal') ? 'fal fa-check-square' : 'fal fa-square'"></i>普通
+          </div>
+          <div [ngClass]="{'selected':isButtonSpecial('refresh')}" (click)="toggleButtonSpecial('refresh')">
+            <i [class]="isButtonSpecial('refresh') ? 'fal fa-check-square' : 'fal fa-square'"></i>刷新键
+          </div>
+          <div [ngClass]="{'selected':isButtonSpecial('transparent')}" (click)="toggleButtonSpecial('transparent')">
+            <i [class]="isButtonSpecial('transparent') ? 'fal fa-check-square' : 'fal fa-square'"></i>透明键
+          </div>
+          <div [ngClass]="{'selected':isButtonSpecial('timer')}" (click)="toggleButtonSpecial('timer')">
+            <i [class]="isButtonSpecial('timer') ? 'fal fa-check-square' : 'fal fa-square'"></i>定时快捷键
+          </div>
+          <div [ngClass]="{'selected':isButtonSpecial('custom')}" (click)="toggleButtonSpecial('custom')">
+            <i [class]="isButtonSpecial('custom') ? 'fal fa-check-square' : 'fal fa-square'"></i>自定义键值
+          </div>
+        </div>
+      </div>
+      <button type="button" class="data-config-link" *ngIf="widget.type=='cha'" (click)="openDataConfig()">
+        进入数据配置查看全部存储情况→
+      </button>
     </div>
   </div>
 </ion-content>
+<div class="storage-dialog-backdrop" *ngIf="chartStorageDialogOpen" (click)="closeChartStorageDialog()"></div>
+<div class="storage-dialog" *ngIf="chartStorageDialogOpen">
+  <div class="dialog-title">数据存储配置</div>
+  <div class="dialog-subtitle">{{pendingChartStorageLabel}}</div>
+  <div class="storage-target-tabs">
+    <button type="button" class="recommended-option" [class.active]="chartStorageDialogTarget === 'local'"
+      (click)="chartStorageDialogTarget = 'local'">
+      <b class="recommended-badge">推荐</b>
+      <span>本地存储(免费)</span>
+      <small>便于导出</small>
+    </button>
+    <button type="button" [class.active]="chartStorageDialogTarget === 'cloud'"
+      (click)="chartStorageDialogTarget = 'cloud'">
+      <span>云端存储</span>
+      <small>便于查看低功耗设备</small>
+    </button>
+    <button type="button" [class.active]="chartStorageDialogTarget === 'both'"
+      (click)="chartStorageDialogTarget = 'both'">
+      <span>本地+云端</span>
+      <small>同时保留两份</small>
+    </button>
+  </div>
+  <div class="dialog-note">本地存储写入 ESP32/ESP8266 flash；云端存储写入点灯云。</div>
+  <label class="dialog-checkbox">
+    <input type="checkbox" [(ngModel)]="chartStorageApplyLocalForSession"
+      (change)="onChartStorageLocalForSessionChange()">
+    <span>后续全部存本地</span>
+  </label>
+  <div class="dialog-actions">
+    <button type="button" class="dialog-cancel" (click)="closeChartStorageDialog()">取消</button>
+    <button type="button" class="dialog-confirm" (click)="confirmChartStorageDialog()">确认</button>
+  </div>
+</div>
 <b-bottom-btn (click)="delete()">
   删除组件
 </b-bottom-btn>

@@ -20,14 +20,6 @@
 </ion-header>
 <ion-searchbar *ngIf="isShowSearchbar" (ionInput)="getItems($event)"></ion-searchbar>
 <ion-content>
-  <div class="status-display-setting">
-    <div class="setting-title">设备状态显示</div>
-    <div class="segmented">
-      <button [class.active]="statusDisplayMode=='dot'" (click)="setStatusDisplayMode('dot')">圆点</button>
-      <button [class.active]="statusDisplayMode=='text'" (click)="setStatusDisplayMode('text')">文字</button>
-      <button [class.active]="statusDisplayMode=='off'" (click)="setStatusDisplayMode('off')">关闭</button>
-    </div>
-  </div>
   <div class="box" *ngFor="let item of items" [ngClass]="{'list': showMode=='list','block': showMode=='block'}">
     <div class="vender-box">
       <div class="vender-name">{{item.vendername}}</div>

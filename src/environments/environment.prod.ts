@@ -1,7 +1,9 @@
 export const environment = {
-  production: false,
+  production: true,
   apiBase: 'http://localhost:3001',
   deviceApiBase: 'http://localhost:3000',
+  authApiBase: 'http://localhost:7000',
+  authMode: 'legacy' as 'legacy' | 'aily',
   mqttHost: 'ws://localhost:1884',
   userToken: 'dev-token-change-me',
   devAuthBypass: true,

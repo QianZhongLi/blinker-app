@@ -5,7 +5,6 @@ import { AdddeviceService } from './adddevice.service';
 import { DataService } from 'src/app/core/services/data.service';
 import { ModalController } from '@ionic/angular';
 import { PasteConfigComponent } from './paste-config/paste-config.component';
-import { DeviceService } from 'src/app/core/services/device.service';
 
 @Component({
   selector: 'page-adddevice',
@@ -36,16 +35,7 @@ export class AddDevicePage {
     private addservice: AdddeviceService,
     private dataService: DataService,
     private modalCtrl: ModalController,
-    public deviceService: DeviceService,
   ) { }
-
-  get statusDisplayMode() {
-    return this.deviceService.getDeviceStatusDisplayMode();
-  }
-
-  setStatusDisplayMode(mode: string) {
-    this.deviceService.setDeviceStatusDisplayMode(mode);
-  }
 
   ngOnInit(): void {
     let temp = localStorage.getItem('addDevicePage:showMode')

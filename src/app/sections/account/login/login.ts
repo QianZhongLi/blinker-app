@@ -7,6 +7,7 @@ import { CONFIG } from 'src/app/configs/app.config';
 import { DocPage } from 'src/app/core/pages/doc/doc.page';
 import { NoticeService } from 'src/app/core/services/notice.service';
 import { FirstModalComponent } from '../first-modal/first-modal.component';
+import { environment } from 'src/environments/environment';
 
 @Component({
   selector: 'page-login',
@@ -18,6 +19,10 @@ export class LoginPage {
 
   username: string = "";
   password: string = "";
+  email: string = "";
+  code: string = "";
+  sendingCode = false;
+  readonly useEmailLogin = environment.authMode === 'aily';
 
   pwshow = false;
 
@@ -42,7 +47,10 @@ export class LoginPage {
   }
 
   async login() {
-    await this.noticeService.showLoading('login')
+    if (this.useEmailLogin) {
+      await this.loginWithEmail();
+      return;
+    }
     if (this.username.length <= 0) {
       this.noticeService.showToast('needPhoneNumberOrUserName')
       return;
@@ -51,12 +59,61 @@ export class LoginPage {
       this.noticeService.showToast('needPassword')
       return;
     }
-    if (await this.authService.login(this.username, this.password)) {
-      await this.userService.getAllInfo();
+    await this.noticeService.showLoading('login')
+    try {
+      if (await this.authService.login(this.username, this.password)) {
+        await this.userService.getAllInfo();
+        this.navCtrl.navigateRoot('/');
+      }
+    } finally {
       await this.noticeService.hideLoading()
-      this.navCtrl.navigateRoot('/');
     }
+  }
 
+  async sendCode() {
+    if (!this.isEmailValid()) {
+      this.noticeService.showToast('请输入正确的邮箱地址')
+      return;
+    }
+    this.sendingCode = true;
+    try {
+      this.noticeService.showToast(
+        await this.authService.sendEmailCode(this.email.trim())
+          ? '验证码已发送'
+          : '验证码发送失败'
+      );
+    } finally {
+      this.sendingCode = false;
+    }
+  }
+
+  private async loginWithEmail() {
+    if (!this.isEmailValid()) {
+      this.noticeService.showToast('请输入正确的邮箱地址')
+      return;
+    }
+    if (!/^\d{6}$/.test(this.code)) {
+      this.noticeService.showToast('请输入 6 位邮箱验证码')
+      return;
+    }
+    await this.noticeService.showLoading('login')
+    try {
+      if (!await this.authService.login(this.email.trim(), this.code)) {
+        this.noticeService.showToast('邮箱或验证码错误')
+        return;
+      }
+      if (!await this.userService.getAllInfo()) {
+        this.noticeService.showToast('登录成功，但设备信息加载失败')
+        return;
+      }
+      this.navCtrl.navigateRoot('/');
+    } finally {
+      await this.noticeService.hideLoading()
+    }
+  }
+
+  private isEmailValid() {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.email.trim());
   }
 
   showPassword() {

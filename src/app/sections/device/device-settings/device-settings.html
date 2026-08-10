@@ -1,19 +1,23 @@
 <ion-header whitebg *ngIf="loaded">
   <ion-toolbar overlayPadding>
     <ion-buttons slot="start">
-      <ion-back-button text=""></ion-back-button>
+      <button type="button" class="panel-back" *ngIf="activePanel" title="返回设备设置" (click)="closePanel()">
+        <i class="fal fa-angle-left"></i>
+      </button>
+      <ion-back-button *ngIf="!activePanel" text=""></ion-back-button>
     </ion-buttons>
     <ion-title *ngIf="device">
-      <div class="device-title-inline">
+      <div class="device-title-inline" *ngIf="!activePanel; else panelTitle">
         <span class="device-status-dot" [ngClass]="deviceService.getDeviceStatusTone(device)"></span>
-        <span class="device-title-label">{{device.config.customName}} {{'DEVICE.SETTING' | translate}}</span>
+        <span class="device-title-label">{{ pageTitle }}</span>
       </div>
+      <ng-template #panelTitle>{{ pageTitle }}</ng-template>
     </ion-title>
   </ion-toolbar>
 </ion-header>
 
 <ion-content *ngIf="loaded">
-  <div class="infobox">
+  <div class="infobox" *ngIf="!activePanel">
     <div class="imgbox">
       <b-device-img style="width: 60%;" [filename]="device.config.image"></b-device-img>
       <div class="uploadimg" *ngIf="!isSharedDevice" (click)="selectIcon()">{{'DEVICE.CHANGE_ICON' | translate}}</div>
@@ -53,35 +57,23 @@
   </div>
 
   <!-- 操作菜单 -->
-  <b-item-list>
-    <b-item showArrow="true" [routerLink]="[ '/timer',id]">
-      <div class="title-box">{{'DEVICE.TIMING_TASK' | translate}}<div redpoint *ngIf="hasTimerTask"></div>
-      </div>
+  <b-item-list *ngIf="!activePanel">
+    <b-item showArrow="true" [routerLink]="[ '/device-manager', id, 'status' ]" *ngIf="device.config.mode=='mqtt'">
+      <div class="title-box">详细在线状态</div>
     </b-item>
-    <b-item showArrow="true" [routerLink]="[ '/device-manager', id, 'location' ]" *ngIf="!isSharedDevice">
+    <b-item showArrow="true" [routerLink]="deviceLocationLink" [queryParams]="deviceLocationQueryParams" *ngIf="!isSharedDevice">
       <div class="title-box">{{'DEVICE.POSITION' | translate}}</div>
     </b-item>
-    <!-- <b-item [routerLink]="[ '/device-manager', id, 'log' ]" *ngIf="!isSharedDevice">
-      <div class="title-box">{{'DEVICE.LOG' | translate}}</div>
-    </b-item> -->
-    <b-item showArrow="true" [routerLink]="[ '/device-manager', id, 'trigger-config' ]"
-      *ngIf="!isSharedDevice && (device.deviceType=='DiyArduino' || device.deviceType=='DiyLinux')">
-      <div class="title-box">{{'DEVICE.TRIGGER' | translate}}</div>
+    <b-item showArrow="true" (enter)="openPanel('automation')">
+      <div class="title-box">自动化<div redpoint *ngIf="hasTimerTask"></div></div>
     </b-item>
-    <b-item showArrow="true" [routerLink]="[ '/device-manager', id, 'action-config' ]"
+    <b-item showArrow="true" (enter)="openPanel('interface')"
       *ngIf="!isSharedDevice && (device.deviceType=='DiyArduino' || device.deviceType=='DiyLinux')">
-      <div class="title-box">{{'DEVICE.ACTION' | translate}}</div>
-    </b-item>
-    <b-item showArrow="true" [routerLink]="[ '/device-manager', id, 'ieconfig' ]"
-      *ngIf="!isSharedDevice && (device.deviceType=='DiyArduino' || device.deviceType=='DiyLinux')">
-      <div class="title-box">{{'DEVICE.LAYOUTER2' | translate}}</div>
+      <div class="title-box">界面配置</div>
     </b-item>
     <b-item showArrow="true" [routerLink]="[ '/device-manager', id, 'data-config' ]"
       *ngIf="!isSharedDevice && (device.deviceType=='DiyArduino' || device.deviceType=='DiyLinux')">
       <div class="title-box">数据配置</div>
-    </b-item>
-    <b-item showArrow="true" [routerLink]="[ '/share-manager', id ]" *ngIf="!isSharedDevice&&!isDevDevice">
-      <div class="title-box">{{'MENU.DEVICE_SHARING' | translate}}</div>
     </b-item>
     <b-item showArrow="true" *ngIf="device.config.mode=='mqtt'&& !isSharedDevice && device.deviceType.indexOf('Diy')<0"
       [routerLink]="[ '/device-manager', id, 'update' ]">
@@ -91,8 +83,91 @@
     <b-item (click)="addShortcut()" *ngIf="platform.is('android')">
       {{'DEVICE.SHORTCUT' | translate}}
     </b-item>
-    <b-item (click)="unbind()">
-      <div style="color: #f00000;">{{'DEVICE.UNBIND' | translate}}</div>
+    <b-item showArrow="true" (enter)="openPanel('permissions')">
+      <div class="title-box">权限管理</div>
+    </b-item>
+  </b-item-list>
+
+  <b-item-list *ngIf="activePanel==='automation'">
+    <b-item height="0" showArrow="true" [routerLink]="[ '/timer',id]">
+      <div class="menu-entry">
+        <strong>{{'DEVICE.TIMING_TASK' | translate}}<span redpoint *ngIf="hasTimerTask"></span></strong>
+        <small>按时间执行按钮或滑块动作</small>
+      </div>
+    </b-item>
+    <b-item height="0" showArrow="true" [routerLink]="[ '/device-manager', id, 'trigger-config' ]"
+      *ngIf="!isSharedDevice && (device.deviceType=='DiyArduino' || device.deviceType=='DiyLinux')">
+      <div class="menu-entry">
+        <strong>{{'DEVICE.TRIGGER' | translate}}</strong>
+        <small>进入时自动读取界面组件并补齐本地动作</small>
+      </div>
+    </b-item>
+    <b-item height="0" showArrow="true" [routerLink]="[ '/device-manager', id, 'action-config' ]"
+      *ngIf="!isSharedDevice && (device.deviceType=='DiyArduino' || device.deviceType=='DiyLinux')">
+      <div class="menu-entry">
+        <strong>{{'DEVICE.ACTION' | translate}}</strong>
+        <small>动作配置保存在本机，不上传服务端</small>
+      </div>
+    </b-item>
+  </b-item-list>
+
+  <b-item-list *ngIf="activePanel==='interface'">
+    <b-item height="0" showArrow="true" [routerLink]="[ '/device-manager', id, 'ieconfig' ]">
+      <div class="menu-entry">
+        <strong>界面配置</strong>
+        <small>内容转移、推荐组件与 AI 整体规划</small>
+      </div>
+    </b-item>
+  </b-item-list>
+
+  <b-item-list *ngIf="activePanel==='permissions'">
+    <b-item height="0" (enter)="showAuthKeyConflictNotice()" *ngIf="!isSharedDevice">
+      <div class="menu-entry" [class.warning]="device.data?.authKeyConflict">
+        <strong>查看授权码泄露通知</strong>
+        <small>{{ device.data?.authKeyConflict ? '检测到重复使用，请尽快处理' : '当前未发现重复使用告警' }}</small>
+      </div>
+    </b-item>
+    <b-item height="0" showArrow="true" (enter)="rotateAuthKey()" *ngIf="!isSharedDevice">
+      <div class="menu-entry">
+        <strong>授权码泄露换新授权码</strong>
+        <small>旧授权码和当前 MQTT 凭据立即失效</small>
+      </div>
+    </b-item>
+    <b-item height="0" showArrow="true" (enter)="rebindReplacementDevice()" *ngIf="!isSharedDevice">
+      <div class="menu-entry">
+        <strong>不换授权码，只换物理设备</strong>
+        <small>保留授权码和界面，清除当前硬件身份</small>
+      </div>
+    </b-item>
+    <b-item height="0" showArrow="true" (enter)="cloneDevice()" *ngIf="!isSharedDevice">
+      <div class="menu-entry">
+        <strong>新建授权码并复制设备界面</strong>
+        <small>克隆界面，不复制凭据、在线状态和历史数据</small>
+      </div>
+    </b-item>
+    <b-item height="0" showArrow="true" (enter)="archiveAndUnbind()" *ngIf="!isSharedDevice">
+      <div class="menu-entry">
+        <strong>界面存档并下线设备</strong>
+        <small>本机保存界面并释放一个设备授权码额度</small>
+      </div>
+    </b-item>
+    <b-item height="0" [disabled]="true" *ngIf="!isSharedDevice">
+      <div class="menu-entry">
+        <strong>设备转让</strong>
+        <small>待服务端安全转让接口接入</small>
+      </div>
+    </b-item>
+    <b-item height="0" showArrow="true" [routerLink]="[ '/share-manager', id ]" *ngIf="!isSharedDevice&&!isDevDevice">
+      <div class="menu-entry">
+        <strong>{{'MENU.DEVICE_SHARING' | translate}}</strong>
+        <small>管理可访问此设备的其他用户</small>
+      </div>
+    </b-item>
+    <b-item height="0" (enter)="unbind()">
+      <div class="menu-entry danger">
+        <strong>设备删除</strong>
+        <small>{{ isSharedDevice ? '从我的设备列表移除该分享设备' : '删除设备及其绑定关系' }}</small>
+      </div>
     </b-item>
   </b-item-list>
 </ion-content>

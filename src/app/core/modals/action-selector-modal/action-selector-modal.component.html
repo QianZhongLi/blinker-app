@@ -2,8 +2,18 @@
 <div class="select-modal">
   <div class="item-list">
     <ng-container *ngFor="let item of actions;index as i">
-      <div class="item" (click)="updateSelectedAction([item.cmd])" [ngClass]="{'selected':selectedItem == item.cmd}">
-        {{item.cmd | actcmd2text:device.id}}
+      <div class="item" [class.slider-item]="item.kind==='slider'" (click)="selectAction(item)"
+        [ngClass]="{'selected':selectedItem == item.cmd}">
+        <ng-container *ngIf="item.kind!=='slider'">
+          {{item.cmd | actcmd2text:device.id}}
+        </ng-container>
+        <ng-container *ngIf="item.kind==='slider'">
+          <span class="slider-title">{{item.text}}</span>
+          <span class="slider-range">{{item.min}} - {{item.max}}</span>
+          <input type="number" [(ngModel)]="sliderValues[item.key]" [min]="item.min" [max]="item.max"
+            [step]="item.step || 1" (click)="$event.stopPropagation()">
+          <button type="button" (click)="selectSliderAction(item, $event)">使用</button>
+        </ng-container>
       </div>
     </ng-container>
     <ng-container *ngIf="actions.length==0">

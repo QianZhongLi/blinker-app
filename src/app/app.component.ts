@@ -1,4 +1,4 @@
-import { Component, ChangeDetectorRef, ViewChild, ViewContainerRef, ElementRef } from '@angular/core';
+import { Component, ChangeDetectorRef, ViewChild, ViewContainerRef, ElementRef, HostListener } from '@angular/core';
 import { Platform, NavController } from '@ionic/angular';
 import { SplashScreen } from '@ionic-native/splash-screen/ngx';
 import { StatusBar } from '@ionic-native/status-bar/ngx';
@@ -70,6 +70,12 @@ export class AppComponent {
 
   ngAfterViewInit() {
     this.initService();
+  }
+
+  @HostListener('document:pointerdown')
+  @HostListener('document:keydown')
+  onUserInteraction() {
+    this.deviceService.ensureMqttConnectedFromUserAction();
   }
 
   initApp() {

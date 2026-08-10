@@ -37,10 +37,18 @@ export class Act2TextPipe implements PipeTransform {
       actions = JSON.parse(deviceConfig.actions);
     }
     let text;
+    let commandObject: any = null;
+    try {
+      commandObject = JSON.parse(cmdString);
+    } catch (error) { }
     actions.forEach(action => {
       if (JSON.stringify(action.cmd) == cmdString) {
         text = this.processText(action.text, deviceId);
         return false
+      }
+      if (!text && action?.kind === 'slider' && action?.key
+        && commandObject && typeof commandObject[action.key] !== 'undefined') {
+        text = `${this.processText(action.text, deviceId)}：${commandObject[action.key]}`;
       }
     });
     return text

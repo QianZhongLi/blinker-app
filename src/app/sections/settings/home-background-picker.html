@@ -1,0 +1,50 @@
+<div class="picker-backdrop" (click)="close()"></div>
+<section class="picker-sheet" aria-label="2D 视图背景">
+  <header>
+    <button type="button" title="返回" (click)="customMode ? customMode=false : close()">
+      <i class="fal fa-angle-left"></i>
+    </button>
+    <strong>2D 视图背景</strong>
+    <span></span>
+  </header>
+
+  <div class="background-strip" *ngIf="!customMode">
+    <button
+      type="button"
+      class="background-item blank"
+      [class.active]="selectedIndex === 0"
+      title="空白背景"
+      (click)="select(backgrounds[0], 0)">
+      <span></span>
+      <i class="fal fa-check" *ngIf="selectedIndex === 0"></i>
+    </button>
+    <label class="background-item import" title="导入本地图片">
+      <input type="file" accept="image/png,image/jpeg,image/webp" (change)="importLocalFile($event)">
+      <i class="fal fa-file-image"></i>
+      <small>导入图片</small>
+    </label>
+    <button
+      type="button"
+      class="background-item"
+      *ngFor="let item of presetBackgrounds; index as i"
+      [class.active]="selectedIndex === i + 1"
+      (click)="select(item, i + 1)">
+      <img [src]="item.thumbnail" alt="">
+      <i class="fal fa-check" *ngIf="selectedIndex === i + 1"></i>
+    </button>
+    <button type="button" class="background-item custom" title="使用图片地址" (click)="showCustom()">
+      <i class="fal fa-link"></i>
+      <small>图片地址</small>
+    </button>
+  </div>
+
+  <div class="custom-panel" *ngIf="customMode">
+    <label for="home-2d-background-url">图片地址</label>
+    <input id="home-2d-background-url" type="url" [(ngModel)]="customUrl" placeholder="https://.../background.jpg">
+    <div class="segmented two">
+      <button type="button" [class.active]="customFull" (click)="customFull=true">全屏</button>
+      <button type="button" [class.active]="!customFull" (click)="customFull=false">顶部</button>
+    </div>
+    <button type="button" class="save-button" [disabled]="!customUrl.trim()" (click)="saveCustom()">保存背景</button>
+  </div>
+</section>

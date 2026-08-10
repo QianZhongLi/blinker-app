@@ -3,6 +3,51 @@ ion-back-button {
   padding-right: 20px;
 }
 
+.panel-back {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  color: #222;
+  background: transparent;
+  font-size: 28px;
+}
+
+.menu-entry {
+  min-width: 0;
+  width: 100%;
+  padding: 3px 28px 3px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.menu-entry strong,
+.menu-entry small {
+  letter-spacing: 0;
+  text-align: left;
+}
+
+.menu-entry strong {
+  position: relative;
+  color: #4b545b;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.menu-entry small {
+  color: #969da2;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.menu-entry.warning strong,
+.menu-entry.warning small,
+.menu-entry.danger strong {
+  color: #e5534b;
+}
+
 .infobox {
   display: flex;
   justify-content: space-between;
@@ -143,6 +188,37 @@ ion-back-button {
 [redpoint] {
   top: 0;
   right: -8px;
+}
+
+.security-warning {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: #d64545;
+
+  i {
+    margin-top: 2px;
+    font-size: 18px;
+  }
+
+  div {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  strong {
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  span {
+    color: #777;
+    font-size: 12px;
+    line-height: 1.4;
+  }
 }
 
 b-bottom-btn {

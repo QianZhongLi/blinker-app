@@ -1,0 +1,417 @@
+<ion-header>
+  <ion-toolbar class="floorplan-toolbar" overlayPadding>
+    <ion-buttons slot="start">
+      <button type="button" class="header-icon" title="返回" (click)="back()">
+        <i class="fal fa-angle-left"></i>
+      </button>
+    </ion-buttons>
+    <ion-title>立体视图</ion-title>
+    <ion-buttons slot="end">
+      <button type="button" class="header-icon" title="复制户型 JSON" (click)="copyPlanJson()">
+        <i class="fal fa-copy"></i>
+      </button>
+      <button type="button" class="header-icon" [title]="editUnlocked ? '锁定展示' : '解锁编辑'" (click)="toggleEditLock()">
+        <i class="fal" [class.fa-lock-open]="editUnlocked" [class.fa-lock]="!editUnlocked"></i>
+      </button>
+      <button type="button" class="header-icon" title="保存到本机" *ngIf="editUnlocked" (click)="savePlan()">
+        <i class="fal fa-save"></i>
+      </button>
+    </ion-buttons>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content class="floorplan-page" [scrollY]="false">
+  <div class="floorplan-shell">
+    <section class="space-band" aria-label="住宅与房间">
+      <label>
+        <span>住宅</span>
+        <select [ngModel]="selectedHomeId" (ngModelChange)="selectHome($event)">
+          <option *ngFor="let home of spatialHomes" [value]="home.id">{{ home.name }}</option>
+        </select>
+      </label>
+      <button type="button" class="space-add" title="新建住宅" aria-label="新建住宅" (click)="createHome()">
+        <i class="fal fa-home"></i><i class="fal fa-plus"></i>
+      </button>
+      <label>
+        <span>房间</span>
+        <select [ngModel]="selectedRoomId" (ngModelChange)="selectRoom($event)">
+          <option *ngFor="let room of availableRooms" [value]="room.id">{{ room.name }}</option>
+        </select>
+      </label>
+      <button type="button" class="space-add" title="新建房间" aria-label="新建房间" (click)="createRoom()">
+        <i class="fal fa-door-open"></i><i class="fal fa-plus"></i>
+      </button>
+    </section>
+    <section class="mode-band" *ngIf="editUnlocked">
+      <div class="mode-segment" role="tablist" aria-label="户型编辑模式">
+        <button type="button" [class.active]="activeMode==='preview'" (click)="setActiveMode('preview')">
+          <i class="fal fa-cube"></i><span>展示</span>
+        </button>
+        <button type="button" [class.active]="activeMode==='edit'" (click)="setActiveMode('edit')">
+          <i class="fal fa-pencil-ruler"></i><span>描墙</span>
+        </button>
+        <label class="mode-import-button" title="导入 2D 户型图片">
+          <input type="file" accept="image/png,image/jpeg,image/webp" (change)="importFloorplan($event)">
+          <i class="fal fa-file-image"></i><span>导入图片</span>
+        </label>
+        <button type="button" (click)="openGlbPicker()">
+          <i class="fal fa-file-import"></i><span>导入 GLB</span>
+        </button>
+      </div>
+      <input
+        #glbInput
+        class="mode-file-input"
+        type="file"
+        accept=".glb,model/gltf-binary"
+        (change)="importGlb($event)">
+      <span class="plan-status">{{ statusText }}</span>
+    </section>
+
+    <ng-container *ngIf="activeMode==='edit'">
+      <section class="editor-workspace">
+        <svg
+          #editorSvg
+          class="plan-editor"
+          [attr.viewBox]="'0 0 ' + editorWidth + ' ' + editorHeight"
+          preserveAspectRatio="xMidYMid meet"
+          (pointerdown)="onStagePointerDown($event)"
+          (pointermove)="onStagePointerMove($event)"
+          (pointerup)="endDrag($event)"
+          (pointercancel)="endDrag($event)"
+          (pointerleave)="endDrag($event)">
+          <defs>
+            <pattern id="floorplan-grid" width="50" height="50" patternUnits="userSpaceOnUse">
+              <path d="M 50 0 L 0 0 0 50" fill="none" stroke="#cfd7dd" stroke-width="1" />
+            </pattern>
+          </defs>
+          <rect width="1000" height="700" fill="#eef1f3"></rect>
+          <rect width="1000" height="700" fill="url(#floorplan-grid)"></rect>
+          <image
+            *ngIf="imageDataUrl"
+            [attr.href]="imageDataUrl"
+            x="0" y="0" width="1000" height="700"
+            preserveAspectRatio="xMidYMid meet"
+            opacity="0.72"></image>
+
+          <polygon
+            *ngIf="floorClosed && floorOutline.length >= 3"
+            class="floor-fill"
+            [attr.points]="floorPolygonPoints"></polygon>
+          <line
+            *ngFor="let segment of floorSegments"
+            class="floor-line"
+            [attr.x1]="segment.a.x" [attr.y1]="segment.a.y"
+            [attr.x2]="segment.b.x" [attr.y2]="segment.b.y"></line>
+
+          <line
+            *ngFor="let segment of wallSegments"
+            class="wall-line"
+            [class.selected]="isWallSegmentSelected(segment)"
+            [attr.x1]="segment.a.x" [attr.y1]="segment.a.y"
+            [attr.x2]="segment.b.x" [attr.y2]="segment.b.y"
+            (pointerdown)="selectWallSegment($event, segment)"></line>
+
+          <g *ngFor="let point of corners; index as i">
+            <circle class="corner-hit" [attr.cx]="point.x" [attr.cy]="point.y" r="24"
+              [attr.data-corner-index]="i" (pointerdown)="beginDrag($event, i)"></circle>
+            <circle class="corner-dot" [class.selected]="isCornerInSelectedPath(i)"
+              [attr.cx]="point.x" [attr.cy]="point.y" r="10"></circle>
+            <text class="corner-number" [attr.x]="point.x + 16" [attr.y]="point.y - 14">{{ i + 1 }}</text>
+          </g>
+
+          <g *ngFor="let point of floorOutline; index as i">
+            <circle class="floor-hit" [attr.cx]="point.x" [attr.cy]="point.y" r="24"
+              (pointerdown)="beginFloorDrag($event, i)"></circle>
+            <circle class="floor-dot" [attr.cx]="point.x" [attr.cy]="point.y" r="10"></circle>
+            <text class="floor-number" [attr.x]="point.x + 16" [attr.y]="point.y - 14">F{{ i + 1 }}</text>
+          </g>
+
+          <line
+            *ngIf="calibrationPoints.length===2"
+            class="calibration-line"
+            [attr.x1]="calibrationPoints[0].x" [attr.y1]="calibrationPoints[0].y"
+            [attr.x2]="calibrationPoints[1].x" [attr.y2]="calibrationPoints[1].y"></line>
+          <circle *ngFor="let point of calibrationPoints" class="calibration-dot"
+            [attr.cx]="point.x" [attr.cy]="point.y" r="11"></circle>
+        </svg>
+
+        <div class="floating-tools">
+          <label class="tool-button" title="导入本地户型图">
+            <input type="file" accept="image/png,image/jpeg,image/webp" (change)="importFloorplan($event)">
+            <i class="fal fa-file-image"></i>
+          </label>
+          <button type="button" class="tool-button" title="撤销最后一点" (click)="undoActivePoint()">
+            <i class="fal fa-undo"></i>
+          </button>
+          <button *ngIf="traceMode==='wall'" type="button" class="tool-button"
+            title="结束当前墙线并另起一段" (click)="startNewWallPath()">
+            <i class="fal fa-plus"></i>
+          </button>
+          <button type="button" class="tool-button" title="恢复示例户型" (click)="resetPlan()">
+            <i class="fal fa-redo"></i>
+          </button>
+        </div>
+      </section>
+
+      <section class="control-band">
+        <div class="glb-row" *ngIf="glbModelName">
+          <span class="glb-name" [title]="glbModelName">GLB：{{ glbModelName }}</span>
+          <button type="button" class="glb-remove" title="移除 GLB 模型" (click)="removeGlb()">
+            <i class="fal fa-times"></i>
+          </button>
+        </div>
+        <label class="model-source-toggle" *ngIf="glbModelName && hasTracedModel">
+          <input type="checkbox" [ngModel]="showTracedModel"
+            (ngModelChange)="setShowTracedModel($event)">
+          <span>展示描墙模型并覆盖导入 GLB</span>
+          <small>GLB 不会删除，取消勾选即可恢复</small>
+        </label>
+        <div class="trace-segment">
+          <button type="button" [class.active]="traceMode==='wall'" (click)="setTraceMode('wall')">墙线</button>
+          <button type="button" [class.active]="traceMode==='floor'" (click)="setTraceMode('floor')">地板</button>
+          <button type="button" [class.active]="traceMode==='calibrate'" (click)="setTraceMode('calibrate')">标定</button>
+        </div>
+        <div class="wall-path-summary">
+          <strong>{{ wallPathCount }}</strong><span>段墙线</span>
+          <small>可分别描绘外墙、内墙和隔断</small>
+        </div>
+        <div class="geometry-actions" *ngIf="traceMode==='wall'">
+          <button type="button" (click)="startNewWallPath()"><i class="fal fa-plus"></i>新墙线</button>
+          <button type="button" [disabled]="!hasSelectedWall" (click)="connectSelectedWallPath()">
+            <i class="fal fa-link"></i>连接最近墙线
+          </button>
+          <button type="button" [disabled]="selectedWallSegmentIndex < 0" (click)="deleteSelectedWallSegment()">
+            <i class="fal fa-cut"></i>删除墙段
+          </button>
+          <button type="button" class="danger" [disabled]="!hasSelectedWall" (click)="deleteSelectedWallPath()">
+            <i class="fal fa-trash-alt"></i>删除整条
+          </button>
+          <button type="button" [class.active]="closed" (click)="toggleClosed()">
+            <i class="fal fa-vector-square"></i>{{ closed ? '打开外墙' : '闭合外墙' }}
+          </button>
+        </div>
+        <div class="geometry-actions" *ngIf="traceMode==='floor'">
+          <button type="button" [class.active]="floorClosed" (click)="toggleFloorClosed()">
+            <i class="fal fa-draw-polygon"></i>{{ floorClosed ? '打开地板' : '闭合地板' }}
+          </button>
+          <button type="button" class="danger" [disabled]="!floorOutline.length" (click)="clearFloorOutline()">
+            <i class="fal fa-trash-alt"></i>清空地板
+          </button>
+          <span class="geometry-help">地板可选且独立于墙线；不描地板也可只生成墙体。</span>
+        </div>
+        <label>
+          <span>标定长度</span>
+          <div><input type="number" min="0.1" max="100" step="0.1" [(ngModel)]="calibrationMeters"
+              (input)="onCalibrationMetersInput($event)"> m</div>
+        </label>
+        <label>
+          <span>层高</span>
+          <div><input type="number" min="1.8" max="8" step="0.1" [(ngModel)]="wallHeight"
+              (change)="onDimensionsChange()"> m</div>
+        </label>
+        <label>
+          <span>墙厚</span>
+          <div><input type="number" min="0.05" max="0.6" step="0.01" [(ngModel)]="wallThickness"
+              (change)="onDimensionsChange()"> m</div>
+        </label>
+      </section>
+    </ng-container>
+
+    <section class="preview-workspace" *ngIf="activeMode==='preview'"
+      [class.placement-open]="placementMode"
+      [class.camera-open]="cameraPathOpen && editUnlocked"
+      [class.has-device-dock]="unplacedDeviceIds.length > 0">
+      <div #threeHost class="three-host" aria-label="3D 户型预览"
+        (dragover)="allowDeviceDrop($event)"
+        (drop)="dropDeviceOnModel($event)"
+        [attr.data-model-center-x]="modelDiagnostics?.centerX"
+        [attr.data-model-center-y]="modelDiagnostics?.centerY"
+        [attr.data-model-center-z]="modelDiagnostics?.centerZ"
+        [attr.data-orbit-target-x]="modelDiagnostics?.targetX"
+        [attr.data-orbit-target-y]="modelDiagnostics?.targetY"
+        [attr.data-orbit-target-z]="modelDiagnostics?.targetZ"
+        [attr.data-model-width]="modelDiagnostics?.width"
+        [attr.data-model-height]="modelDiagnostics?.height"
+        [attr.data-model-depth]="modelDiagnostics?.depth"
+        [attr.data-camera-projection]="topViewMode ? 'orthographic' : 'perspective'"></div>
+      <div class="simplify-panel" *ngIf="glbModelName && modelSettingsOpen">
+        <label>简化平滑 <b>{{ glbSimplifyPercent }}%</b></label>
+        <ion-range min="0" max="100" step="5" [(ngModel)]="glbSimplifyPercent"
+          (ionChange)="onGlbSimplifyChange()"></ion-range>
+        <button type="button" class="restore-model" (click)="resetGlbSimplify()">恢复原模型</button>
+        <label>模型大小 <b>{{ glbScale | number:'1.2-2' }}×</b></label>
+        <ion-range min="0.25" max="3" step="0.05" [(ngModel)]="glbScale"
+          (ionChange)="onGlbScaleChange()"></ion-range>
+        <button type="button" class="restore-model" (click)="resetGlbScale()">恢复原大小</button>
+      </div>
+      <div class="preview-sidebar" aria-label="3D 视图工具">
+        <button type="button" class="sidebar-item" [class.active]="editUnlocked" (click)="toggleEditLock()">
+          <i class="fal" [class.fa-lock-open]="editUnlocked" [class.fa-lock]="!editUnlocked"></i>
+          <span>{{ editUnlocked ? '锁定' : '编辑' }}</span>
+        </button>
+        <div class="h-line"></div>
+        <button type="button" class="sidebar-item" (click)="resetCamera()">
+          <i class="fal fa-crosshairs"></i><span>视角</span>
+        </button>
+        <button type="button" class="sidebar-item" *ngIf="glbModelName" (click)="centerModel()">
+          <i class="fal fa-compress-arrows-alt"></i><span>归中</span>
+        </button>
+        <button type="button" class="sidebar-item" [class.active]="topViewMode"
+          (click)="toggleTopView()">
+          <i class="fal fa-level-down-alt"></i><span>俯视</span>
+        </button>
+        <button type="button" class="sidebar-item" *ngIf="!cameraPathOpen"
+          [class.active]="autoRotate" [disabled]="editUnlocked || placementMode"
+          (click)="toggleAutoRotate()">
+          <i class="fal fa-sync-alt"></i><span>旋转</span>
+        </button>
+        <button type="button" class="sidebar-item" *ngIf="glbModelName && !cameraPathOpen"
+          [class.active]="modelJumping" (click)="toggleModelJump()">
+          <i class="fal fa-arrows-v"></i><span>跳跃</span>
+        </button>
+        <button type="button" class="sidebar-item" *ngIf="deviceCount > 0 && editUnlocked"
+          [class.active]="placementMode" (click)="togglePlacementMode()">
+          <i class="fal" [class.fa-check]="placementMode" [class.fa-map-marker-alt]="!placementMode"></i>
+          <span>{{ placementMode ? '完成' : '摆放' }}</span>
+        </button>
+        <button type="button" class="sidebar-item" *ngIf="editUnlocked" [class.active]="cameraPathOpen"
+          (click)="toggleCameraPathPanel()">
+          <i class="fal fa-camera"></i><span>拍摄</span>
+        </button>
+        <button type="button" class="sidebar-item" *ngIf="glbModelName && editUnlocked"
+          [class.active]="modelSettingsOpen" (click)="toggleModelSettings()">
+          <i class="fal fa-sliders-h"></i><span>模型</span>
+        </button>
+      </div>
+      <section class="placement-panel" *ngIf="placementMode" aria-label="设备摆放工具">
+        <input #deviceGlbInput class="mode-file-input" type="file" accept=".glb,model/gltf-binary"
+          (change)="importSelectedDeviceGlb($event)">
+        <div class="placement-heading">
+          <span>{{ selectedDeviceName || '请选择设备' }}</span>
+          <small>拖动卡片调整位置</small>
+        </div>
+        <div class="placement-commands" *ngIf="selectedDeviceId">
+          <button type="button" title="逆时针旋转" (click)="rotateSelected(-1)"><i class="fal fa-undo"></i></button>
+          <button type="button" title="顺时针旋转" (click)="rotateSelected(1)"><i class="fal fa-redo"></i></button>
+          <button type="button" title="缩小设备贴图" (click)="scaleSelected(-1)"><i class="fal fa-search-minus"></i></button>
+          <button type="button" title="放大设备贴图" (click)="scaleSelected(1)"><i class="fal fa-search-plus"></i></button>
+          <button type="button" title="移回底部列表" class="danger" (click)="removeSelectedPlacement()"><i class="fal fa-level-down-alt"></i></button>
+        </div>
+        <div class="placement-adjustments" *ngIf="selectedPlacement">
+          <div class="card-style-segment" role="group" aria-label="设备形式">
+            <button type="button" [class.active]="selectedPlacement.style==='icon'"
+              (click)="setSelectedCardStyle('icon')">仅图标</button>
+            <button type="button" [class.active]="selectedPlacement.style==='card'"
+              (click)="setSelectedCardStyle('card')">卡片式</button>
+            <button type="button" [class.active]="selectedPlacement.style==='switch'"
+              (click)="setSelectedCardStyle('switch')">卡片带开关</button>
+            <button type="button" [class.active]="selectedPlacement.style==='model'"
+              (click)="setSelectedCardStyle('model')">3D 模型</button>
+          </div>
+          <div class="device-model-actions" *ngIf="selectedPlacement.style==='model'">
+            <button type="button" (click)="openSelectedDeviceGlbPicker()"><i class="fal fa-file-import"></i>替换 GLB</button>
+            <button type="button" class="danger" (click)="removeSelectedDeviceGlb()"><i class="fal fa-times"></i>移除模型</button>
+            <button type="button" [class.active]="selectedPlacement.jump" (click)="toggleSelectedDeviceJump()">
+              <i class="fal fa-arrows-v"></i>上下跳跃
+            </button>
+          </div>
+          <label>
+            <span>卡片大小 {{ selectedPlacement.scale | number:'1.1-1' }}×</span>
+            <input type="range" min="0.5" max="2.5" step="0.1" [ngModel]="selectedPlacement.scale"
+              (ngModelChange)="setSelectedScale($event)">
+          </label>
+          <label>
+            <span>离地高度 {{ selectedPlacement.y | number:'1.1-1' }} m</span>
+            <input type="range" [min]="-placementHeightRange" [max]="placementHeightRange * 2" step="0.05" [ngModel]="selectedPlacement.y"
+              (ngModelChange)="setSelectedHeight($event)">
+          </label>
+          <div class="rotation-axis-control">
+            <div class="rotation-axis-buttons" role="group" aria-label="三轴旋转">
+              <button type="button" *ngFor="let axis of ['x','y','z']"
+                [class.active]="selectedRotationAxis===axis" (click)="selectRotationAxis(axis)">
+                <b>{{ axis | uppercase }}</b><span>{{ getSelectedRotationDegrees(axis) }}°</span>
+              </button>
+            </div>
+            <label>
+              <span>{{ selectedRotationAxis | uppercase }} 轴旋转</span>
+              <input type="range" min="-180" max="180" step="90"
+                [ngModel]="getSelectedRotationDegrees(selectedRotationAxis)"
+                (ngModelChange)="setSelectedRotation(selectedRotationAxis,$event)">
+            </label>
+          </div>
+        </div>
+      </section>
+      <section class="camera-path-panel" *ngIf="cameraPathOpen && editUnlocked">
+        <div class="panel-heading">
+          <strong>拍摄镜头</strong><small>方向键调整，按路径匀速航拍</small>
+        </div>
+        <div class="camera-control-deck">
+          <div class="camera-control-group">
+            <span>移动</span>
+            <div class="camera-dpad" aria-label="镜头前后左右移动">
+              <button type="button" class="north" title="前进" (click)="moveCamera('forward')"><i class="fal fa-chevron-up"></i></button>
+              <button type="button" class="west" title="向左" (click)="moveCamera('left')"><i class="fal fa-chevron-left"></i></button>
+              <span class="pad-center"><i class="fal fa-video"></i></span>
+              <button type="button" class="east" title="向右" (click)="moveCamera('right')"><i class="fal fa-chevron-right"></i></button>
+              <button type="button" class="south" title="后退" (click)="moveCamera('back')"><i class="fal fa-chevron-down"></i></button>
+            </div>
+          </div>
+          <div class="camera-control-group camera-height-control">
+            <span>高度</span>
+            <button type="button" title="升高" (click)="moveCamera('up')"><i class="fal fa-chevron-up"></i></button>
+            <i class="fal fa-arrows-v"></i>
+            <button type="button" title="降低" (click)="moveCamera('down')"><i class="fal fa-chevron-down"></i></button>
+          </div>
+          <div class="camera-control-group">
+            <span>视角</span>
+            <div class="camera-look-pad" aria-label="镜头视角方向">
+              <button type="button" title="向上看" (click)="lookCamera('up')"><i class="fal fa-chevron-up"></i></button>
+              <button type="button" title="向左看" (click)="lookCamera('left')"><i class="fal fa-chevron-left"></i></button>
+              <button type="button" title="向右看" (click)="lookCamera('right')"><i class="fal fa-chevron-right"></i></button>
+              <button type="button" title="向下看" (click)="lookCamera('down')"><i class="fal fa-chevron-down"></i></button>
+            </div>
+          </div>
+        </div>
+        <label class="camera-fov-control"><span>广角 {{ cameraFov | number:'1.0-0' }}°</span>
+          <input type="range" min="20" max="90" step="1" [(ngModel)]="cameraFov"
+            (input)="applyCameraSettings()"></label>
+        <div class="camera-waypoints" *ngIf="cameraPath.length; else emptyCameraPath">
+          <div class="camera-waypoint" *ngFor="let point of cameraPath; index as i">
+            <span>点位{{ i + 1 }}</span>
+            <button type="button" title="删除" class="danger" (click)="removeCameraWaypoint(i)"><i class="fal fa-times"></i></button>
+          </div>
+        </div>
+        <ng-template #emptyCameraPath><p>尚未记录镜头位置</p></ng-template>
+        <div class="path-commands">
+          <button type="button" (click)="recordCameraWaypoint()"><i class="fal fa-plus"></i>记录当前</button>
+          <button type="button" [disabled]="cameraPath.length<2" (click)="previewCameraPath()"><i class="fal fa-play"></i>预览</button>
+          <button type="button" [disabled]="!cameraPath.length" (click)="clearCameraPath()"><i class="fal fa-trash"></i>清空</button>
+        </div>
+      </section>
+      <section class="unplaced-device-dock" *ngIf="unplacedDeviceIds.length > 0" [class.editing]="placementMode">
+        <div class="dock-heading">
+          <strong>未放入户型</strong>
+          <small>{{ placementMode ? '拖到模型中，或轻点放到中心' : '点击打开设备' }}</small>
+        </div>
+        <div class="dock-list">
+          <button type="button" class="dock-device" *ngFor="let deviceId of unplacedDeviceIds"
+            [draggable]="placementMode" (dragstart)="onUnplacedDeviceDragStart($event,deviceId)"
+            (pointerdown)="beginUnplacedTouchDrag($event,deviceId)"
+            (click)="onUnplacedDeviceClick(deviceId)">
+            <img [src]="getDeviceIconUrl(deviceId)" alt="">
+            <span>{{ getDeviceName(deviceId) }}</span>
+          </button>
+        </div>
+      </section>
+      <div class="preview-facts">
+        <span *ngIf="glbModelName" class="glb-fact" [title]="glbModelName">GLB 模型预览</span>
+        <ng-container *ngIf="!glbModelName">
+          <span>{{ planWidthMeters | number:'1.1-1' }} × {{ planDepthMeters | number:'1.1-1' }} m</span>
+          <span>{{ corners.length }} 个墙角</span>
+          <span>层高 {{ wallHeight | number:'1.1-1' }} m</span>
+        </ng-container>
+        <span *ngIf="deviceCount > 0">已摆放 {{ placedDeviceIds.length }} / {{ deviceCount }} 台</span>
+      </div>
+    </section>
+  </div>
+</ion-content>

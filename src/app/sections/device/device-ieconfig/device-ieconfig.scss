@@ -1,0 +1,32 @@
+:host {
+  --blinker-blue: #389bee;
+}
+
+ion-toolbar {
+  --background: var(--blinker-blue);
+  --color: #fff;
+}
+
+.interface-tabs {
+  background: #fff;
+  border-bottom: 1px solid #e7e7e7;
+  padding: 8px 10px 6px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.interface-tabs ion-segment-button {
+  font-size: 13px;
+  min-width: 0;
+}
+
+.transfer-section {
+  padding: 10px;
+}
+
+@media (max-width: 360px) {
+  .interface-tabs ion-segment-button {
+    font-size: 12px;
+  }
+}

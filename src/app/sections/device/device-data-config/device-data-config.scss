@@ -130,6 +130,13 @@
   font-size: 13px;
 }
 
+.interval-hint {
+  margin: -2px 0 4px;
+  color: #8a8a8a;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 ion-range {
   --bar-background: #e5e5e5;
   --bar-background-active: #389bee;
@@ -388,6 +395,7 @@ ion-range {
 }
 
 .storage-target-tabs button {
+  position: relative;
   min-height: 54px;
   padding: 6px 4px;
   border: 0;
@@ -396,6 +404,19 @@ ion-range {
   color: #389bee;
   font-size: 13px;
   line-height: 1.2;
+}
+
+.recommended-badge {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  color: #f31c24;
+  font-size: 9px;
+  font-weight: 500;
+}
+
+.storage-target-tabs button.active .recommended-badge {
+  color: #fff;
 }
 
 .storage-target-tabs button span,

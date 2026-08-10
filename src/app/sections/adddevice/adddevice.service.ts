@@ -11,6 +11,8 @@ import { HttpClient } from '@angular/common/http';
 import { BlinkerResponse } from 'src/app/core/model/response.model';
 import { NoticeService } from 'src/app/core/services/notice.service';
 
+declare const window: any;
+
 @Injectable({
   providedIn: 'root'
 })
@@ -56,6 +58,23 @@ export class AdddeviceService {
     }
   }
 
+  async checkCreateDeviceQuota(context: { operation: 'create' | 'clone'; sourceDeviceId?: string }): Promise<boolean> {
+    // 调试版默认放行。正式权益系统可在启动时注入该异步钩子，
+    // 返回 false 即阻止创建，不需要改动克隆页面或设备创建协议。
+    const hook = typeof window !== 'undefined' ? window.__blinkerDeviceQuotaCheck : null;
+    if (typeof hook !== 'function') return true;
+    try {
+      const result = await hook({
+        ...context,
+        currentDeviceCount: Array.isArray(this.deviceDataList) ? this.deviceDataList.length : 0
+      });
+      return result !== false && result?.allowed !== false;
+    } catch (error) {
+      console.warn('device quota hook failed', error);
+      return false;
+    }
+  }
+
   async isBluetoothAvailable() {
     if (await this.diagnostic.getBluetoothState() == this.diagnostic.bluetoothState.POWERED_ON) {
       return true;
@@ -77,7 +96,6 @@ export class AdddeviceService {
     this.zeroconf.watch('_' + deviceType + '._tcp.', 'local.').subscribe(result => {
       // console.log(result);
       if (result.action == "resolved") {
-        console.log(result.service);
         let item = {
           "mac": name2mac(result.service.name),
           "deviceName": result.service.name,
@@ -99,10 +117,8 @@ export class AdddeviceService {
     // 待添加ACCESS_COARSE_LOCATION权限检查，待测试
     let BluetoothIsOpen = (await this.diagnostic.getBluetoothState() == this.diagnostic.bluetoothState.POWERED_ON)
     if (BluetoothIsOpen) {
-      console.log("scanBle");
       this.deviceTypeList = [];
       this.ble.scan([], 5).subscribe(result => {
-        console.log(result);
         if (this.plt.is('android')) {
           let UUID = Uint8Array2hex(result.advertising).toUpperCase();
           //console.log(UUID);
@@ -129,7 +145,6 @@ export class AdddeviceService {
           let UUIDs = result.advertising.kCBAdvDataServiceUUIDs;
           for (let i = 0; i < UUIDs.length; i++) {
             if ((UUIDs[i].indexOf("FFE0") != -1) || ((UUIDs[i].indexOf("FFF0") != -1))) {
-              console.log(UUIDs[i]);
               if (typeof (result.advertising.kCBAdvDataManufacturerData) != 'undefined') {
                 let data = new Uint8Array(result.advertising.kCBAdvDataManufacturerData);
                 if (data.length <= 12) {
@@ -184,11 +199,9 @@ export class AdddeviceService {
       uuid: device.deviceName,
       deviceType: device.deviceType || 'DiyArduino'
     };
-    console.log(body);
     return this.http.post<BlinkerResponse>(API.ADDDEVICE.ADDDEVICE, body)
       .toPromise()
       .then(async response => {
-        console.log(response);
         let data = JSON.parse(JSON.stringify(response));
         if (data.message == 1000) {
           // 创建成功后立即换取连接信息
@@ -217,11 +230,9 @@ export class AdddeviceService {
       // deviceType: deviceType,
       registerKey: registerKey
     }
-    console.log(params);
     return this.http.post<BlinkerResponse>(API.ADDDEVICE.ADDDEVICE_SCAN, params)
       .toPromise()
       .then(response => {
-        console.log(response);
         if (response.message == 1000) {
           return true;
         } else {
@@ -236,22 +247,17 @@ export class AdddeviceService {
   checkDeviceType(deviceIp, deviceType): Promise<boolean> {
     return new Promise<boolean>((resolve, reject) => {
       let wsClient = new WebSocket("ws://" + deviceIp + ":81");
-      wsClient.addEventListener('open', event => {
-        console.log(event);
+      wsClient.addEventListener('open', () => {
         wsClient.send(`{"register":"${deviceType}"}`);
       });
       wsClient.addEventListener('message', event => {
         // 此处标准还需修改;
-        console.log(event.data);
         if (event.data.indexOf(`{"state":"connected"}`) > -1) {
-          console.log("不作处理");
           // 不作处理
         } else if (event.data.indexOf(`{"message":"success"}`) > -1) {
-          console.log("连接成功");
           wsClient.close();
           return resolve(true);
         } else {
-          console.log("连接失败");
           // this.wsClient.close();
           return resolve(false);
         }
@@ -272,7 +278,6 @@ export class AdddeviceService {
     return this.http.get(API.ADDDEVICE.CHECK, { params: params })
       .toPromise()
       .then((resp: BlinkerResponse) => {
-        console.log(resp);
         if (resp.message == 1000) {
           if (resp.detail.deviceName != '')
             return true;
@@ -290,7 +295,6 @@ export class AdddeviceService {
     return this.http.get<BlinkerResponse>(url)
       .toPromise()
       .then(response => {
-        console.log(response);
         let data = JSON.parse(JSON.stringify(response));
         if (data.message == 1000) {
           const conn = data.detail || {};

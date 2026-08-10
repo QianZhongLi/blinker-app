@@ -36,6 +36,10 @@ export class ViewGisPage {
     return this.dataService.device ? this.dataService.device.list : []
   }
 
+  get appMqttStatusText() {
+    return this.deviceService.getAppMqttStatusText();
+  }
+
   selectedDevice;
 
   @ViewChild('mapView', { read: ElementRef, static: true }) mapView: ElementRef
@@ -65,7 +69,7 @@ export class ViewGisPage {
     });
     this.geolocationService.getUserPosition().then(result => {
       if (result && this.mymap) {
-        this.mymap.panTo([this.latitude, this.longitude]);
+        this.mymap.setView([this.latitude, this.longitude], 18);
       }
     })
   }
@@ -78,7 +82,7 @@ export class ViewGisPage {
   initMap() {
     this.mymap = L.map(this.mapView.nativeElement, {
       center: [this.latitude, this.longitude],
-      zoom: 13,
+      zoom: 18,
       attributionControl: false,
       zoomControl: false
     });
@@ -129,9 +133,6 @@ export class ViewGisPage {
     }
     this.markerClusterLayer = markers;
     this.mymap.addLayer(markers);
-    if (markers.getLayers().length > 0) {
-      this.mymap.fitBounds(markers.getBounds(), { padding: [50, 50], maxZoom: 13 });
-    }
     return markers.getLayers().length;
   }
 
@@ -240,10 +241,6 @@ export class ViewGisPage {
 
   goto(page) {
     this.router.navigate([page])
-  }
-
-  changeView() {
-    this.viewService.changeView()
   }
 
   waiting = false;

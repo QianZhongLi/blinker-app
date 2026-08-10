@@ -6,10 +6,13 @@
     <div class="nodata" *ngIf="noticeText">
         {{noticeText}}
     </div>
+    <div class="history-warning" *ngIf="quickCode != 'rt' && historyLatestFailed">
+        设备端拉取最新失败
+    </div>
     <div class="btnbox">
         <ng-container *ngFor="let key of keys;index as i">
-            <div class="item" *ngIf="key" (click)="changeKey(key)" [ngStyle]="{'background-color': chartColor}"
-                [ngClass]="{'selected': selectedKey==key,'unselected':selectedKey!=key}">
+            <div class="item" *ngIf="key" (click)="changeKey(key)" [title]="ts[i]" [ngStyle]="{'background-color': seriesColorAt(i)}"
+                [ngClass]="{'selected': isSelectedKey(key),'unselected':!isSelectedKey(key)}">
                 {{ts[i]}}
             </div>
         </ng-container>

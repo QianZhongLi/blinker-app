@@ -1,6 +1,6 @@
 import { Component, HostListener, OnDestroy, OnInit } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
-import { Observable, of, Subscription } from 'rxjs';
+import { Observable, Subscription } from 'rxjs';
 import { DataService } from 'src/app/core/services/data.service';
 import {
   DeviceProtocolService,
@@ -13,6 +13,7 @@ import {
 } from 'src/app/core/services/device-protocol.service';
 import { DeviceService } from 'src/app/core/services/device.service';
 import { NoticeService } from 'src/app/core/services/notice.service';
+import { CloudStorageService } from 'src/app/core/services/cloudStorage.service';
 
 @Component({
   selector: 'page-device-data-config',
@@ -34,11 +35,13 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
   localHistoryText = '本地 TLV 历史尚未拉取。';
   intervalConfig: DeviceDataIntervalConfig = {
     storageSec: 60,
-    normalSec: 1,
-    realtimeSec: 0.05,
+    normalSec: 5,
+    realtimeSec: 0.1,
     fullSnapshotSec: 120,
+    pollSec: 30,
     policy: 'change-only'
   };
+  storageStepIndex = 0;
   rows: DeviceDataConfigRow[] = [];
   saving = false;
   pullingLocalHistory = false;
@@ -50,6 +53,8 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
 
   private deviceSub: Subscription;
   private loaderSub: Subscription;
+  private currentDataRequestTimer: any;
+  private currentDataRequestedFor = '';
   private baselineSignature = '';
   private preferLocalStorageForThisEdit = false;
 
@@ -58,7 +63,8 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
     private dataService: DataService,
     private deviceProtocolService: DeviceProtocolService,
     public deviceService: DeviceService,
-    private noticeService: NoticeService
+    private noticeService: NoticeService,
+    private cloudStorageService: CloudStorageService
   ) { }
 
   ngOnInit(): void {
@@ -79,6 +85,7 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
     if (this.loaderSub) {
       this.loaderSub.unsubscribe();
     }
+    clearTimeout(this.currentDataRequestTimer);
   }
 
   @HostListener('window:beforeunload', ['$event'])
@@ -164,8 +171,39 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
   }
 
   onIntervalChange() {
-    this.intervalConfig.fullSnapshotSec = this.intervalConfig.normalSec;
+    this.normalizeIntervalValues();
     this.syncChangedState();
+  }
+
+  private normalizeIntervalValues() {
+    this.intervalConfig.normalSec = Math.max(
+      5,
+      Math.min(60, Math.round(Number(this.intervalConfig.normalSec || 5) / 5) * 5)
+    );
+    this.intervalConfig.realtimeSec = Number(
+      Math.max(0.1, Math.min(1, Number(this.intervalConfig.realtimeSec || 0.1))).toFixed(1)
+    );
+    this.intervalConfig.pollSec = Math.max(
+      10,
+      Math.min(300, Math.round(Number(this.intervalConfig.pollSec || 30) / 5) * 5)
+    );
+  }
+
+  onStorageStepChange() {
+    const index = Math.max(0, Math.min(12, Math.round(Number(this.storageStepIndex) || 0)));
+    this.storageStepIndex = index;
+    this.intervalConfig.storageSec = index === 0 ? 60 : index * 300;
+    this.syncChangedState();
+  }
+
+  formatStorageInterval() {
+    const seconds = Math.max(60, Number(this.intervalConfig.storageSec || 60));
+    if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟/次`;
+    return '1 小时/次';
+  }
+
+  formatRealtimeInterval() {
+    return `${Number(this.intervalConfig.realtimeSec || 0.1).toFixed(1)} 秒/次`;
   }
 
   canDeactivate(): Observable<boolean> | Promise<boolean> | boolean {
@@ -173,18 +211,14 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
     return this.confirmSaveBeforeLeave();
   }
 
-  confirmSaveBeforeLeave(): Observable<boolean> | Promise<boolean> {
-    const shouldSave = window.confirm('数据配置尚未保存，是否保存？\n确定保存并退出，取消放弃保存并退出。');
-    if (!shouldSave) {
-      return of(true);
-    }
-    return this.save(true);
+  confirmSaveBeforeLeave(): Promise<boolean> {
+    return this.noticeService.confirmUnsavedChanges(() => this.save(true));
   }
 
   async save(silent = false): Promise<boolean> {
     if (!this.device || this.saving) return false;
     this.saving = true;
-    this.intervalConfig.fullSnapshotSec = this.intervalConfig.normalSec;
+    this.normalizeIntervalValues();
 
     try {
       const dataSchemaConfig = this.deviceProtocolService.buildDataSchemaConfig(
@@ -279,6 +313,9 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
     this.pullingLocalHistory = true;
     try {
       const success = await this.deviceService.requestLocalTlvHistory(this.device, 256);
+      if (success) {
+        await this.cloudStorageService.mergePulledLocalHistory(this.device);
+      }
       this.refreshView(false);
       this.noticeService.showToast(success ? '本地存储已拉取' : '本地存储暂未返回');
     } catch (error) {
@@ -333,6 +370,8 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
       });
     } else {
       this.intervalConfig = this.deviceProtocolService.buildDataIntervalConfig(this.device);
+      this.storageStepIndex = this.storageStepIndexFromSeconds(this.intervalConfig.storageSec);
+      this.normalizeIntervalValues();
     }
 
     this.deviceSchemaText = snapshot.deviceSchemaText;
@@ -364,14 +403,38 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
       this.deviceSub.unsubscribe();
     }
     this.device = nextDevice;
+    this.currentDataRequestedFor = '';
     this.refreshView();
     this.deviceSub = this.device.subject?.subscribe(() => {
       this.refreshView();
     });
 
     this.deviceProtocolService.prepareDevice(this.device, true).then(() => {
-      this.refreshView(true);
+      // Schema/control may arrive after the user has already started editing.
+      // Merge the new device fields, but never turn those edits into a saved
+      // baseline merely because an asynchronous preparation finished.
+      this.refreshView(!this.isChanged);
+      this.requestCurrentData();
     });
+  }
+
+  private requestCurrentData(attempt = 0) {
+    if (!this.device?.deviceName || this.currentDataRequestedFor === this.device.deviceName) {
+      return;
+    }
+
+    clearTimeout(this.currentDataRequestTimer);
+    if (this.deviceService.queryDevice(this.device, 'control')) {
+      this.currentDataRequestedFor = this.device.deviceName;
+      return;
+    }
+
+    const retryDelays = [1000, 2000, 4000];
+    if (attempt >= retryDelays.length) return;
+    this.currentDataRequestTimer = setTimeout(
+      () => this.requestCurrentData(attempt + 1),
+      retryDelays[attempt]
+    );
   }
 
   private applyRowMode(row: DeviceDataConfigRow, mode: 'realtime' | 'normal' | 'storage') {
@@ -445,8 +508,13 @@ export class DeviceDataConfigPage implements OnInit, OnDestroy {
   }
 
   private syncChangedState() {
-    this.intervalConfig.fullSnapshotSec = this.intervalConfig.normalSec;
     this.isChanged = this.currentSignature() !== this.baselineSignature;
+  }
+
+  private storageStepIndexFromSeconds(seconds: number) {
+    const normalized = Math.max(60, Math.min(3600, Math.round(Number(seconds) || 60)));
+    if (normalized <= 60) return 0;
+    return Math.max(1, Math.min(12, Math.round(normalized / 300)));
   }
 
   private copyByTextarea(text: string) {

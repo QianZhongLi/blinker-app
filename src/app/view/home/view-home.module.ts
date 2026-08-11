@@ -14,7 +14,7 @@ import { TranslateModule } from '@ngx-translate/core';
 import { SwiperModule } from 'swiper/angular';
 import { RoomListComponent } from './components/room-list/room-list';
 import { DeviceblockListComponent } from './components/deviceblock-list/deviceblock-list';
-import { Deviceblock } from './components/deviceblock/deviceblock';
+import { DeviceblockModule } from './components/deviceblock/deviceblock.module';
 
 const routes: Routes = [
   {
@@ -33,14 +33,14 @@ const routes: Routes = [
     RouterModule.forChild(routes),
     DirectivesModule,
     TranslateModule.forChild(),
-    SwiperModule
+    SwiperModule,
+    DeviceblockModule
   ],
   declarations: [
     ViewHomePage,
     RoomListComponent,
     DeviceblockZone,
-    DeviceblockListComponent,
-    Deviceblock
+    DeviceblockListComponent
   ],
   exports: [ViewHomePage]
 })

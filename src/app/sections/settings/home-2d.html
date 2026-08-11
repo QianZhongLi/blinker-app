@@ -31,9 +31,10 @@
       (dragover)="allowDrop($event)" (drop)="dropDevice($event)">
       <div #planeViewport class="plane-viewport" [ngStyle]="planeViewportStyle">
         <article class="plane-device-card" *ngFor="let deviceId of placedDeviceIds"
-          [class.on]="isDeviceOn(deviceId)" [class.offline]="!isDeviceAvailable(deviceId)"
           [class.selected]="selectedDeviceId===deviceId" [ngStyle]="getPlacementStyle(deviceId)"
           (click)="openPlacedDevice(deviceId)" (pointerdown)="beginPlacedDrag($event,deviceId)">
+          <deviceblock class="plane-device-block" [device]="getDevice(deviceId)" [embedded]="true"
+            [navigationEnabled]="!editUnlocked" [switchEnabled]="!editUnlocked"></deviceblock>
           <img [src]="getDeviceIconUrl(deviceId)" alt="">
           <span class="plane-device-status" [ngClass]="getDeviceStatusTone(deviceId)">
             {{ getDeviceStatusText(deviceId) }}

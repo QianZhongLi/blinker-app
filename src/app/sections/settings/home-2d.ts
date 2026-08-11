@@ -88,7 +88,7 @@ export class Home2dPage implements OnDestroy {
     const background = this.viewService.getHome2dBackground();
     return {
       'background-image': background.img ? `url("${background.img}")` : 'none',
-      'background-size': background.isFull ? 'cover' : 'contain',
+      'background-size': 'contain',
       'background-position': 'center',
       'background-repeat': 'no-repeat',
       transform: `translate3d(${this.planePanX}px, ${this.planePanY}px, 0) scale(${this.planeZoom})`
@@ -141,7 +141,7 @@ export class Home2dPage implements OnDestroy {
       const dataUrl = await this.spatialAssetStore.prepareImageFile(file);
       const saved = await this.viewService.setHome2dBackground({
         img: dataUrl,
-        isFull: true,
+        isFull: false,
         name: file.name
       });
       if (!saved) throw new Error('本机存储空间不足，图片未保存');
@@ -173,6 +173,10 @@ export class Home2dPage implements OnDestroy {
 
   getDeviceName(deviceId: string): string {
     return this.dataService.device?.dict?.[deviceId]?.config?.customName || deviceId;
+  }
+
+  getDevice(deviceId: string) {
+    return this.dataService.device?.dict?.[deviceId];
   }
 
   getDeviceIconUrl(deviceId: string): string {
@@ -290,9 +294,7 @@ export class Home2dPage implements OnDestroy {
   openPlacedDevice(deviceId: string) {
     if (this.editUnlocked) {
       this.selectedDeviceId = deviceId;
-      return;
     }
-    this.router.navigate(['/device', deviceId]);
   }
 
   tapSwitch(event: Event, deviceId: string) {

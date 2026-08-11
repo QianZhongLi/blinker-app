@@ -21,6 +21,9 @@ import { AudioService } from 'src/app/core/services/audio.service';
 export class Deviceblock implements OnChanges, OnDestroy {
 
   @Input() public device: BlinkerDevice;
+  @Input() public embedded = false;
+  @Input() public navigationEnabled = true;
+  @Input() public switchEnabled = true;
 
   get switch() {
     return this.deviceService.getDeviceSwitchValue(this.device) === 'on';
@@ -93,11 +96,13 @@ export class Deviceblock implements OnChanges, OnDestroy {
   }
 
   gotoDashboard() {
+    if (!this.navigationEnabled) return;
     this.router.navigate(['device/' + this.device.id])
   }
 
   tapSwitch(e) {
     e.stopPropagation();
+    if (!this.switchEnabled) return;
     if (this.device.config.mode != "mqtt") return;
     let message;
     const current = this.deviceService.getDeviceSwitchValue(this.device) || 'off';

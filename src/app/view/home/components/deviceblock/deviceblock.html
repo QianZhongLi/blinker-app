@@ -1,4 +1,5 @@
-<div class="block" (click)="gotoDashboard()" [ngStyle]="{'opacity': enable ? 1 : 0.5}" [ngClass]="{'on': switch}">
+<div class="block" [class.embedded]="embedded" (click)="gotoDashboard()"
+  [ngStyle]="{'opacity': enable ? 1 : 0.5}" [ngClass]="{'on': switch}">
   <div
     class="status-indicator"
     [class.detailed]="deviceService.shouldShowDetailedDeviceCards()"

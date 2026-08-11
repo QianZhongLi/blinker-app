@@ -155,7 +155,7 @@ export class ViewHomePage {
     if (!background.img) return { 'background-image': 'none' };
     return {
       'background-image': `url("${background.img}")`,
-      'background-size': background.isFull ? 'cover' : '100% auto',
+      'background-size': 'contain',
       'background-position': background.isFull ? 'center' : 'center top',
       'background-repeat': 'no-repeat'
     };

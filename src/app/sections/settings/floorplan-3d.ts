@@ -25,6 +25,12 @@ import {
   SpatialRoom,
   SpatialSelection
 } from 'src/app/core/services/spatial-home.service';
+import {
+  computeSpatialRobustBox,
+  configureSpatialRenderer,
+  configureSpatialScene,
+  convertSpatialGlbMaterials
+} from 'src/app/core/functions/spatial-3d-rendering';
 
 interface PlanPoint {
   x: number;
@@ -420,6 +426,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       this.navCtrl.navigateBack(this.returnUrl || '/home-2d');
       return;
     }
+    if (this.editUnlocked || this.placementMode) this.lockPreviewMode('展示模式已锁定');
     if (this.scene) {
       this.captureHomeBannerPreview();
       try {
@@ -583,19 +590,38 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       this.noticeService.showToast('请先描画墙线或导入 GLB 模型');
       return;
     }
-    this.editUnlocked = !this.editUnlocked;
-    this.modelSettingsOpen = false;
-    this.cameraPathOpen = false;
-    this.stopCameraMotion();
-    if (this.editUnlocked) this.resetModelRotation();
-    if (!this.editUnlocked) {
-      this.setPlacementMode(false);
-      this.setActiveMode('preview');
-      this.statusText = '展示模式已锁定';
+    if (this.editUnlocked) {
+      this.lockPreviewMode('展示模式已锁定');
+      void this.writeStoredDeviceLayout().catch(() => { });
     } else {
+      this.editUnlocked = true;
+      this.modelSettingsOpen = false;
+      this.cameraPathOpen = false;
+      this.stopCameraMotion();
+      this.resetModelRotation();
       this.statusText = '编辑已解锁';
       if (this.activeMode === 'preview') setTimeout(() => this.setPlacementMode(true));
     }
+  }
+
+  private lockPreviewMode(statusText: string) {
+    this.editUnlocked = false;
+    this.modelSettingsOpen = false;
+    this.cameraPathOpen = false;
+    this.pendingPlacementMode = false;
+    this.pendingTopViewMode = false;
+    this.restoredTopViewMode = false;
+    this.stopCameraMotion();
+    this.resetModelRotation();
+    if (this.placementMode) this.setPlacementMode(false);
+    else if (this.topViewMode) this.activatePerspectiveCamera(true);
+    this.placementMode = false;
+    if (this.activeMode !== 'preview') {
+      this.activeMode = 'preview';
+      setTimeout(() => this.buildScene());
+    }
+    this.statusText = statusText;
+    setTimeout(() => this.captureHomeBannerPreview(), 80);
   }
 
   setTraceMode(mode: 'wall' | 'floor' | 'calibrate') {
@@ -1005,14 +1031,12 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
           updatedAt: Date.now()
         });
       }
+      this.lockPreviewMode('已保存到本机');
       await this.writeStoredDeviceLayout();
       try {
         localStorage.setItem('blinker.home3d.enabled', '1');
         localStorage.setItem('blinker.viewMode', '3d');
       } catch (_error) { }
-      this.editUnlocked = false;
-      this.activeMode = 'preview';
-      this.statusText = '已保存到本机';
       this.noticeService.showToast('3D 户型已保存');
       setTimeout(() => {
         if (!this.scene) this.buildScene();
@@ -1830,7 +1854,6 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     try {
       this.scene = new THREE.Scene();
       const glbMode = this.renderImportedGlb;
-      this.scene.background = new THREE.Color(glbMode ? 0xf2f3ee : 0xd7dde2);
       this.modelVisualRoot = new THREE.Group();
       this.modelVisualRoot.name = 'RotatingModelRoot';
       if (!glbMode) {
@@ -1847,29 +1870,13 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
         preserveDrawingBuffer: true
       });
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      this.renderer.outputEncoding = THREE.sRGBEncoding;
+      configureSpatialRenderer(THREE, this.renderer);
       host.appendChild(this.renderer.domElement);
       this.attachDeviceCanvasEvents();
 
       this.bindControls(this.perspectiveCamera);
 
-      // 扫描件纹理吃不动白模光照：GLB 预览拉满环境光并加反向填充，避免大面积死黑
-      this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8e9ba5, glbMode ? 1.3 : 0.86));
-      if (glbMode) {
-        this.scene.add(new THREE.AmbientLight(0xffffff, 0.5));
-      }
-      const keyLight = new THREE.DirectionalLight(0xffffff, glbMode ? 1.0 : 0.78);
-      keyLight.position.set(8, 14, 6);
-      keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(1024, 1024);
-      this.scene.add(keyLight);
-      if (glbMode) {
-        const fillLight = new THREE.DirectionalLight(0xffffff, 0.45);
-        fillLight.position.set(-7, 9, -10);
-        this.scene.add(fillLight);
-      }
+      configureSpatialScene(THREE, this.scene, glbMode);
 
       if (glbMode) {
         this.loadGlbIntoScene();
@@ -2063,34 +2070,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
         this.statusText = 'GLB 没有可用场景';
         return;
       }
-      const meshes: THREE.Mesh[] = [];
-      root.traverse(object => {
-        const mesh = object as THREE.Mesh;
-        if (!(mesh as any).isMesh) return;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        meshes.push(mesh);
-        // 扫描件纹理已烘焙真实光照：转为无光照材质直接显示原色（Polycam 查看器同款效果），
-        // 避免金属度/缺环境贴图导致灯光怎么加都死黑
-        const toUnlit = (material: any) => {
-          if (!material) return material;
-          const basic = new THREE.MeshBasicMaterial({
-            map: material.map || null,
-            color: material.color ? material.color.clone() : new THREE.Color(0xffffff),
-            transparent: !!material.transparent,
-            opacity: typeof material.opacity === 'number' ? material.opacity : 1,
-            alphaTest: material.alphaTest || 0,
-            side: typeof material.side === 'number' ? material.side : THREE.FrontSide,
-            vertexColors: !!material.vertexColors
-          });
-          material.dispose?.();
-          return basic;
-        };
-        mesh.material = Array.isArray(mesh.material)
-          ? mesh.material.map(toUnlit)
-          : toUnlit(mesh.material);
-      });
-      this.glbMeshes = meshes;
+      this.glbMeshes = convertSpatialGlbMaterials(THREE, root) as THREE.Mesh[];
       const modelRoot = new THREE.Group();
       modelRoot.name = 'ImportedGlbCenterRoot';
       modelRoot.add(root);
@@ -2126,37 +2106,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   private computeRobustBox(root: THREE.Object3D): THREE.Box3 {
-    // 顶点采样后按轴取 2%~98% 分位数，离群杂点不参与居中/缩放计算
-    const xs: number[] = [];
-    const ys: number[] = [];
-    const zs: number[] = [];
-    const vertex = new THREE.Vector3();
-    root.updateMatrixWorld(true);
-    root.traverse(object => {
-      const mesh = object as THREE.Mesh;
-      if (!(mesh as any).isMesh) return;
-      const position = (mesh as any).geometry?.getAttribute?.('position');
-      if (!position || !position.count) return;
-      const step = Math.max(1, Math.floor(position.count / 20000));
-      for (let i = 0; i < position.count; i += step) {
-        vertex.set(position.getX(i), position.getY(i), position.getZ(i)).applyMatrix4(mesh.matrixWorld);
-        xs.push(vertex.x);
-        ys.push(vertex.y);
-        zs.push(vertex.z);
-      }
-    });
-    if (xs.length < 3) {
-      return new THREE.Box3().setFromObject(root);
-    }
-    xs.sort((a, b) => a - b);
-    ys.sort((a, b) => a - b);
-    zs.sort((a, b) => a - b);
-    const pick = (sorted: number[], ratio: number) =>
-      sorted[Math.max(0, Math.min(sorted.length - 1, Math.floor(ratio * sorted.length)))];
-    return new THREE.Box3(
-      new THREE.Vector3(pick(xs, 0.02), pick(ys, 0.02), pick(zs, 0.02)),
-      new THREE.Vector3(pick(xs, 0.98), pick(ys, 0.98), pick(zs, 0.98))
-    );
+    return computeSpatialRobustBox(THREE, root) as THREE.Box3;
   }
 
   private addModelGround(span: ModelSpan) {

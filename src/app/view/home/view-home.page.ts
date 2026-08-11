@@ -12,6 +12,12 @@ import { ViewService } from '../../core/services/view.service';
 import { DataService } from 'src/app/core/services/data.service';
 import { GeolocationService } from 'src/app/core/services/geolocation.service';
 import { SpatialHomeService } from 'src/app/core/services/spatial-home.service';
+import {
+  computeSpatialRobustBox,
+  configureSpatialRenderer,
+  configureSpatialScene,
+  convertSpatialGlbMaterials
+} from 'src/app/core/functions/spatial-3d-rendering';
 
 declare var L;
 
@@ -452,7 +458,7 @@ export class ViewHomePage {
     try {
       const stored = await this.readStoredHomeGlb(storageId);
       if (!stored?.buffer || stored.buffer.byteLength < 20) return;
-      const preview = await this.renderStoredGlbPreview(stored.buffer);
+      const preview = await this.renderStoredGlbPreview(stored.buffer, stored.scale);
       if (request !== this.home3dPreviewRequest || !preview) return;
       this.viewService.setHome3dPreview(storageId, preview);
       this.home3dPreview = preview;
@@ -526,12 +532,10 @@ export class ViewHomePage {
       const usePlan = hasPlan && (plan.showTracedModel === true || !storedGlb?.buffer);
       if (!usePlan && (!storedGlb?.buffer || storedGlb.buffer.byteLength < 20)) return;
 
-      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
       pendingRenderer = renderer;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-      renderer.outputEncoding = THREE.sRGBEncoding;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.22;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      configureSpatialRenderer(THREE, renderer);
       renderer.domElement.className = 'space-banner-three-canvas';
       renderer.domElement.style.width = '100%';
       renderer.domElement.style.height = '100%';
@@ -542,15 +546,7 @@ export class ViewHomePage {
 
       const scene = new THREE.Scene();
       pendingScene = scene;
-      scene.background = new THREE.Color(usePlan ? 0xe8edf0 : 0xf7f8f6);
-      scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa6ae, usePlan ? 1.25 : 1.85));
-      scene.add(new THREE.AmbientLight(0xffffff, usePlan ? 0.42 : 0.82));
-      const keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
-      keyLight.position.set(7, 12, 8);
-      scene.add(keyLight);
-      const fillLight = new THREE.DirectionalLight(0xffffff, 0.62);
-      fillLight.position.set(-8, 8, -10);
-      scene.add(fillLight);
+      configureSpatialScene(THREE, scene, !usePlan);
 
       let root: any;
       if (usePlan) {
@@ -560,10 +556,13 @@ export class ViewHomePage {
         const gltf: any = await new Promise((resolve, reject) => {
           loader.parse(storedGlb.buffer.slice(0), '', resolve, reject);
         });
-        root = gltf?.scene || gltf?.scenes?.[0];
-        if (root) {
+        const importedRoot = gltf?.scene || gltf?.scenes?.[0];
+        if (importedRoot) {
+          convertSpatialGlbMaterials(THREE, importedRoot);
+          root = new THREE.Group();
+          root.add(importedRoot);
           root.updateMatrixWorld(true);
-          const rawSize = new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3());
+          const rawSize = computeSpatialRobustBox(THREE, root).getSize(new THREE.Vector3());
           const rawMax = Math.max(rawSize.x, rawSize.y, rawSize.z);
           if (Number.isFinite(rawMax) && rawMax > 0 && (rawMax < 4 || rawMax > 30)) {
             root.scale.multiplyScalar(12 / rawMax);
@@ -574,14 +573,18 @@ export class ViewHomePage {
       if (!root || request !== this.home3dInteractiveRequest) return;
       scene.add(root);
       root.updateMatrixWorld(true);
-      let bounds = new THREE.Box3().setFromObject(root);
+      let bounds = usePlan
+        ? new THREE.Box3().setFromObject(root)
+        : computeSpatialRobustBox(THREE, root);
       if (bounds.isEmpty()) return;
       const center = bounds.getCenter(new THREE.Vector3());
       root.position.x -= center.x;
       root.position.y -= bounds.min.y;
       root.position.z -= center.z;
       root.updateMatrixWorld(true);
-      bounds = new THREE.Box3().setFromObject(root);
+      bounds = usePlan
+        ? new THREE.Box3().setFromObject(root)
+        : computeSpatialRobustBox(THREE, root);
       const size = bounds.getSize(new THREE.Vector3());
       const radius = Math.max(size.x, size.z, size.y * 0.8, 0.5);
 
@@ -591,6 +594,7 @@ export class ViewHomePage {
       );
       ground.rotation.x = -Math.PI / 2;
       ground.position.y = -0.03;
+      ground.receiveShadow = true;
       scene.add(ground);
 
       const cameraView = storedLayout?.cameraView;
@@ -765,15 +769,25 @@ export class ViewHomePage {
     this.home3dCamera = null;
   }
 
-  private async renderStoredGlbPreview(buffer: ArrayBuffer): Promise<string> {
+  private async renderStoredGlbPreview(buffer: ArrayBuffer, storedScale = 1): Promise<string> {
     const THREE = await import('three');
     const loaderModule = await import('three/examples/jsm/loaders/GLTFLoader');
     const loader = new loaderModule.GLTFLoader();
     const gltf: any = await new Promise((resolve, reject) => {
       loader.parse(buffer.slice(0), '', resolve, reject);
     });
-    const root = gltf?.scene || gltf?.scenes?.[0];
-    if (!root) return '';
+    const importedRoot = gltf?.scene || gltf?.scenes?.[0];
+    if (!importedRoot) return '';
+    convertSpatialGlbMaterials(THREE, importedRoot);
+    const root = new THREE.Group();
+    root.add(importedRoot);
+    root.updateMatrixWorld(true);
+    const rawSize = computeSpatialRobustBox(THREE, root).getSize(new THREE.Vector3());
+    const rawMax = Math.max(rawSize.x, rawSize.y, rawSize.z);
+    if (Number.isFinite(rawMax) && rawMax > 0 && (rawMax < 4 || rawMax > 30)) {
+      root.scale.multiplyScalar(12 / rawMax);
+    }
+    root.scale.multiplyScalar(Math.max(0.25, Math.min(3, Number(storedScale) || 1)));
 
     const canvas = document.createElement('canvas');
     canvas.width = 720;
@@ -781,18 +795,14 @@ export class ViewHomePage {
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
     renderer.setSize(canvas.width, canvas.height, false);
     renderer.setPixelRatio(1);
-    renderer.outputEncoding = THREE.sRGBEncoding;
+    configureSpatialRenderer(THREE, renderer);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xf0f3f5);
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x87939c, 1.35));
-    const light = new THREE.DirectionalLight(0xffffff, 0.9);
-    light.position.set(7, 11, 8);
-    scene.add(light);
+    configureSpatialScene(THREE, scene, true);
     scene.add(root);
 
     root.updateMatrixWorld(true);
-    let bounds = new THREE.Box3().setFromObject(root);
+    let bounds = computeSpatialRobustBox(THREE, root);
     if (bounds.isEmpty()) {
       renderer.dispose();
       renderer.forceContextLoss();
@@ -801,9 +811,17 @@ export class ViewHomePage {
     const center = bounds.getCenter(new THREE.Vector3());
     root.position.sub(new THREE.Vector3(center.x, bounds.min.y, center.z));
     root.updateMatrixWorld(true);
-    bounds = new THREE.Box3().setFromObject(root);
+    bounds = computeSpatialRobustBox(THREE, root);
     const size = bounds.getSize(new THREE.Vector3());
     const radius = Math.max(size.x, size.z, size.y * 0.8, 0.1);
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(Math.max(10, radius * 2.2), Math.max(10, radius * 2.2)),
+      new THREE.MeshStandardMaterial({ color: 0xe7ecef, roughness: 1 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.03;
+    ground.receiveShadow = true;
+    scene.add(ground);
     const camera = new THREE.PerspectiveCamera(34, canvas.width / canvas.height, 0.01, Math.max(500, radius * 30));
     const target = new THREE.Vector3(0, Math.max(0.05, size.y * 0.32), 0);
     camera.position.set(radius * 0.95, radius * 1.15, radius * 1.2);

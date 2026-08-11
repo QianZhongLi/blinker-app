@@ -23,19 +23,19 @@
   <div class="map-shell">
     <section class="map-config-band" aria-label="高德地图配置">
       <label>
-        <span>API Key</span>
-        <input type="text" [(ngModel)]="amapKey" autocomplete="off" spellcheck="false"
+        <span>API 地址</span>
+        <input type="url" [(ngModel)]="amapApiUrl" autocomplete="url" spellcheck="false"
           (change)="saveMapConfig()">
       </label>
       <label>
-        <span>安全密钥</span>
-        <input [type]="securityKeyVisible ? 'text' : 'password'" [(ngModel)]="amapSecurityKey"
+        <span>API Key</span>
+        <input [type]="apiKeyVisible ? 'text' : 'password'" [(ngModel)]="amapKey"
           autocomplete="new-password" spellcheck="false" (change)="saveMapConfig()">
       </label>
-      <button type="button" class="key-view-button" [title]="securityKeyVisible ? '隐藏安全密钥' : '查看安全密钥'"
-        (click)="toggleSecurityKey()">
-        <i class="fal" [class.fa-eye]="!securityKeyVisible" [class.fa-eye-slash]="securityKeyVisible"></i>
-        <span>{{ securityKeyVisible ? '隐藏' : '查看' }}</span>
+      <button type="button" class="key-view-button" [title]="apiKeyVisible ? '隐藏 API Key' : '查看 API Key'"
+        (click)="toggleApiKey()">
+        <i class="fal" [class.fa-eye]="!apiKeyVisible" [class.fa-eye-slash]="apiKeyVisible"></i>
+        <span>{{ apiKeyVisible ? '隐藏' : '查看' }}</span>
       </button>
     </section>
     <div class="mapbox">

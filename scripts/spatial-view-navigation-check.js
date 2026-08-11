@@ -31,12 +31,14 @@ assert(homeTs.includes("return '平面';"), '2D banner is not named 平面');
 assert(homeTs.includes("this.router.navigate(['/home-2d'])"), '2D banner does not open the full-screen plane view');
 
 assert(gisHtml.includes('(click)="back()"'), 'map page has no explicit home back action');
+assert(gisHtml.includes('[(ngModel)]="amapApiUrl"'), 'map API address input is missing');
 assert(gisHtml.includes('[(ngModel)]="amapKey"'), 'map API Key input is missing');
-assert(gisHtml.includes("securityKeyVisible ? 'text' : 'password'"), 'map security key is not masked by default');
+assert(gisHtml.includes("apiKeyVisible ? 'text' : 'password'"), 'map API Key is not masked by default');
 for (const option of ['dragging: true', 'scrollWheelZoom: true', 'touchZoom: true']) {
   assert(gisTs.includes(option), `map interaction option is missing: ${option}`);
 }
 assert(geolocation.includes("'blinker.map.amapConfig'"), 'local map configuration persistence is missing');
+assert(geolocation.includes('script.src = this.amapApiUrl'), 'configured map API address is not used by the loader');
 
 assert(directives.includes('HorizontalScrollDirective'), 'shared horizontal scroll directive is not exported');
 for (const relativePath of [

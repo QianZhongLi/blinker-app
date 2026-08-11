@@ -12,7 +12,8 @@ declare var AMap: any;
 })
 export class GeolocationService {
 
-  // 高德 Web 端 Key（JSAPI 2.0）
+  private readonly defaultAmapApiUrl = environment.amapApiUrl || 'https://webapi.amap.com/loader.js';
+  amapApiUrl = this.defaultAmapApiUrl;
   amapKey = environment.amapKey || ''
   amapSecurityKey = environment.amapSecurityKey || ''
 
@@ -50,25 +51,32 @@ export class GeolocationService {
 
   getAmapConfig() {
     return {
-      apiKey: this.amapKey,
-      securityKey: this.amapSecurityKey
+      apiUrl: this.amapApiUrl,
+      apiKey: this.amapKey
     };
   }
 
-  setAmapConfig(apiKey: string, securityKey: string): boolean {
+  setAmapConfig(apiUrl: string, apiKey: string): boolean {
+    const nextApiUrl = this.normalizeAmapApiUrl(apiUrl);
     const nextApiKey = String(apiKey || '').trim();
-    const nextSecurityKey = String(securityKey || '').trim();
-    if (nextApiKey === this.amapKey && nextSecurityKey === this.amapSecurityKey) return false;
+    if (!nextApiUrl) return false;
+    if (nextApiUrl === this.amapApiUrl && nextApiKey === this.amapKey) return false;
+    this.amapApiUrl = nextApiUrl;
     this.amapKey = nextApiKey;
-    this.amapSecurityKey = nextSecurityKey;
     this.amapReady = null;
     try {
       localStorage.setItem(this.amapConfigStorageKey, JSON.stringify({
+        apiUrl: nextApiUrl,
         apiKey: nextApiKey,
-        securityKey: nextSecurityKey
+        securityKey: this.amapSecurityKey
       }));
     } catch (_error) { }
     return true;
+  }
+
+  private normalizeAmapApiUrl(apiUrl: string): string {
+    const candidate = String(apiUrl || '').trim() || this.defaultAmapApiUrl;
+    return /^https?:\/\/\S+$/i.test(candidate) ? candidate : '';
   }
 
   private restoreAmapConfig() {
@@ -76,6 +84,9 @@ export class GeolocationService {
       const raw = localStorage.getItem(this.amapConfigStorageKey);
       if (!raw) return;
       const parsed = JSON.parse(raw);
+      if (typeof parsed?.apiUrl === 'string') {
+        this.amapApiUrl = this.normalizeAmapApiUrl(parsed.apiUrl) || this.defaultAmapApiUrl;
+      }
       if (typeof parsed?.apiKey === 'string') this.amapKey = parsed.apiKey.trim();
       if (typeof parsed?.securityKey === 'string') this.amapSecurityKey = parsed.securityKey.trim();
     } catch (_error) { }
@@ -91,6 +102,11 @@ export class GeolocationService {
 
     this.amapReady = new Promise((resolve, reject) => {
       const win = window as any;
+
+      if (!this.amapApiUrl) {
+        reject('高德 API 地址未配置');
+        return;
+      }
 
       if (!this.amapKey) {
         reject('高德 Key 未配置');
@@ -140,7 +156,7 @@ export class GeolocationService {
 
       const script = document.createElement('script');
       script.type = 'text/javascript';
-      script.src = 'https://webapi.amap.com/loader.js';
+      script.src = this.amapApiUrl;
       script.onload = () => loadByLoader();
       script.onerror = () => reject('高德 Loader 脚本加载失败');
       document.head.appendChild(script);

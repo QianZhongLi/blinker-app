@@ -12,6 +12,8 @@ export const environment = {
   devAuthBypass: true,
   // 是否在设备列表中显示压测产生的 load-xxx 设备
   showLoadTestDevices: false,
+  // 高德 Web API Loader 地址（可在地图页本地覆盖）
+  amapApiUrl: 'https://webapi.amap.com/loader.js',
   // 高德地图 Key（用于 Web 端 JSAPI 定位与逆地理编码）
   amapKey: '909a829e6f5c16791c929e8872b995c0',
   // 高德地图安全密钥（JSAPI 2.0 必填）

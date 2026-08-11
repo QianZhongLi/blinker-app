@@ -121,7 +121,7 @@ This also syncs `www` to the outer `dist` served by `http://localhost:8080`.
 
 - Home view modes are ordered `normal`, `2d`, `3d`, `gis`, shown as 常规、2D、3D、地图. Never migrate a stored `2d` preference to `3d`; the 2D banner opens `/home-2d`, whose user-facing title is 平面.
 - Selecting 2D in settings opens the existing local background picker before changing modes. Blank, imported, preset, and remote backgrounds remain local APP concerns and must not be folded into the 3D floor-plan store.
-- Full-screen GIS returns directly to `/view/home`. Its map is draggable and zoomable. AMap API Key is visible by default; the security key stays password-masked until the user presses 查看. Overrides are stored only in `blinker.map.amapConfig` in localStorage.
+- Full-screen GIS returns directly to `/view/home`. Its map is draggable and zoomable. The API address is visible; the API Key stays password-masked until the user presses 查看. The legacy AMap security key remains internal for JSAPI compatibility. Overrides are stored only in `blinker.map.amapConfig` in localStorage.
 - Apply `horizontalScroll` to horizontal choice/card strips that need desktop parity. It maps the mouse wheel to horizontal movement and supports mouse drag while preserving native touch scrolling. Keep data tables and text-selection surfaces out of this directive; Layouter widget style strips with existing custom wheel/drag handlers should keep their dedicated handlers.
 
 Avoid unnecessary elevated permission prompts. Use workspace-local commands and existing scripts first.

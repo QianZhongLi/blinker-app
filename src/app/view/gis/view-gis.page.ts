@@ -42,9 +42,9 @@ export class ViewGisPage {
   }
 
   selectedDevice;
+  amapApiUrl = '';
   amapKey = '';
-  amapSecurityKey = '';
-  securityKeyVisible = false;
+  apiKeyVisible = false;
 
   @ViewChild('mapView', { read: ElementRef, static: true }) mapView: ElementRef
 
@@ -58,20 +58,24 @@ export class ViewGisPage {
     private navCtrl: NavController
   ) {
     const config = this.geolocationService.getAmapConfig();
+    this.amapApiUrl = config.apiUrl;
     this.amapKey = config.apiKey;
-    this.amapSecurityKey = config.securityKey;
   }
 
   back() {
     this.navCtrl.navigateBack('/view/home');
   }
 
-  toggleSecurityKey() {
-    this.securityKeyVisible = !this.securityKeyVisible;
+  toggleApiKey() {
+    this.apiKeyVisible = !this.apiKeyVisible;
   }
 
   saveMapConfig() {
-    if (this.geolocationService.setAmapConfig(this.amapKey, this.amapSecurityKey)) {
+    if (!/^https?:\/\/\S+$/i.test(String(this.amapApiUrl || '').trim())) {
+      this.noticeService.showToast('请输入完整的 http/https API 地址');
+      return;
+    }
+    if (this.geolocationService.setAmapConfig(this.amapApiUrl, this.amapKey)) {
       this.noticeService.showToast('地图配置已保存到本机');
     }
   }

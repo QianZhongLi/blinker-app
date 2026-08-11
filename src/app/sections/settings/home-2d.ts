@@ -31,14 +31,24 @@ interface StoredPlaneDeviceLayout {
 })
 export class Home2dPage implements OnDestroy {
   @ViewChild('planeCanvas', { read: ElementRef }) planeCanvas: ElementRef<HTMLDivElement>;
+  @ViewChild('planeViewport', { read: ElementRef }) planeViewport: ElementRef<HTMLDivElement>;
 
   editUnlocked = false;
   selectedDeviceId = '';
+  planeZoom = 1;
+  planePanX = 0;
+  planePanY = 0;
   private placements: { [deviceId: string]: PlaneDevicePlacement } = {};
   private dataSubscription: any;
   private deviceSubscriptions: any[] = [];
   private switchPending = new Map<string, { target: 'on' | 'off'; expiresAt: number }>();
   private dragCleanup: (() => void) | null = null;
+  private planePointers = new Map<number, { x: number; y: number }>();
+  private gestureStartPan = { x: 0, y: 0 };
+  private gestureStartPoint = { x: 0, y: 0 };
+  private pinchStartDistance = 0;
+  private pinchStartZoom = 1;
+  private pinchAnchor = { x: 0, y: 0 };
 
   constructor(
     public viewService: ViewService,
@@ -74,15 +84,19 @@ export class Home2dPage implements OnDestroy {
     void this.persistLayout();
   }
 
-  get backgroundStyle() {
+  get planeViewportStyle() {
     const background = this.viewService.getHome2dBackground();
-    if (!background.img) return { 'background-image': 'none' };
     return {
-      'background-image': `url("${background.img}")`,
+      'background-image': background.img ? `url("${background.img}")` : 'none',
       'background-size': background.isFull ? 'cover' : 'contain',
       'background-position': 'center',
-      'background-repeat': 'no-repeat'
+      'background-repeat': 'no-repeat',
+      transform: `translate3d(${this.planePanX}px, ${this.planePanY}px, 0) scale(${this.planeZoom})`
     };
+  }
+
+  get planeZoomPercent(): number {
+    return Math.round(this.planeZoom * 100);
   }
 
   get placedDeviceIds(): string[] {
@@ -186,6 +200,83 @@ export class Home2dPage implements OnDestroy {
     return device?.config?.mode === 'ble'
       ? this.deviceService.islocalDevice(device)
       : this.deviceService.isDeviceAvailable(device);
+  }
+
+  getDeviceStatusText(deviceId: string): string {
+    return this.deviceService.getDeviceStatusShortText(this.dataService.device?.dict?.[deviceId]);
+  }
+
+  getDeviceStatusTone(deviceId: string): string {
+    return this.deviceService.getDeviceStatusTone(this.dataService.device?.dict?.[deviceId]);
+  }
+
+  onPlaneWheel(event: WheelEvent) {
+    event.preventDefault();
+    const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+    this.setPlaneZoom(this.planeZoom * factor, event.clientX, event.clientY);
+  }
+
+  onPlanePointerDown(event: PointerEvent) {
+    const target = event.target as HTMLElement;
+    if (target?.closest?.('.plane-device-card, .plane-zoom-controls')) return;
+    event.preventDefault();
+    this.planePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    this.planeCanvas?.nativeElement?.setPointerCapture?.(event.pointerId);
+    if (this.planePointers.size >= 2) {
+      this.beginPinchGesture();
+      return;
+    }
+    this.gestureStartPoint = { x: event.clientX, y: event.clientY };
+    this.gestureStartPan = { x: this.planePanX, y: this.planePanY };
+  }
+
+  onPlanePointerMove(event: PointerEvent) {
+    if (!this.planePointers.has(event.pointerId)) return;
+    event.preventDefault();
+    this.planePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const points = Array.from(this.planePointers.values());
+    if (points.length >= 2) {
+      const first = points[0];
+      const second = points[1];
+      const distance = Math.max(1, Math.hypot(second.x - first.x, second.y - first.y));
+      const midpoint = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
+      const zoom = this.clampPlaneZoom(this.pinchStartZoom * distance / Math.max(1, this.pinchStartDistance));
+      const rect = this.planeCanvas?.nativeElement?.getBoundingClientRect();
+      if (rect) {
+        const centerX = rect.left + rect.width / 2;
+        const centerY = rect.top + rect.height / 2;
+        this.planeZoom = zoom;
+        this.planePanX = midpoint.x - centerX - zoom * this.pinchAnchor.x;
+        this.planePanY = midpoint.y - centerY - zoom * this.pinchAnchor.y;
+        this.clampPlanePan();
+      }
+      return;
+    }
+    if (this.planeZoom <= 1) return;
+    this.planePanX = this.gestureStartPan.x + event.clientX - this.gestureStartPoint.x;
+    this.planePanY = this.gestureStartPan.y + event.clientY - this.gestureStartPoint.y;
+    this.clampPlanePan();
+  }
+
+  onPlanePointerUp(event: PointerEvent) {
+    if (!this.planePointers.has(event.pointerId)) return;
+    this.planePointers.delete(event.pointerId);
+    try { this.planeCanvas?.nativeElement?.releasePointerCapture?.(event.pointerId); } catch (_error) { }
+    const remaining = Array.from(this.planePointers.values());
+    if (remaining.length >= 2) {
+      this.beginPinchGesture();
+    } else if (remaining.length === 1) {
+      this.gestureStartPoint = { ...remaining[0] };
+      this.gestureStartPan = { x: this.planePanX, y: this.planePanY };
+    } else {
+      this.pinchStartDistance = 0;
+    }
+  }
+
+  resetPlaneZoom() {
+    this.planeZoom = 1;
+    this.planePanX = 0;
+    this.planePanY = 0;
   }
 
   isSwitchWaiting(deviceId: string): boolean {
@@ -335,7 +426,7 @@ export class Home2dPage implements OnDestroy {
   }
 
   private toPlanePercent(clientX: number, clientY: number): { x: number; y: number } | null {
-    const rect = this.planeCanvas?.nativeElement?.getBoundingClientRect();
+    const rect = this.planeViewport?.nativeElement?.getBoundingClientRect();
     if (!rect || clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
     return {
       x: Math.max(4, Math.min(96, (clientX - rect.left) / Math.max(1, rect.width) * 100)),
@@ -349,6 +440,56 @@ export class Home2dPage implements OnDestroy {
     this.spatialHomeService.assignDevice(deviceId);
     this.selectedDeviceId = deviceId;
     void this.persistLayout();
+  }
+
+  private setPlaneZoom(value: number, anchorClientX?: number, anchorClientY?: number) {
+    const nextZoom = this.clampPlaneZoom(value);
+    const rect = this.planeCanvas?.nativeElement?.getBoundingClientRect();
+    if (rect && Number.isFinite(anchorClientX) && Number.isFinite(anchorClientY)) {
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      const localX = (Number(anchorClientX) - centerX - this.planePanX) / this.planeZoom;
+      const localY = (Number(anchorClientY) - centerY - this.planePanY) / this.planeZoom;
+      this.planePanX = Number(anchorClientX) - centerX - nextZoom * localX;
+      this.planePanY = Number(anchorClientY) - centerY - nextZoom * localY;
+    }
+    this.planeZoom = nextZoom;
+    this.clampPlanePan();
+  }
+
+  private beginPinchGesture() {
+    const points = Array.from(this.planePointers.values());
+    if (points.length < 2) return;
+    const first = points[0];
+    const second = points[1];
+    const midpoint = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
+    const rect = this.planeCanvas?.nativeElement?.getBoundingClientRect();
+    if (!rect) return;
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    this.pinchStartDistance = Math.max(1, Math.hypot(second.x - first.x, second.y - first.y));
+    this.pinchStartZoom = this.planeZoom;
+    this.pinchAnchor = {
+      x: (midpoint.x - centerX - this.planePanX) / this.planeZoom,
+      y: (midpoint.y - centerY - this.planePanY) / this.planeZoom
+    };
+  }
+
+  private clampPlaneZoom(value: number): number {
+    return Math.max(0.5, Math.min(4, Math.round(Number(value) * 100) / 100 || 1));
+  }
+
+  private clampPlanePan() {
+    const rect = this.planeCanvas?.nativeElement?.getBoundingClientRect();
+    if (!rect || this.planeZoom <= 1) {
+      this.planePanX = 0;
+      this.planePanY = 0;
+      return;
+    }
+    const maxX = rect.width * (this.planeZoom - 1) / 2;
+    const maxY = rect.height * (this.planeZoom - 1) / 2;
+    this.planePanX = Math.max(-maxX, Math.min(maxX, this.planePanX));
+    this.planePanY = Math.max(-maxY, Math.min(maxY, this.planePanY));
   }
 
   private get layoutStorageId(): string {

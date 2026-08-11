@@ -51,6 +51,17 @@ ion-content {
   flex: 1;
   overflow: hidden;
   background-color: #eef1f4;
+  touch-action: none;
+  user-select: none;
+}
+
+.plane-viewport {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  transform-origin: center;
+  will-change: transform;
 }
 
 .plane-device-card {
@@ -110,6 +121,29 @@ ion-content {
   text-overflow: ellipsis;
 }
 
+.plane-device-status {
+  max-width: 66px;
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  overflow: hidden;
+  color: #6b7780;
+  font-size: 10px;
+  line-height: 14px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.plane-device-status.green { color: #20ad61; }
+.plane-device-status.yellow { color: #d89400; }
+.plane-device-status.orange { color: #ee8a19; }
+.plane-device-status.red { color: #e95757; }
+.plane-device-status.blue { color: #389bee; }
+
+.plane-device-card.on .plane-device-status {
+  color: rgba(255, 255, 255, 0.94);
+}
+
 .plane-device-switch {
   width: 34px;
   height: 34px;
@@ -135,6 +169,30 @@ ion-content {
 
 @keyframes plane-switch-wait {
   to { transform: rotate(360deg); }
+}
+
+.plane-zoom-controls {
+  min-width: 64px;
+  height: 34px;
+  padding: 0 9px;
+  position: absolute;
+  right: 9px;
+  top: 9px;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid rgba(190, 203, 212, 0.9);
+  border-radius: 6px;
+  color: #497083;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 2px 8px rgba(30, 66, 91, 0.14);
+  font-size: 11px;
+}
+
+.plane-zoom-controls i {
+  color: #389bee;
 }
 
 .plane-selection-tools {
@@ -272,5 +330,11 @@ ion-content {
     height: 31px;
     right: 7px;
     bottom: 7px;
+  }
+
+  .plane-device-status {
+    top: 7px;
+    right: 7px;
+    font-size: 9px;
   }
 }

@@ -1647,7 +1647,20 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
 
   async savePlaneCapture() {
     if (!this.planeCaptureMode || !this.renderer || !this.scene || !this.camera) return;
+    const previousBackground = this.scene.background;
+    const previousClearColor = this.renderer.getClearColor(new THREE.Color()).clone();
+    const previousClearAlpha = this.renderer.getClearAlpha();
+    const auxiliaryObjects: Array<{ object: THREE.Object3D; visible: boolean }> = [];
+    let captureSaved = false;
     try {
+      this.scene.traverse(object => {
+        if (object.userData?.captureAuxiliary) {
+          auxiliaryObjects.push({ object, visible: object.visible });
+          object.visible = false;
+        }
+      });
+      this.scene.background = null;
+      this.renderer.setClearColor(0x000000, 0);
       this.renderer.render(this.scene, this.camera);
       const source = this.renderer.domElement;
       if (!source.width || !source.height) throw new Error('3D 画面尚未完成');
@@ -1658,24 +1671,29 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       canvas.height = Math.max(1, Math.round(source.height * scale));
       const context = canvas.getContext('2d');
       if (!context) throw new Error('当前设备无法截取 3D 画面');
-      context.fillStyle = '#eef1f3';
-      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.clearRect(0, 0, canvas.width, canvas.height);
       context.drawImage(source, 0, 0, canvas.width, canvas.height);
       const now = new Date();
       const pad = (value: number) => String(value).padStart(2, '0');
-      const name = `3D俯视图-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.jpg`;
+      const name = `3D俯视图-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.png`;
       const saved = await this.viewService.setHome2dBackground({
-        img: canvas.toDataURL('image/jpeg', 0.86),
+        img: canvas.toDataURL('image/png'),
         isFull: false,
         name
       });
       if (!saved) throw new Error('本机存储空间不足');
       this.viewService.setViewMode('2d', false);
       this.noticeService.showToast('俯视图已保存到平面视图');
-      this.navCtrl.navigateBack(this.returnUrl || '/home-2d');
+      captureSaved = true;
     } catch (error) {
       this.noticeService.showToast(error instanceof Error ? error.message : '俯视图截取失败');
+    } finally {
+      auxiliaryObjects.forEach(item => item.object.visible = item.visible);
+      this.scene.background = previousBackground;
+      this.renderer.setClearColor(previousClearColor, previousClearAlpha);
+      this.renderer.render(this.scene, this.camera);
     }
+    if (captureSaved) this.navCtrl.navigateBack(this.returnUrl || '/home-2d');
   }
 
   onCalibrationMetersInput(event: Event) {
@@ -1823,6 +1841,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       this.perspectiveCamera = new THREE.PerspectiveCamera(36, 1, 0.01, 500);
       this.camera = this.perspectiveCamera;
       this.renderer = new THREE.WebGLRenderer({
+        alpha: true,
         antialias: true,
         powerPreference: 'high-performance',
         preserveDrawingBuffer: true
@@ -1949,10 +1968,12 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(bounds.centerX, -0.03, bounds.centerZ);
     ground.receiveShadow = true;
+    ground.userData.captureAuxiliary = true;
     this.scene.add(ground);
 
     const grid = new THREE.GridHelper(size, Math.min(40, size * 2), 0xaebbc4, 0xcbd4da);
     grid.position.set(bounds.centerX, -0.01, bounds.centerZ);
+    grid.userData.captureAuxiliary = true;
     this.scene.add(grid);
   }
 
@@ -2149,11 +2170,13 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(span.centerX, -0.03, span.centerZ);
     ground.receiveShadow = true;
+    ground.userData.captureAuxiliary = true;
     this.scene.add(ground);
     this.glbGroundObjects.push(ground);
 
     const grid = new THREE.GridHelper(size, Math.min(40, size * 2), 0xaebbc4, 0xcbd4da);
     grid.position.set(span.centerX, -0.01, span.centerZ);
+    grid.userData.captureAuxiliary = true;
     this.scene.add(grid);
     this.glbGroundObjects.push(grid);
   }

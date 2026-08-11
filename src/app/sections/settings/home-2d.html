@@ -22,20 +22,33 @@
 
 <ion-content fullscreen scrollY="false">
   <div class="plane-shell" [class.editing]="editUnlocked">
-    <div #planeCanvas class="home-2d-canvas" [ngStyle]="backgroundStyle"
+    <div #planeCanvas class="home-2d-canvas"
+      (wheel)="onPlaneWheel($event)"
+      (pointerdown)="onPlanePointerDown($event)"
+      (pointermove)="onPlanePointerMove($event)"
+      (pointerup)="onPlanePointerUp($event)"
+      (pointercancel)="onPlanePointerUp($event)"
       (dragover)="allowDrop($event)" (drop)="dropDevice($event)">
-      <article class="plane-device-card" *ngFor="let deviceId of placedDeviceIds"
-        [class.on]="isDeviceOn(deviceId)" [class.offline]="!isDeviceAvailable(deviceId)"
-        [class.selected]="selectedDeviceId===deviceId" [ngStyle]="getPlacementStyle(deviceId)"
-        (click)="openPlacedDevice(deviceId)" (pointerdown)="beginPlacedDrag($event,deviceId)">
-        <img [src]="getDeviceIconUrl(deviceId)" alt="">
-        <span class="plane-device-name">{{ getDeviceName(deviceId) }}</span>
-        <button type="button" class="plane-device-switch" *ngIf="hasDeviceSwitch(deviceId)"
-          [class.waiting]="isSwitchWaiting(deviceId)" title="设备总开关"
-          (pointerdown)="$event.stopPropagation()" (click)="tapSwitch($event,deviceId)">
-          <i class="fal fa-power-off"></i>
-        </button>
-      </article>
+      <div #planeViewport class="plane-viewport" [ngStyle]="planeViewportStyle">
+        <article class="plane-device-card" *ngFor="let deviceId of placedDeviceIds"
+          [class.on]="isDeviceOn(deviceId)" [class.offline]="!isDeviceAvailable(deviceId)"
+          [class.selected]="selectedDeviceId===deviceId" [ngStyle]="getPlacementStyle(deviceId)"
+          (click)="openPlacedDevice(deviceId)" (pointerdown)="beginPlacedDrag($event,deviceId)">
+          <img [src]="getDeviceIconUrl(deviceId)" alt="">
+          <span class="plane-device-status" [ngClass]="getDeviceStatusTone(deviceId)">
+            {{ getDeviceStatusText(deviceId) }}
+          </span>
+          <span class="plane-device-name">{{ getDeviceName(deviceId) }}</span>
+          <button type="button" class="plane-device-switch" *ngIf="hasDeviceSwitch(deviceId)"
+            [class.waiting]="isSwitchWaiting(deviceId)" title="设备总开关"
+            (pointerdown)="$event.stopPropagation()" (click)="tapSwitch($event,deviceId)">
+            <i class="fal fa-power-off"></i>
+          </button>
+        </article>
+      </div>
+      <button type="button" class="plane-zoom-controls" title="恢复 100%" (click)="resetPlaneZoom()">
+        <i class="fal fa-search"></i><span>{{ planeZoomPercent }}%</span>
+      </button>
     </div>
 
     <section class="plane-selection-tools" *ngIf="editUnlocked && selectedPlacement">

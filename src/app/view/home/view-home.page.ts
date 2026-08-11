@@ -156,6 +156,7 @@ export class ViewHomePage {
   }
 
   ngOnInit() {
+    void this.viewService.restoreHome2dBackground().then(() => this.cd.detectChanges());
     this.userDataLoader = this.dataService.userDataLoader.subscribe(state => {
       if (state) {
         this.loaded = true;

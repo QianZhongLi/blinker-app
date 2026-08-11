@@ -1,22 +1,11 @@
-<ion-header whitebg>
-  <ion-toolbar overlayPadding>
+<ion-header>
+  <ion-toolbar class="spatial-toolbar" overlayPadding>
     <ion-buttons slot="start">
-      <ion-button title="返回主页" aria-label="返回主页" (click)="back()">
+      <ion-button class="header-icon" title="返回主页" aria-label="返回主页" (click)="back()">
         <i class="fal fa-angle-left"></i>
       </ion-button>
     </ion-buttons>
-    <ion-title class="app-connection-title">
-      <span>BlinkerAPP</span>
-      <small>{{ appMqttStatusText }}</small>
-    </ion-title>
-    <ion-buttons slot="end">
-      <ion-button [routerLink]="[ '/adddevice']" title="添加设备">
-        <i class="iconfont icon-add-circle"></i>
-      </ion-button>
-      <ion-button [routerLink]="[ '/settings']" title="APP 设置">
-        <i class="iconfont icon-more"></i>
-      </ion-button>
-    </ion-buttons>
+    <ion-title>地图</ion-title>
   </ion-toolbar>
 </ion-header>
 <ion-content fullscreen scrollY=false>

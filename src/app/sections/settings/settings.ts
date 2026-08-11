@@ -108,9 +108,10 @@ export class SettingsPage implements OnInit {
   }
 
   get home2dSourceLabel() {
-    const source = this.viewService.getHome2dBackground().img;
+    const background = this.viewService.getHome2dBackground();
+    const source = background.img;
     if (!source) return '空白';
-    if (/^data:image\//i.test(source)) return '本机导入图片';
+    if (background.name) return background.name;
     if (/^https?:\/\//i.test(source)) {
       try {
         return decodeURIComponent(new URL(source).pathname.split('/').pop() || source);
@@ -133,7 +134,7 @@ export class SettingsPage implements OnInit {
       await modal.present();
       const result = await modal.onDidDismiss();
       if (!result.data?.background) return;
-      if (!this.viewService.setHome2dBackground(result.data.background)) {
+      if (!await this.viewService.setHome2dBackground(result.data.background)) {
         this.noticeService.showToast('本地存储空间不足，背景未保存');
         return;
       }

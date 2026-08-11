@@ -5,6 +5,7 @@ import { AppMinimize } from '@ionic-native/app-minimize/ngx';
 import { PlatformLocation } from '@angular/common';
 import { NavigationEnd, NavigationStart, Router } from '@angular/router';
 import { BehaviorSubject, Subject } from 'rxjs';
+import { SpatialAssetStoreService } from './spatial-asset-store.service';
 
 declare var window;
 declare var StatusBar;
@@ -13,12 +14,16 @@ export type HomeViewMode = 'home' | 'gis' | '2d' | '3d';
 export interface Home2dBackgroundConfig {
   img: string;
   isFull: boolean;
+  name?: string;
+  updatedAt?: number;
 }
 
 @Injectable({
   providedIn: 'root'
 })
 export class ViewService {
+  private readonly home2dBackgroundKey = 'blinker.home2d.background';
+  private readonly home2dBackgroundBackupId = 'home-main-2d-background';
   viewMode = this.readViewMode();
   spaceBannerHeight = this.readSpaceBannerHeight();
   swipeEnable = true;
@@ -44,7 +49,8 @@ export class ViewService {
     private appMinimize: AppMinimize,
     private router: Router,
     private modalCtrl: ModalController,
-    private ngzone: NgZone
+    private ngzone: NgZone,
+    private spatialAssetStore: SpatialAssetStoreService
   ) { }
 
   async init() {
@@ -202,26 +208,89 @@ export class ViewService {
 
   getHome2dBackground(): Home2dBackgroundConfig {
     try {
-      const raw = localStorage.getItem('blinker.home2d.background');
+      const raw = localStorage.getItem(this.home2dBackgroundKey);
       const parsed = raw ? JSON.parse(raw) : null;
       if (parsed && typeof parsed.img === 'string') {
-        return { img: parsed.img, isFull: parsed.isFull !== false };
+        return {
+          img: parsed.img,
+          isFull: parsed.isFull !== false,
+          name: typeof parsed.name === 'string' ? parsed.name : this.inferImageName(parsed.img),
+          updatedAt: Number(parsed.updatedAt) || 0
+        };
       }
     } catch (_error) { }
-    return { img: 'assets/img/headerbg.jpg', isFull: true };
+    return { img: 'assets/img/headerbg.jpg', isFull: true, name: 'headerbg.jpg', updatedAt: 0 };
   }
 
-  setHome2dBackground(background: Home2dBackgroundConfig): boolean {
+  async setHome2dBackground(background: Home2dBackgroundConfig): Promise<boolean> {
     if (!background || typeof background.img !== 'string') return false;
+    const normalized: Home2dBackgroundConfig = {
+      img: background.img,
+      isFull: background.isFull !== false,
+      name: String(background.name || this.inferImageName(background.img)),
+      updatedAt: Number(background.updatedAt) || Date.now()
+    };
+    let localSaved = false;
+    let indexedDbSaved = false;
     try {
-      localStorage.setItem('blinker.home2d.background', JSON.stringify({
-        img: background.img,
-        isFull: background.isFull !== false
-      }));
-      return true;
-    } catch (_error) {
-      return false;
+      localStorage.setItem(this.home2dBackgroundKey, JSON.stringify(normalized));
+      localSaved = true;
+    } catch (_error) { }
+    try {
+      await this.spatialAssetStore.writeImage({
+        id: this.home2dBackgroundBackupId,
+        name: normalized.name || '',
+        dataUrl: normalized.img,
+        isFull: normalized.isFull,
+        updatedAt: normalized.updatedAt || Date.now()
+      });
+      indexedDbSaved = true;
+    } catch (_error) { }
+    return localSaved || indexedDbSaved;
+  }
+
+  async restoreHome2dBackground(): Promise<Home2dBackgroundConfig> {
+    const local = this.getHome2dBackground();
+    let backup = null;
+    try {
+      backup = await this.spatialAssetStore.readImage(this.home2dBackgroundBackupId);
+    } catch (_error) { }
+    const useBackup = !!backup && (
+      !local.img || Number(backup.updatedAt) > Number(local.updatedAt || 0)
+    );
+    if (useBackup) {
+      const restored: Home2dBackgroundConfig = {
+        img: backup.dataUrl,
+        isFull: backup.isFull !== false,
+        name: backup.name || this.inferImageName(backup.dataUrl),
+        updatedAt: Number(backup.updatedAt) || Date.now()
+      };
+      try {
+        localStorage.setItem(this.home2dBackgroundKey, JSON.stringify(restored));
+      } catch (_error) { }
+      return restored;
     }
+    if (local.img && (!backup || Number(local.updatedAt || 0) > Number(backup.updatedAt || 0))) {
+      void this.spatialAssetStore.writeImage({
+        id: this.home2dBackgroundBackupId,
+        name: local.name || this.inferImageName(local.img),
+        dataUrl: local.img,
+        isFull: local.isFull !== false,
+        updatedAt: Number(local.updatedAt) || Date.now()
+      }).catch(() => { });
+    }
+    return local;
+  }
+
+  private inferImageName(source: string): string {
+    if (!source) return '空白';
+    if (/^data:image\//i.test(source)) return '平面图.jpg';
+    try {
+      if (/^https?:\/\//i.test(source)) {
+        return decodeURIComponent(new URL(source).pathname.split('/').pop() || '网络图片');
+      }
+    } catch (_error) { }
+    return source.split('/').pop() || '平面图';
   }
 
   setSpaceBannerHeight(value: unknown) {

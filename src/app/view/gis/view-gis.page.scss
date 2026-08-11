@@ -8,6 +8,17 @@ ion-header {
     }
 }
 
+.spatial-toolbar {
+    --background: #389bee;
+    --color: #fff;
+}
+
+.header-icon {
+    --color: #fff;
+    color: #fff;
+    font-size: 22px;
+}
+
 ion-content {
     --overflow: hidden;
 }

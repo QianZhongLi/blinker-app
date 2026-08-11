@@ -9,6 +9,10 @@ import { ViewService } from 'src/app/core/services/view.service';
 export class Home2dPage {
   constructor(public viewService: ViewService) { }
 
+  async ngOnInit() {
+    await this.viewService.restoreHome2dBackground();
+  }
+
   get backgroundStyle() {
     const background = this.viewService.getHome2dBackground();
     if (!background.img) return { 'background-image': 'none' };

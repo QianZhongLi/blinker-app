@@ -5,6 +5,7 @@ import { NoticeService } from 'src/app/core/services/notice.service';
 export interface Home2dBackground {
   img: string;
   isFull: boolean;
+  name?: string;
 }
 
 @Component({
@@ -56,7 +57,13 @@ export class HomeBackgroundPickerComponent {
 
   select(background: Home2dBackground, index: number) {
     this.selectedIndex = index;
-    this.modalCtrl.dismiss({ background: { img: background.img, isFull: background.isFull } });
+    this.modalCtrl.dismiss({
+      background: {
+        img: background.img,
+        isFull: background.isFull,
+        name: background.name || background.img.split('/').pop() || '平面图'
+      }
+    });
   }
 
   showCustom() {
@@ -72,7 +79,7 @@ export class HomeBackgroundPickerComponent {
 
     try {
       const dataUrl = await this.resizeLocalImage(file);
-      this.modalCtrl.dismiss({ background: { img: dataUrl, isFull: true } });
+      this.modalCtrl.dismiss({ background: { img: dataUrl, isFull: true, name: file.name } });
     } catch (error) {
       this.noticeService.showToast(error instanceof Error ? error.message : '本地图片导入失败');
       input.value = '';
@@ -82,7 +89,9 @@ export class HomeBackgroundPickerComponent {
   saveCustom() {
     const value = this.customUrl.trim();
     if (!this.isSafeImageUrl(value)) return;
-    this.modalCtrl.dismiss({ background: { img: value, isFull: this.customFull } });
+    let name = '网络图片';
+    try { name = decodeURIComponent(new URL(value).pathname.split('/').pop() || name); } catch (_error) { }
+    this.modalCtrl.dismiss({ background: { img: value, isFull: this.customFull, name } });
   }
 
   private isSafeImageUrl(value: string) {

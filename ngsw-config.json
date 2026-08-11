@@ -29,6 +29,18 @@
   ],
   "dataGroups": [
     {
+      "name": "amap-tiles",
+      "urls": [
+        "https://webrd0*.is.autonavi.com/**",
+        "https://webst0*.is.autonavi.com/**"
+      ],
+      "cacheConfig": {
+        "strategy": "performance",
+        "maxSize": 768,
+        "maxAge": "30d"
+      }
+    },
+    {
       "name": "api-performance",
       "urls": [
         "/api/**"

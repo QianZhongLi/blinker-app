@@ -8,6 +8,14 @@ export interface StoredSpatialGlb {
   updatedAt: number;
 }
 
+export interface StoredSpatialImage {
+  id: string;
+  name: string;
+  dataUrl: string;
+  isFull: boolean;
+  updatedAt: number;
+}
+
 @Injectable({ providedIn: 'root' })
 export class SpatialAssetStoreService {
   readonly maxGlbBytes = 15 * 1024 * 1024;
@@ -37,6 +45,40 @@ export class SpatialAssetStoreService {
     const result = await new Promise<StoredSpatialGlb | null>((resolve, reject) => {
       const request = database.transaction('plans', 'readonly').objectStore('plans').get(storageId);
       request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error);
+    });
+    database.close();
+    return result;
+  }
+
+  async writeImage(stored: StoredSpatialImage): Promise<void> {
+    if (!stored?.id || typeof stored.dataUrl !== 'string') {
+      throw new Error('Invalid spatial image');
+    }
+    const database = await this.openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction('plans', 'readwrite');
+      transaction.objectStore('plans').put({
+        id: stored.id,
+        name: String(stored.name || ''),
+        dataUrl: stored.dataUrl,
+        isFull: stored.isFull !== false,
+        updatedAt: Number(stored.updatedAt) || Date.now()
+      });
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+    });
+    database.close();
+  }
+
+  async readImage(storageId: string): Promise<StoredSpatialImage | null> {
+    const database = await this.openDatabase();
+    const result = await new Promise<StoredSpatialImage | null>((resolve, reject) => {
+      const request = database.transaction('plans', 'readonly').objectStore('plans').get(storageId);
+      request.onsuccess = () => {
+        const value = request.result;
+        resolve(value && typeof value.dataUrl === 'string' ? value : null);
+      };
       request.onerror = () => reject(request.error);
     });
     database.close();

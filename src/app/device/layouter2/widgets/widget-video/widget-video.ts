@@ -1,6 +1,5 @@
 import { Component, Input, ViewChild, ElementRef } from '@angular/core';
 import { Layouter2Widget } from '../config';
-import Hls from 'hls.js';
 
 @Component({
   selector: 'widget-video',
@@ -20,6 +19,8 @@ export class WidgetVideoComponent implements Layouter2Widget {
   showVideo = false;
 
   hls;
+  private hlsLoadGeneration = 0;
+  private destroyed = false;
 
   get url() {
     return this.getValue('url')
@@ -60,32 +61,49 @@ export class WidgetVideoComponent implements Layouter2Widget {
   ngAfterViewInit() {
     if (this.isDemo) return;
     if (this.streamType == 'hls')
-      this.initHls();
+      void this.initHls();
   }
 
   ngOnDestroy(): void {
-    //Called once, before the instance is destroyed.
-    //Add 'implements OnDestroy' to the class.
-    if (typeof this.hls != 'undefined') {
-      this.hls.destroy()
+    this.destroyed = true;
+    this.hlsLoadGeneration++;
+    this.destroyHls();
+  }
+
+  async initHls() {
+    if (this.url == '') return
+    const generation = ++this.hlsLoadGeneration;
+    this.destroyHls();
+    this.showVideo = false;
+    this.playerState = 'load';
+    this.videoPlayer = this.video.nativeElement;
+
+    try {
+      const hlsModule = await import('hls.js');
+      if (this.destroyed || generation !== this.hlsLoadGeneration) return;
+
+      const Hls = hlsModule.default;
+      const instance = new Hls();
+      this.hls = instance;
+      instance.loadSource(this.url);
+      instance.attachMedia(this.videoPlayer);
+      instance.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (this.destroyed || generation !== this.hlsLoadGeneration || this.hls !== instance) return;
+        this.showVideo = true;
+        this.playerState = 'pause';
+        if (this.playMode === 0) this.play()
+      });
+    } catch (error) {
+      if (!this.destroyed && generation === this.hlsLoadGeneration) {
+        console.error('HLS player load failed', error);
+      }
     }
   }
 
-  initHls() {
-    if (this.url == '') return
-    this.videoPlayer = this.video.nativeElement;
-    // console.log(this.video);
-    // if (Hls.isSupported()) {
-      this.hls = new Hls();
-      this.hls.loadSource(this.url);
-      this.hls.attachMedia(this.videoPlayer);
-      this.hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        this.showVideo = true;
-        this.playerState = 'pause';
-        // console.log(this.playMode);
-        if (this.playMode === 0) this.play()
-      });
-    // }
+  private destroyHls() {
+    if (typeof this.hls == 'undefined') return;
+    this.hls.destroy();
+    this.hls = undefined;
   }
 
   switch() {
@@ -109,7 +127,7 @@ export class WidgetVideoComponent implements Layouter2Widget {
 
   refresh() {
     if (this.streamType == 'hls')
-      this.initHls();
+      void this.initHls();
   }
 
 }

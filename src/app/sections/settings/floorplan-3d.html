@@ -393,7 +393,7 @@
           <strong>未放入户型</strong>
           <small>{{ placementMode ? '拖到模型中，或轻点放到中心' : '点击打开设备' }}</small>
         </div>
-        <div class="dock-list">
+        <div class="dock-list" horizontalScroll>
           <button type="button" class="dock-device" *ngFor="let deviceId of unplacedDeviceIds"
             [draggable]="placementMode" (dragstart)="onUnplacedDeviceDragStart($event,deviceId)"
             (pointerdown)="beginUnplacedTouchDrag($event,deviceId)"

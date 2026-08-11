@@ -19,6 +19,7 @@ export class SettingsPage {
   mqttRefreshing = false;
   private readonly allowNoticeKey = 'blinker.allowNotice';
   private lastMqttRefreshAt = 0;
+  private backgroundPickerOpening = false;
 
   constructor(
     public userService: UserService,
@@ -63,19 +64,29 @@ export class SettingsPage {
       return;
     }
 
+    await this.open2dBackgroundPicker();
+  }
+
+  private async open2dBackgroundPicker() {
+    if (this.backgroundPickerOpening) return;
+    this.backgroundPickerOpening = true;
     const modal = await this.modalCtrl.create({
       component: HomeBackgroundPickerComponent,
       componentProps: { current: this.viewService.getHome2dBackground() },
       cssClass: 'home-background-modal'
     });
-    await modal.present();
-    const result = await modal.onDidDismiss();
-    if (!result.data?.background) return;
-    if (!this.viewService.setHome2dBackground(result.data.background)) {
-      this.noticeService.showToast('本地存储空间不足，背景未保存');
-      return;
+    try {
+      await modal.present();
+      const result = await modal.onDidDismiss();
+      if (!result.data?.background) return;
+      if (!this.viewService.setHome2dBackground(result.data.background)) {
+        this.noticeService.showToast('本地存储空间不足，背景未保存');
+        return;
+      }
+      this.viewService.setViewMode('2d');
+    } finally {
+      this.backgroundPickerOpening = false;
     }
-    this.viewService.setViewMode('2d');
   }
 
   async reconnectMqtt() {

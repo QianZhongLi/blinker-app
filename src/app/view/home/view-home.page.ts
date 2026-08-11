@@ -130,9 +130,14 @@ export class ViewHomePage {
   }
 
   get spaceBannerTitle() {
-    if (this.viewService.viewMode === 'gis') return '地理视图';
-    if (this.viewService.viewMode === '2d' || this.viewService.viewMode === '3d') return '立体视图';
+    if (this.viewService.viewMode === 'gis') return '地图';
+    if (this.viewService.viewMode === '2d') return '平面';
+    if (this.viewService.viewMode === '3d') return '立体视图';
     return '';
+  }
+
+  get spaceBannerHint() {
+    return '点击进入全屏';
   }
 
   get home3dPreviewStyle() {
@@ -256,7 +261,9 @@ export class ViewHomePage {
   openSpaceView() {
     if (this.viewService.viewMode === 'gis') {
       this.router.navigate(['/view/gis']);
-    } else if (this.viewService.viewMode === '2d' || this.viewService.viewMode === '3d') {
+    } else if (this.viewService.viewMode === '2d') {
+      this.router.navigate(['/home-2d']);
+    } else if (this.viewService.viewMode === '3d') {
       this.router.navigate(['/floorplan-3d']);
     }
   }
@@ -305,7 +312,7 @@ export class ViewHomePage {
   }
 
   onSpaceBannerWheel(event: WheelEvent) {
-    if (!this.home3dInteractiveReady) return;
+    if (!this.home3dInteractiveReady && this.viewService.viewMode !== 'gis') return;
     event.preventDefault();
     this.markSpaceBannerInteraction();
   }
@@ -428,7 +435,7 @@ export class ViewHomePage {
       [0, 80, 300].forEach(wait => setTimeout(() => this.initHomeMap(), wait));
       return;
     }
-    if (this.viewService.viewMode === '2d' || this.viewService.viewMode === '3d') {
+    if (this.viewService.viewMode === '3d') {
       void this.refreshHome3dPreview();
       setTimeout(() => void this.initHome3dBanner(), 0);
     }
@@ -490,7 +497,7 @@ export class ViewHomePage {
   private async initHome3dBanner() {
     const host = this.home3dView?.nativeElement;
     if (!host || !host.isConnected
-      || (this.viewService.viewMode !== '2d' && this.viewService.viewMode !== '3d')) return;
+      || this.viewService.viewMode !== '3d') return;
     this.destroyHome3dBanner();
     const request = this.home3dInteractiveRequest;
     let pendingRenderer: any = null;
@@ -822,14 +829,15 @@ export class ViewHomePage {
       zoom: 18,
       attributionControl: false,
       zoomControl: false,
-      dragging: false,
-      scrollWheelZoom: false,
+      dragging: true,
+      scrollWheelZoom: true,
       doubleClickZoom: false,
       boxZoom: false,
       keyboard: false,
-      touchZoom: false,
+      touchZoom: true,
       preferCanvas: true
     });
+    this.homeMap.on('dragstart zoomstart', () => this.markSpaceBannerInteraction());
     L.tileLayer.chinaProvider('GaoDe.Normal.Map', {
       maxZoom: 18,
       minZoom: 5

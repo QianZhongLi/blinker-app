@@ -1,4 +1,5 @@
 import { Component, ViewChild, ElementRef } from '@angular/core';
+import { NavController } from '@ionic/angular';
 import { GeolocationService } from 'src/app/core/services/geolocation.service';
 import { DeviceService } from 'src/app/core/services/device.service';
 import { Router } from '@angular/router';
@@ -41,6 +42,9 @@ export class ViewGisPage {
   }
 
   selectedDevice;
+  amapKey = '';
+  amapSecurityKey = '';
+  securityKeyVisible = false;
 
   @ViewChild('mapView', { read: ElementRef, static: true }) mapView: ElementRef
 
@@ -50,8 +54,27 @@ export class ViewGisPage {
     private router: Router,
     private viewService: ViewService,
     private dataService: DataService,
-    private noticeService: NoticeService
-  ) { }
+    private noticeService: NoticeService,
+    private navCtrl: NavController
+  ) {
+    const config = this.geolocationService.getAmapConfig();
+    this.amapKey = config.apiKey;
+    this.amapSecurityKey = config.securityKey;
+  }
+
+  back() {
+    this.navCtrl.navigateBack('/view/home');
+  }
+
+  toggleSecurityKey() {
+    this.securityKeyVisible = !this.securityKeyVisible;
+  }
+
+  saveMapConfig() {
+    if (this.geolocationService.setAmapConfig(this.amapKey, this.amapSecurityKey)) {
+      this.noticeService.showToast('地图配置已保存到本机');
+    }
+  }
 
   ngAfterViewInit() {
     this.viewService.disableMenuSwipe();
@@ -84,7 +107,14 @@ export class ViewGisPage {
       center: [this.latitude, this.longitude],
       zoom: 18,
       attributionControl: false,
-      zoomControl: false
+      zoomControl: false,
+      dragging: true,
+      scrollWheelZoom: true,
+      doubleClickZoom: true,
+      boxZoom: true,
+      keyboard: true,
+      touchZoom: true,
+      tap: true
     });
     L.tileLayer.chinaProvider('GaoDe.Normal.Map', {
       maxZoom: 18,

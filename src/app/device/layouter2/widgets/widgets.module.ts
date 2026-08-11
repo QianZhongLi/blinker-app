@@ -20,6 +20,7 @@ import { WidgetTabComponent } from './widget-tab/widget-tab.component';
 import { WidgetInputComponent } from './widget-input/widget-input';
 import { WidgetImageComponent } from './widget-image/widget-image';
 import { ChartsModule } from 'src/app/core/charts/charts.module';
+import { DirectivesModule } from 'src/app/core/directives/directives.module';
 
 @NgModule({
   declarations: [
@@ -44,6 +45,7 @@ import { ChartsModule } from 'src/app/core/charts/charts.module';
     IonicModule,
     PipesModule,
     ComponentsModule,
+    DirectivesModule,
     FormsModule,
     ChartsModule
   ],

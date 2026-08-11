@@ -24,6 +24,7 @@ import { BTipComponent } from './b-tip/b-tip.component';
 import { BItemListComponent } from './b-item-list/b-item-list.component';
 import { BItemComponent } from './b-item-list/b-item/b-item';
 import { SceneButtonComponent } from './scene-button-group/scene-button/scene-button';
+import { DirectivesModule } from '../directives/directives.module';
 
 @NgModule({
   declarations: [
@@ -52,7 +53,8 @@ import { SceneButtonComponent } from './scene-button-group/scene-button/scene-bu
     CommonModule,
     IonicModule,
     PipesModule,
-    FormsModule
+    FormsModule,
+    DirectivesModule
   ],
   exports: [
     PipesModule,

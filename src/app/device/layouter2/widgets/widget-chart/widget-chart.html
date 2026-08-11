@@ -9,7 +9,7 @@
     <div class="history-warning" *ngIf="quickCode != 'rt' && historyLatestFailed">
         设备端拉取最新失败
     </div>
-    <div class="btnbox">
+    <div class="btnbox" horizontalScroll>
         <ng-container *ngFor="let key of keys;index as i">
             <div class="item" *ngIf="key" (click)="changeKey(key)" [title]="ts[i]" [ngStyle]="{'background-color': seriesColorAt(i)}"
                 [ngClass]="{'selected': isSelectedKey(key),'unselected':!isSelectedKey(key)}">

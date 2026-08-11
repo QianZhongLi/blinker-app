@@ -2,7 +2,7 @@
   <widget-buttonlist [device]="device" (update)="updateSelectedAction($event)"></widget-buttonlist>
 </ng-container>
 <ng-container *ngIf="!isDiy">
-  <div class="scrollHeight">
+  <div class="scrollHeight" horizontalScroll>
     <div class="cmd-box" demo-box>
       <ng-container *ngFor="let item of cmdList;index as i">
         <div class="cmd-item" demo-item (click)="updateSelectedAction([item.cmd])"

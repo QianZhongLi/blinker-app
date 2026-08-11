@@ -30,7 +30,9 @@
             (wheel)="onSpaceBannerWheel($event)"
             (keydown)="onSpaceBannerKeydown($event)">
             <div *ngIf="viewService.viewMode==='gis'" class="space-banner-map" #homeMap></div>
-            <div *ngIf="viewService.viewMode==='2d' || viewService.viewMode==='3d'" class="space-banner-image space-banner-3d"
+            <div *ngIf="viewService.viewMode==='2d'" class="space-banner-image space-banner-2d"
+                [ngStyle]="homeBackgroundStyle"></div>
+            <div *ngIf="viewService.viewMode==='3d'" class="space-banner-image space-banner-3d"
                 [class.empty]="!home3dPreview" [ngStyle]="home3dPreviewStyle">
                 <div #home3dHost class="space-banner-three" [class.ready]="home3dInteractiveReady"></div>
                 <ion-spinner *ngIf="home3dPreviewLoading && !home3dInteractiveReady" name="crescent"></ion-spinner>
@@ -38,7 +40,7 @@
             </div>
             <div class="space-banner-caption">
                 <strong>{{ spaceBannerTitle }}</strong>
-                <span>点击进入全屏</span>
+                <span>{{ spaceBannerHint }}</span>
                 <i class="fal fa-expand"></i>
             </div>
         </section>

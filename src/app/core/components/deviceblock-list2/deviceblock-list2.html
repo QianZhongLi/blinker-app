@@ -1,4 +1,4 @@
-<div class="scroll">
+<div class="scroll" horizontalScroll>
   <div class="block-box">
     <div class="block" *ngFor="let deviceId of deviceDataList;index as i"
       [ngClass]="{'selected':selectedDeviceIndex==i}" (click)="selectDevice(i,deviceDataDict[deviceId])">

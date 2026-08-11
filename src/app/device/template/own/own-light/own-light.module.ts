@@ -6,6 +6,7 @@ import { PipesModule } from 'src/app/core/pipes/pipes.module';
 import { OwnLightDashboard } from './own-light-dashboard/own-light-dashboard';
 import { ComponentsModule } from 'src/app/core/components/components.module';
 import { OwnLightSelectcolorPage } from './own-light-selectcolor/own-light-selectcolor';
+import { DirectivesModule } from 'src/app/core/directives/directives.module';
 
 @NgModule({
   imports: [
@@ -13,6 +14,7 @@ import { OwnLightSelectcolorPage } from './own-light-selectcolor/own-light-selec
     IonicModule,
     FormsModule,
     ComponentsModule,
+    DirectivesModule,
     PipesModule
   ],
   declarations: [

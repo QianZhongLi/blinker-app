@@ -5,11 +5,13 @@ import { IonicModule } from '@ionic/angular';
 
 import { widgetButtonListComponent } from './widget-buttonlist';
 import { WidgetsModule } from '../widgets/widgets.module';
+import { DirectivesModule } from 'src/app/core/directives/directives.module';
 
 @NgModule({
   imports: [
     CommonModule,
     IonicModule,
+    DirectivesModule,
     WidgetsModule
   ],
   declarations: [widgetButtonListComponent],

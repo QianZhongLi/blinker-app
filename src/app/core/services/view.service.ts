@@ -235,12 +235,7 @@ export class ViewService {
   private readViewMode(): HomeViewMode {
     try {
       const mode = localStorage.getItem('blinker.viewMode');
-      if (mode === '2d') {
-        localStorage.setItem('blinker.viewMode', '3d');
-        localStorage.setItem('blinker.home3d.enabled', '1');
-        return '3d';
-      }
-      return mode === 'gis' || mode === '3d' ? mode : 'home';
+      return mode === 'gis' || mode === '2d' || mode === '3d' ? mode : 'home';
     } catch (_error) {
       return 'home';
     }

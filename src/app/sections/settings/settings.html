@@ -37,10 +37,11 @@
     </div>
     <div class="setting-row stacked">
       <div class="setting-title">首页视图</div>
-      <div class="segmented three">
+      <div class="segmented four">
         <button [class.active]="viewService.viewMode=='home'" (click)="setViewMode('home')">常规</button>
-        <button [class.active]="viewService.viewMode=='gis'" (click)="setViewMode('gis')">地理</button>
-        <button [class.active]="viewService.isHome3dEnabled()" (click)="setViewMode('3d')">立体</button>
+        <button [class.active]="viewService.viewMode=='2d'" (click)="setViewMode('2d')">2D</button>
+        <button [class.active]="viewService.viewMode=='3d'" (click)="setViewMode('3d')">3D</button>
+        <button [class.active]="viewService.viewMode=='gis'" (click)="setViewMode('gis')">地图</button>
       </div>
       <label class="banner-height-setting" *ngIf="viewService.viewMode!=='home'">
         <span>首页空间卡片高度 {{ viewService.spaceBannerHeight }} px</span>

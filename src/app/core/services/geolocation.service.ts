@@ -38,12 +38,48 @@ export class GeolocationService {
   addressString;
 
   private amapReady: Promise<any> | null = null;
+  private readonly amapConfigStorageKey = 'blinker.map.amapConfig';
 
   constructor(
     private geolocation: Geolocation,
     private diagnostic: Diagnostic,
     private platform: Platform
-  ) { }
+  ) {
+    this.restoreAmapConfig();
+  }
+
+  getAmapConfig() {
+    return {
+      apiKey: this.amapKey,
+      securityKey: this.amapSecurityKey
+    };
+  }
+
+  setAmapConfig(apiKey: string, securityKey: string): boolean {
+    const nextApiKey = String(apiKey || '').trim();
+    const nextSecurityKey = String(securityKey || '').trim();
+    if (nextApiKey === this.amapKey && nextSecurityKey === this.amapSecurityKey) return false;
+    this.amapKey = nextApiKey;
+    this.amapSecurityKey = nextSecurityKey;
+    this.amapReady = null;
+    try {
+      localStorage.setItem(this.amapConfigStorageKey, JSON.stringify({
+        apiKey: nextApiKey,
+        securityKey: nextSecurityKey
+      }));
+    } catch (_error) { }
+    return true;
+  }
+
+  private restoreAmapConfig() {
+    try {
+      const raw = localStorage.getItem(this.amapConfigStorageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (typeof parsed?.apiKey === 'string') this.amapKey = parsed.apiKey.trim();
+      if (typeof parsed?.securityKey === 'string') this.amapSecurityKey = parsed.securityKey.trim();
+    } catch (_error) { }
+  }
 
   /**
    * 动态加载高德 JSAPI 2.0（幂等，避免重复注入 script）

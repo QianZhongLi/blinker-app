@@ -1,7 +1,9 @@
 <ion-header whitebg>
   <ion-toolbar overlayPadding>
     <ion-buttons slot="start">
-      <ion-menu-button><i class="iconfont icon-menu"></i></ion-menu-button>
+      <ion-button title="返回主页" aria-label="返回主页" (click)="back()">
+        <i class="fal fa-angle-left"></i>
+      </ion-button>
     </ion-buttons>
     <ion-title class="app-connection-title">
       <span>BlinkerAPP</span>
@@ -18,8 +20,27 @@
   </ion-toolbar>
 </ion-header>
 <ion-content fullscreen scrollY=false>
-  <div class="mapbox">
-    <div class="mapview" #mapView></div>
+  <div class="map-shell">
+    <section class="map-config-band" aria-label="高德地图配置">
+      <label>
+        <span>API Key</span>
+        <input type="text" [(ngModel)]="amapKey" autocomplete="off" spellcheck="false"
+          (change)="saveMapConfig()">
+      </label>
+      <label>
+        <span>安全密钥</span>
+        <input [type]="securityKeyVisible ? 'text' : 'password'" [(ngModel)]="amapSecurityKey"
+          autocomplete="new-password" spellcheck="false" (change)="saveMapConfig()">
+      </label>
+      <button type="button" class="key-view-button" [title]="securityKeyVisible ? '隐藏安全密钥' : '查看安全密钥'"
+        (click)="toggleSecurityKey()">
+        <i class="fal" [class.fa-eye]="!securityKeyVisible" [class.fa-eye-slash]="securityKeyVisible"></i>
+        <span>{{ securityKeyVisible ? '隐藏' : '查看' }}</span>
+      </button>
+    </section>
+    <div class="mapbox">
+      <div class="mapview" #mapView></div>
+    </div>
   </div>
   <div class="sidebar">
     <div class="item" (click)="switchHeatmap()">

@@ -8,6 +8,69 @@ ion-header {
     }
 }
 
+ion-content {
+    --overflow: hidden;
+}
+
+.map-shell {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    background: #eef1f4;
+}
+
+.map-config-band {
+    min-height: 48px;
+    padding: 7px 12px;
+    z-index: 1001;
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) 68px;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid #dde2e6;
+    background: #fff;
+}
+
+.map-config-band label {
+    min-width: 0;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: #68747d;
+    font-size: 12px;
+}
+
+.map-config-band input {
+    min-width: 0;
+    height: 32px;
+    flex: 1;
+    padding: 0 10px;
+    border: 1px solid #cad4dc;
+    border-radius: 6px;
+    color: #33424d;
+    background: #fff;
+    font-size: 13px;
+}
+
+.key-view-button {
+    min-width: 68px;
+    height: 34px;
+    padding: 0 7px;
+    border: 1px solid #b9d9f3;
+    border-radius: 6px;
+    color: #389bee;
+    background: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
 .app-connection-title {
     text-align: center;
 
@@ -32,24 +95,29 @@ ion-header {
 }
 
 .mapbox {
-    position: absolute;
-    left: 0;
-    top: 0;
+    position: relative;
     z-index: 0;
-    height: 100vh;
-    width: 100vw;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
     .mapview {
         width: 100%;
         height: 100%;
         position: absolute;
         left: 0;
         top: 0;
+        touch-action: none;
+        cursor: grab;
+    }
+    .mapview:active {
+        cursor: grabbing;
     }
 }
 
 .sidebar {
     position: absolute;
-    top: 80px;
+    top: 66px;
     right: 15px;
     z-index: 999;
     background-color: #FFF;
@@ -98,6 +166,39 @@ ion-header {
         100% {
             -webkit-transform: rotate(360deg);
         }
+    }
+}
+
+@media (max-width: 640px) {
+    .map-config-band {
+        min-height: 78px;
+        padding: 6px 9px;
+        grid-template-columns: minmax(0, 1fr) 68px;
+        gap: 4px 6px;
+    }
+
+    .map-config-band label {
+        height: 30px;
+    }
+
+    .map-config-band label:first-child {
+        grid-column: 1 / -1;
+    }
+
+    .map-config-band input {
+        height: 29px;
+        font-size: 12px;
+    }
+
+    .key-view-button {
+        height: 30px;
+        grid-column: 2;
+        grid-row: 2;
+    }
+
+    .sidebar {
+        top: 94px;
+        right: 10px;
     }
 }
 

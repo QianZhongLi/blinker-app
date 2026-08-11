@@ -4,9 +4,9 @@
     <img src="assets/svg/speech.svg" />
   </div>
   <div *ngIf="showSpeechCmdList" class="speech-cmdlist animated fadeIn">
-    <div class="speech-cmd" *ngFor="let cmd of speechTextList">
+    <button type="button" class="speech-cmd" *ngFor="let cmd of speechTextList" (click)="runCommand(cmd)">
       {{cmd}}
-    </div>
+    </button>
   </div>
   <button class="speech-button speech-help" ion-button color="light" outline (click)="help()">
     <ion-icon name="help"></ion-icon>

@@ -1,11 +1,6 @@
-import { Component, ViewChild, ElementRef } from '@angular/core';
+import { Component } from '@angular/core';
 import { ModalController } from '@ionic/angular';
-import { AudioService } from 'src/app/core/services/audio.service';
-import { DataService } from 'src/app/core/services/data.service';
-import { NoticeService } from 'src/app/core/services/notice.service';
 import { SpeechPage } from 'src/app/sections/speech/speech';
-import { SpeechService } from '../speech.service';
-import { environment } from 'src/environments/environment';
 
 @Component({
   selector: 'speech-button',
@@ -15,16 +10,10 @@ import { environment } from 'src/environments/environment';
 export class SpeechButtonComponent {
 
   constructor(
-    private modalCtrl: ModalController,
-    private dataService: DataService,
-    private noticeService: NoticeService,
+    private modalCtrl: ModalController
   ) { }
 
   async speech() {
-    if (environment.production && (!this.dataService.isAdvancedDeveloper) && (!this.dataService.hasProDevice)) {
-      this.noticeService.showToast('该功能仅限点灯专业版使用')
-      return
-    }
     const modal = await this.modalCtrl.create({
       component: SpeechPage,
       backdropDismiss: false,

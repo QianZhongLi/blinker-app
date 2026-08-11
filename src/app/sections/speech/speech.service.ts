@@ -6,6 +6,8 @@ import { DeviceConfigService } from 'src/app/core/services/device-config.service
 import { DataService } from 'src/app/core/services/data.service';
 import { Subject } from 'rxjs';
 import { BlinkerDevice } from 'src/app/core/model/device.model';
+import { parseLayouterConfigText } from 'src/app/core/functions/layouter-config-codec';
+import { DeviceActionConfigService } from 'src/app/core/services/device-action-config.service';
 
 declare var cordova;
 
@@ -47,6 +49,7 @@ export class SpeechService {
   public result;
   public speechCmdList = {};
   public speechTextList = [];
+  private webRecognizer: any = null;
 
   get deviceDataList() {
     return this.dataService.device.list
@@ -70,6 +73,7 @@ export class SpeechService {
     private dataService: DataService,
     public plt: Platform,
     private deviceConfigService: DeviceConfigService,
+    private deviceActionConfigService: DeviceActionConfigService,
     private ngzone: NgZone
   ) {
   }
@@ -111,7 +115,7 @@ export class SpeechService {
           }
           case "asrFinish": {
             console.log("识别结果：" + this.result);
-            this.process(this.result.replace('。',''));
+            this.process(this.result);
             break;
           }
           case "asrCancel": {
@@ -138,6 +142,46 @@ export class SpeechService {
         this.recognize();
       })
 
+      return;
+    }
+
+    const Recognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!Recognition) {
+      this.action.next('Unsupport');
+      return;
+    }
+
+    this.endWebRecognition();
+    const recognizer = new Recognition();
+    this.webRecognizer = recognizer;
+    recognizer.lang = 'zh-CN';
+    recognizer.continuous = false;
+    recognizer.interimResults = false;
+    recognizer.maxAlternatives = 1;
+    recognizer.onresult = (event: any) => {
+      const text = String(event?.results?.[0]?.[0]?.transcript || '');
+      this.ngzone.run(() => {
+        this.result = text;
+        this.content.next(text);
+      });
+    };
+    recognizer.onerror = (event: any) => {
+      if (event?.error === 'aborted') return;
+      this.ngzone.run(() => this.action.next(event?.error === 'no-speech' ? 'NotFound' : 'Error'));
+    };
+    recognizer.onend = () => {
+      if (this.webRecognizer !== recognizer) return;
+      this.webRecognizer = null;
+      const result = this.result;
+      this.result = '';
+      if (result) this.ngzone.run(() => this.process(result));
+    };
+    this.result = '';
+    try {
+      recognizer.start();
+    } catch (_error) {
+      this.webRecognizer = null;
+      this.action.next('Error');
     }
   }
 
@@ -147,35 +191,38 @@ export class SpeechService {
         cordova.plugins.bdasr.cancelSpeechRecognize();
         this.recognize();
       })
+      return;
     }
+    this.endWebRecognition();
   }
 
   // 分发数据
   async process(str) {
-    if (typeof this.speechCmdList[str] == 'undefined') {
+    const command = this.normalizeCommand(str);
+    if (!command || typeof this.speechCmdList[command] == 'undefined') {
       this.action.next('NotFound')
       return false;
     }
-    if (this.speechCmdList[str].device.config.mode == 'mqtt') {
-      this.deviceService.pubMessage(this.speechCmdList[str].device, this.speechCmdList[str].act);
+    if (this.speechCmdList[command].device.config.mode == 'mqtt') {
+      this.deviceService.pubMessage(this.speechCmdList[command].device, this.speechCmdList[command].act);
       this.action.next('Sent')
       return true;
     }
     else {
       this.action.next('Wait')
-      let result = await this.deviceService.connectDevice(this.speechCmdList[str].device, "hide");
+      let result = await this.deviceService.connectDevice(this.speechCmdList[command].device, "hide");
       if (result) {
         window.setTimeout(() => {
-          this.deviceService.sendData(this.speechCmdList[str].device, this.speechCmdList[str].act);
+          this.deviceService.sendData(this.speechCmdList[command].device, this.speechCmdList[command].act);
         }, 500);
         this.action.next('Done')
         window.setTimeout(() => {
-          this.deviceService.disconnectDevice(this.speechCmdList[str].device);
+          this.deviceService.disconnectDevice(this.speechCmdList[command].device);
         }, 1000);
         return true;
       } else {
         this.action.next('CannotControl')
-        this.deviceService.disconnectDevice(this.speechCmdList[str].device);
+        this.deviceService.disconnectDevice(this.speechCmdList[command].device);
         return false;
       }
     }
@@ -184,55 +231,87 @@ export class SpeechService {
   getSpeechCmd() {
     this.speechCmdList = {};
     this.speechTextList = [];
-    for (const deviceId of this.deviceDataList) {
-      if (this.deviceDataDict[deviceId].deviceType == "DiyArduino" || this.deviceDataDict[deviceId].deviceType == "DiyLinux")
-        this.getDiyDeviceSpeechCmd(this.deviceDataDict[deviceId]);
-      else
-        this.getProDeviceSpeechCmd(this.deviceDataDict[deviceId]);
+    for (const deviceId of (this.deviceDataList || [])) {
+      const device = this.deviceDataDict?.[deviceId];
+      if (!device) continue;
+      const previousCount = Object.keys(this.speechCmdList).length;
+      this.getDiyDeviceSpeechCmd(device);
+      if (Object.keys(this.speechCmdList).length === previousCount) {
+        this.getProDeviceSpeechCmd(device);
+      }
     }
   }
 
   getDiyDeviceSpeechCmd(device: BlinkerDevice) {
-    let deviceConfig = JSON.parse(device.config.layouter)
-    if (deviceConfig == null) return;
-    if (typeof deviceConfig == 'undefined') return
-    if (typeof deviceConfig.actions == 'undefined') return
-    // console.log(deviceConfig);
-    // console.log(deviceConfig.actions);
-    let actions = deviceConfig.actions;
-    actions.forEach(action => {
-      let actTextList = this.processCmd(device, action.text)
-      for (const text of actTextList) {
-        this.speechCmdList[text.toLowerCase()] = {
-          act: JSON.stringify(action.cmd),
-          device: device
-        }
-        this.speechTextList.push(text);
+    const cachedConfig = device?.data?.['layouterData'];
+    let deviceConfig = cachedConfig && typeof cachedConfig === 'object' ? cachedConfig : null;
+    if (!deviceConfig) {
+      const rawLayouter = device?.config?.layouter;
+      if (typeof rawLayouter !== 'string' || !rawLayouter.trim()) return;
+      try {
+        deviceConfig = parseLayouterConfigText(rawLayouter).data;
+      } catch (_error) {
+        return;
       }
-    })
+    }
+    const actions = this.readActions(deviceConfig?.actions);
+    this.registerActions(
+      device,
+      actions.length > 0 ? actions : this.deviceActionConfigService.generateActions(deviceConfig)
+    );
   }
 
   getProDeviceSpeechCmd(device: BlinkerDevice) {
     let deviceConfig = this.deviceConfigService.getDeviceConfig(device);
     if (typeof deviceConfig == 'undefined') return
-    if (typeof deviceConfig.speech == 'undefined') return
-    if (typeof deviceConfig.actions == 'undefined') return
-    if (deviceConfig.actions == '') return
-    let actions = JSON.parse(deviceConfig.actions);
+    this.registerActions(device, this.readActions(deviceConfig.actions));
+  }
+
+  private registerActions(device: BlinkerDevice, actions: any[]) {
     actions.forEach(action => {
+      if (!action || typeof action.text !== 'string' || typeof action.cmd === 'undefined') return;
       let actTextList = this.processCmd(device, action.text)
       for (const text of actTextList) {
-        this.speechCmdList[text.toLowerCase()] = {
-          act: JSON.stringify(action.cmd),
+        const command = this.normalizeCommand(text);
+        if (!command) continue;
+        this.speechCmdList[command] = {
+          act: typeof action.cmd === 'string' ? action.cmd : JSON.stringify(action.cmd),
           device: device
         }
-        this.speechTextList.push(text);
+        if (this.speechTextList.indexOf(text) === -1) this.speechTextList.push(text);
       }
     })
   }
 
+  private readActions(value: any): any[] {
+    if (Array.isArray(value)) return value;
+    if (typeof value !== 'string' || !value.trim()) return [];
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_error) {
+      return [];
+    }
+  }
+
+  private normalizeCommand(value: any): string {
+    return String(value == null ? '' : value)
+      .trim()
+      .replace(/[。！？!?]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
+  }
+
+  private endWebRecognition() {
+    const recognizer = this.webRecognizer;
+    this.webRecognizer = null;
+    if (!recognizer) return;
+    recognizer.onend = null;
+    try { recognizer.abort(); } catch (_error) { }
+  }
+
   processCmd(device: BlinkerDevice, actcmd) {
-    let cmd = actcmd
+    let cmd = String(actcmd || '')
     let cmdList = []
     cmdList.push(cmd.replace(/(\?|？)name/g, device.config.customName))
     if (cmd.search(/\?name/) > -1) {

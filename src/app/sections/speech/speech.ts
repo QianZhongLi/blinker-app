@@ -135,5 +135,12 @@ export class SpeechPage {
     this.play("Help");
   }
 
-}
+  runCommand(command: string) {
+    this.speechService.end();
+    this.speechContent = command;
+    this.showSpeechCmdList = false;
+    this.changeDetectorRef.detectChanges();
+    void this.speechService.process(command);
+  }
 
+}

@@ -25,9 +25,21 @@
     overflow-y: scroll;
     text-align: center;
     .speech-cmd {
+        width: 100%;
+        padding: 9px 6px;
+        border: 0;
+        background: transparent;
         color: #b1b1b1;
         font-size: 18px;
         margin: 5px;
+        cursor: pointer;
+    }
+
+    .speech-cmd:active,
+    .speech-cmd:focus-visible {
+        color: #fff;
+        background: rgba(56, 155, 238, 0.22);
+        outline: none;
     }
 }
 

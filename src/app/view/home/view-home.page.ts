@@ -152,12 +152,18 @@ export class ViewHomePage {
 
   get homeBackgroundStyle() {
     const background = this.viewService.getHome2dBackground();
-    if (!background.img) return { 'background-image': 'none' };
+    if (!background.img) {
+      return {
+        'background-image': 'none',
+        'background-color': background.color || '#eef1f4'
+      };
+    }
     return {
       'background-image': `url("${background.img}")`,
       'background-size': 'contain',
       'background-position': background.isFull ? 'center' : 'center top',
-      'background-repeat': 'no-repeat'
+      'background-repeat': 'no-repeat',
+      'background-color': background.color || '#eef1f4'
     };
   }
 

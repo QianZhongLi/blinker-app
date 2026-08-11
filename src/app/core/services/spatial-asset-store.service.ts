@@ -13,6 +13,7 @@ export interface StoredSpatialImage {
   name: string;
   dataUrl: string;
   isFull: boolean;
+  color?: string;
   updatedAt: number;
 }
 
@@ -115,6 +116,7 @@ export class SpatialAssetStoreService {
         name: String(stored.name || ''),
         dataUrl: stored.dataUrl,
         isFull: stored.isFull !== false,
+        color: String(stored.color || ''),
         updatedAt: Number(stored.updatedAt) || Date.now()
       });
       transaction.oncomplete = () => resolve();

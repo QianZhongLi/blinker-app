@@ -14,6 +14,7 @@ export type HomeViewMode = 'home' | 'gis' | '2d' | '3d';
 export interface Home2dBackgroundConfig {
   img: string;
   isFull: boolean;
+  color?: string;
   name?: string;
   updatedAt?: number;
 }
@@ -24,6 +25,7 @@ export interface Home2dBackgroundConfig {
 export class ViewService {
   private readonly home2dBackgroundKey = 'blinker.home2d.background';
   private readonly home2dBackgroundBackupId = 'home-main-2d-background';
+  private readonly home2dDefaultColor = '#eef1f4';
   viewMode = this.readViewMode();
   spaceBannerHeight = this.readSpaceBannerHeight();
   swipeEnable = true;
@@ -214,12 +216,19 @@ export class ViewService {
         return {
           img: parsed.img,
           isFull: parsed.isFull !== false,
+          color: this.normalizeHome2dColor(parsed.color),
           name: typeof parsed.name === 'string' ? parsed.name : this.inferImageName(parsed.img),
           updatedAt: Number(parsed.updatedAt) || 0
         };
       }
     } catch (_error) { }
-    return { img: 'assets/img/headerbg.jpg', isFull: true, name: 'headerbg.jpg', updatedAt: 0 };
+    return {
+      img: 'assets/img/headerbg.jpg',
+      isFull: true,
+      color: this.home2dDefaultColor,
+      name: 'headerbg.jpg',
+      updatedAt: 0
+    };
   }
 
   async setHome2dBackground(background: Home2dBackgroundConfig): Promise<boolean> {
@@ -227,6 +236,7 @@ export class ViewService {
     const normalized: Home2dBackgroundConfig = {
       img: background.img,
       isFull: background.isFull !== false,
+      color: this.normalizeHome2dColor(background.color),
       name: String(background.name || this.inferImageName(background.img)),
       updatedAt: Number(background.updatedAt) || Date.now()
     };
@@ -242,6 +252,7 @@ export class ViewService {
         name: normalized.name || '',
         dataUrl: normalized.img,
         isFull: normalized.isFull,
+        color: normalized.color,
         updatedAt: normalized.updatedAt || Date.now()
       });
       indexedDbSaved = true;
@@ -262,6 +273,7 @@ export class ViewService {
       const restored: Home2dBackgroundConfig = {
         img: backup.dataUrl,
         isFull: backup.isFull !== false,
+        color: this.normalizeHome2dColor(backup.color),
         name: backup.name || this.inferImageName(backup.dataUrl),
         updatedAt: Number(backup.updatedAt) || Date.now()
       };
@@ -276,10 +288,16 @@ export class ViewService {
         name: local.name || this.inferImageName(local.img),
         dataUrl: local.img,
         isFull: local.isFull !== false,
+        color: this.normalizeHome2dColor(local.color),
         updatedAt: Number(local.updatedAt) || Date.now()
       }).catch(() => { });
     }
     return local;
+  }
+
+  private normalizeHome2dColor(value: unknown): string {
+    const color = String(value || '').trim();
+    return /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : this.home2dDefaultColor;
   }
 
   private inferImageName(source: string): string {

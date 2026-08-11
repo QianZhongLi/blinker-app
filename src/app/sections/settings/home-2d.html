@@ -12,10 +12,6 @@
         <input type="file" accept="image/png,image/jpeg,image/webp" (change)="importPlaneImage($event)">
         <i class="fal fa-image"></i>
       </label>
-      <button type="button" class="header-icon" [title]="editUnlocked ? '完成摆放' : '编辑设备摆放'"
-        (click)="toggleEditLock()">
-        <i class="fal" [class.fa-lock-open]="editUnlocked" [class.fa-lock]="!editUnlocked"></i>
-      </button>
     </ion-buttons>
   </ion-toolbar>
 </ion-header>
@@ -47,9 +43,31 @@
           </button>
         </article>
       </div>
-      <button type="button" class="plane-zoom-controls" title="恢复 100%" (click)="resetPlaneZoom()">
-        <i class="fal fa-search"></i><span>{{ planeZoomPercent }}%</span>
-      </button>
+      <input #backgroundColorInput class="plane-color-input" type="color" [value]="backgroundColor"
+        (change)="onBackgroundColorChange($event)">
+      <nav class="plane-sidebar" aria-label="平面视图工具" (wheel)="$event.stopPropagation()">
+        <button type="button" class="plane-sidebar-item" [class.active]="editUnlocked"
+          [title]="editUnlocked ? '完成摆放' : '编辑设备摆放'" (click)="toggleEditLock()">
+          <i class="fal" [class.fa-lock-open]="editUnlocked" [class.fa-lock]="!editUnlocked"></i>
+          <span>{{ editUnlocked ? '锁定' : '编辑' }}</span>
+        </button>
+        <span class="h-line"></span>
+        <button type="button" class="plane-sidebar-item" title="缩小平面" (click)="adjustPlaneZoom(-0.2)">
+          <i class="fal fa-search-minus"></i><span>缩小</span>
+        </button>
+        <button type="button" class="plane-sidebar-item" title="恢复 100%" (click)="resetPlaneZoom()">
+          <i class="fal fa-search"></i><span>{{ planeZoomPercent }}%</span>
+        </button>
+        <button type="button" class="plane-sidebar-item" title="放大平面" (click)="adjustPlaneZoom(0.2)">
+          <i class="fal fa-search-plus"></i><span>放大</span>
+        </button>
+        <span class="h-line"></span>
+        <button type="button" class="plane-sidebar-item" title="吸取背景颜色" (click)="pickBackgroundColor()">
+          <i class="fal fa-eye-dropper"></i>
+          <span class="plane-color-swatch" [style.background-color]="backgroundColor"></span>
+          <span>取色</span>
+        </button>
+      </nav>
     </div>
 
     <section class="plane-selection-tools" *ngIf="editUnlocked && selectedPlacement">

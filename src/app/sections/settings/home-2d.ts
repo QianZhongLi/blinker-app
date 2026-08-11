@@ -32,6 +32,7 @@ interface StoredPlaneDeviceLayout {
 export class Home2dPage implements OnDestroy {
   @ViewChild('planeCanvas', { read: ElementRef }) planeCanvas: ElementRef<HTMLDivElement>;
   @ViewChild('planeViewport', { read: ElementRef }) planeViewport: ElementRef<HTMLDivElement>;
+  @ViewChild('backgroundColorInput', { read: ElementRef }) backgroundColorInput: ElementRef<HTMLInputElement>;
 
   editUnlocked = false;
   selectedDeviceId = '';
@@ -91,8 +92,13 @@ export class Home2dPage implements OnDestroy {
       'background-size': 'contain',
       'background-position': 'center',
       'background-repeat': 'no-repeat',
+      'background-color': background.color || '#eef1f4',
       transform: `translate3d(${this.planePanX}px, ${this.planePanY}px, 0) scale(${this.planeZoom})`
     };
+  }
+
+  get backgroundColor(): string {
+    return this.viewService.getHome2dBackground().color || '#eef1f4';
   }
 
   get planeZoomPercent(): number {
@@ -142,6 +148,7 @@ export class Home2dPage implements OnDestroy {
       const saved = await this.viewService.setHome2dBackground({
         img: dataUrl,
         isFull: false,
+        color: this.backgroundColor,
         name: file.name
       });
       if (!saved) throw new Error('本机存储空间不足，图片未保存');
@@ -222,7 +229,7 @@ export class Home2dPage implements OnDestroy {
 
   onPlanePointerDown(event: PointerEvent) {
     const target = event.target as HTMLElement;
-    if (target?.closest?.('.plane-device-card, .plane-zoom-controls')) return;
+    if (target?.closest?.('.plane-device-card, .plane-sidebar')) return;
     event.preventDefault();
     this.planePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     this.planeCanvas?.nativeElement?.setPointerCapture?.(event.pointerId);
@@ -281,6 +288,46 @@ export class Home2dPage implements OnDestroy {
     this.planeZoom = 1;
     this.planePanX = 0;
     this.planePanY = 0;
+  }
+
+  adjustPlaneZoom(delta: number) {
+    const rect = this.planeCanvas?.nativeElement?.getBoundingClientRect();
+    this.setPlaneZoom(
+      this.planeZoom + delta,
+      rect ? rect.left + rect.width / 2 : undefined,
+      rect ? rect.top + rect.height / 2 : undefined
+    );
+  }
+
+  async pickBackgroundColor() {
+    const EyeDropperConstructor = (window as any).EyeDropper;
+    if (typeof EyeDropperConstructor === 'function') {
+      try {
+        const result = await new EyeDropperConstructor().open();
+        if (result?.sRGBHex) await this.saveBackgroundColor(result.sRGBHex);
+        return;
+      } catch (error) {
+        if ((error as any)?.name === 'AbortError') return;
+      }
+    }
+    this.backgroundColorInput?.nativeElement?.click();
+  }
+
+  async onBackgroundColorChange(event: Event) {
+    const color = String((event.target as HTMLInputElement)?.value || '');
+    await this.saveBackgroundColor(color);
+  }
+
+  private async saveBackgroundColor(color: string) {
+    if (!/^#[0-9a-f]{6}$/i.test(color)) return;
+    const current = this.viewService.getHome2dBackground();
+    const saved = await this.viewService.setHome2dBackground({
+      ...current,
+      color,
+      updatedAt: Date.now()
+    });
+    if (!saved) this.noticeService.showToast('背景颜色保存失败');
+    this.cd.detectChanges();
   }
 
   isSwitchWaiting(deviceId: string): boolean {

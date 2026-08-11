@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, ElementRef, OnInit, ViewChild } from '@angular/core';
 import { ModalController, Platform } from '@ionic/angular';
 import { NoticeService } from 'src/app/core/services/notice.service';
 import { DeviceService } from 'src/app/core/services/device.service';
@@ -7,16 +7,29 @@ import { ViewService } from 'src/app/core/services/view.service';
 import { WebAdapterService } from 'src/app/core/services/web-adapter.service';
 import { PasteConfigComponent } from '../adddevice/paste-config/paste-config.component';
 import { HomeBackgroundPickerComponent } from './home-background-picker';
+import { GeolocationService } from 'src/app/core/services/geolocation.service';
+import { SpatialHomeService } from 'src/app/core/services/spatial-home.service';
+import { SpatialAssetStoreService } from 'src/app/core/services/spatial-asset-store.service';
 
 @Component({
   selector: 'page-settings',
   templateUrl: 'settings.html',
   styleUrls: ['settings.scss']
 })
-export class SettingsPage {
+export class SettingsPage implements OnInit {
+  @ViewChild('homeGlbInput') homeGlbInput: ElementRef<HTMLInputElement>;
+
   isAndroid = false;
   allowNotice = false;
   mqttRefreshing = false;
+  spatialConfigExpanded = false;
+  amapApiUrl = '';
+  amapKey = '';
+  amapSecurityKey = '';
+  amapKeyVisible = false;
+  amapSecurityKeyVisible = false;
+  home3dModelName = '';
+  home3dModelImporting = false;
   private readonly allowNoticeKey = 'blinker.allowNotice';
   private lastMqttRefreshAt = 0;
   private backgroundPickerOpening = false;
@@ -28,10 +41,21 @@ export class SettingsPage {
     public plt: Platform,
     private noticeService: NoticeService,
     private webAdapter: WebAdapterService,
-    private modalCtrl: ModalController
+    private modalCtrl: ModalController,
+    private geolocationService: GeolocationService,
+    private spatialHomeService: SpatialHomeService,
+    private spatialAssetStore: SpatialAssetStoreService
   ) {
     if (plt.is('android')) this.isAndroid = true;
     this.allowNotice = localStorage.getItem(this.allowNoticeKey) === '1';
+    const mapConfig = this.geolocationService.getAmapConfig();
+    this.amapApiUrl = mapConfig.apiUrl;
+    this.amapKey = mapConfig.apiKey;
+    this.amapSecurityKey = mapConfig.securityKey;
+  }
+
+  ngOnInit() {
+    void this.refreshHome3dModel();
   }
 
   get statusDisplayMode() {
@@ -55,19 +79,49 @@ export class SettingsPage {
   }
 
   async setViewMode(mode: 'home' | 'gis' | '2d' | '3d') {
-    if (mode === '3d') {
-      this.viewService.setViewMode('3d');
-      return;
-    }
-    if (mode !== '2d') {
-      this.viewService.setViewMode(mode);
+    if (mode === 'home') {
+      this.viewService.setViewMode('home', false);
+      this.spatialConfigExpanded = false;
       return;
     }
 
-    await this.open2dBackgroundPicker();
+    const selectedAgain = this.viewService.viewMode === mode;
+    this.viewService.setViewMode(mode, false);
+    this.spatialConfigExpanded = selectedAgain ? !this.spatialConfigExpanded : true;
+    if (mode === '3d') await this.refreshHome3dModel();
   }
 
-  private async open2dBackgroundPicker() {
+  toggleSpatialConfig() {
+    this.spatialConfigExpanded = !this.spatialConfigExpanded;
+  }
+
+  get spatialConfigTitle() {
+    if (this.viewService.viewMode === '2d') return '平面图片';
+    if (this.viewService.viewMode === '3d') return '立体模型';
+    return '地图服务';
+  }
+
+  get spatialConfigIcon() {
+    if (this.viewService.viewMode === '2d') return 'fa-image';
+    if (this.viewService.viewMode === '3d') return 'fa-cube';
+    return 'fa-map-marked-alt';
+  }
+
+  get home2dSourceLabel() {
+    const source = this.viewService.getHome2dBackground().img;
+    if (!source) return '空白';
+    if (/^data:image\//i.test(source)) return '本机导入图片';
+    if (/^https?:\/\//i.test(source)) {
+      try {
+        return decodeURIComponent(new URL(source).pathname.split('/').pop() || source);
+      } catch (_error) {
+        return '网络图片';
+      }
+    }
+    return source.split('/').pop() || '内置图片';
+  }
+
+  async open2dBackgroundPicker() {
     if (this.backgroundPickerOpening) return;
     this.backgroundPickerOpening = true;
     const modal = await this.modalCtrl.create({
@@ -83,9 +137,62 @@ export class SettingsPage {
         this.noticeService.showToast('本地存储空间不足，背景未保存');
         return;
       }
-      this.viewService.setViewMode('2d');
+      this.viewService.setViewMode('2d', false);
     } finally {
       this.backgroundPickerOpening = false;
+    }
+  }
+
+  openHome3dModelPicker() {
+    if (!this.home3dModelImporting) this.homeGlbInput?.nativeElement?.click();
+  }
+
+  async importHome3dModel(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input?.files?.[0];
+    if (!file) return;
+    this.home3dModelImporting = true;
+    const storageId = this.spatialHomeService.getStorageIds().glb;
+    try {
+      const stored = await this.spatialAssetStore.importGlb(storageId, file);
+      this.home3dModelName = stored.name;
+      this.viewService.clearHome3dPreview(storageId);
+      this.viewService.setViewMode('3d', false);
+      this.noticeService.showToast('3D 模型已保存到本机');
+    } catch (error) {
+      this.noticeService.showToast(error instanceof Error ? error.message : 'GLB 导入失败');
+    } finally {
+      this.home3dModelImporting = false;
+      input.value = '';
+    }
+  }
+
+  toggleAmapKey() {
+    this.amapKeyVisible = !this.amapKeyVisible;
+  }
+
+  toggleAmapSecurityKey() {
+    this.amapSecurityKeyVisible = !this.amapSecurityKeyVisible;
+  }
+
+  saveMapConfig() {
+    const apiUrl = String(this.amapApiUrl || '').trim();
+    if (apiUrl && !/^https?:\/\/\S+$/i.test(apiUrl)) {
+      this.noticeService.showToast('请输入完整的 http/https API 地址');
+      return;
+    }
+    if (this.geolocationService.setAmapConfig(apiUrl, this.amapKey, this.amapSecurityKey)) {
+      this.amapApiUrl = apiUrl;
+      this.noticeService.showToast('地图配置已保存到本机');
+    }
+  }
+
+  private async refreshHome3dModel() {
+    try {
+      const stored = await this.spatialAssetStore.readGlb(this.spatialHomeService.getStorageIds().glb);
+      this.home3dModelName = stored?.name || '';
+    } catch (_error) {
+      this.home3dModelName = '';
     }
   }
 

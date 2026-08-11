@@ -12,7 +12,7 @@ declare var AMap: any;
 })
 export class GeolocationService {
 
-  private readonly defaultAmapApiUrl = environment.amapApiUrl || 'https://webapi.amap.com/loader.js';
+  private readonly defaultAmapApiUrl = environment.amapApiUrl || '';
   amapApiUrl = this.defaultAmapApiUrl;
   amapKey = environment.amapKey || ''
   amapSecurityKey = environment.amapSecurityKey || ''
@@ -52,30 +52,35 @@ export class GeolocationService {
   getAmapConfig() {
     return {
       apiUrl: this.amapApiUrl,
-      apiKey: this.amapKey
+      apiKey: this.amapKey,
+      securityKey: this.amapSecurityKey
     };
   }
 
-  setAmapConfig(apiUrl: string, apiKey: string): boolean {
+  setAmapConfig(apiUrl: string, apiKey: string, securityKey = ''): boolean {
     const nextApiUrl = this.normalizeAmapApiUrl(apiUrl);
     const nextApiKey = String(apiKey || '').trim();
-    if (!nextApiUrl) return false;
-    if (nextApiUrl === this.amapApiUrl && nextApiKey === this.amapKey) return false;
+    const nextSecurityKey = String(securityKey || '').trim();
+    if (nextApiUrl === this.amapApiUrl
+      && nextApiKey === this.amapKey
+      && nextSecurityKey === this.amapSecurityKey) return false;
     this.amapApiUrl = nextApiUrl;
     this.amapKey = nextApiKey;
+    this.amapSecurityKey = nextSecurityKey;
     this.amapReady = null;
     try {
       localStorage.setItem(this.amapConfigStorageKey, JSON.stringify({
         apiUrl: nextApiUrl,
         apiKey: nextApiKey,
-        securityKey: this.amapSecurityKey
+        securityKey: nextSecurityKey
       }));
     } catch (_error) { }
     return true;
   }
 
   private normalizeAmapApiUrl(apiUrl: string): string {
-    const candidate = String(apiUrl || '').trim() || this.defaultAmapApiUrl;
+    const candidate = String(apiUrl || '').trim();
+    if (!candidate) return '';
     return /^https?:\/\/\S+$/i.test(candidate) ? candidate : '';
   }
 
@@ -85,7 +90,7 @@ export class GeolocationService {
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (typeof parsed?.apiUrl === 'string') {
-        this.amapApiUrl = this.normalizeAmapApiUrl(parsed.apiUrl) || this.defaultAmapApiUrl;
+        this.amapApiUrl = this.normalizeAmapApiUrl(parsed.apiUrl);
       }
       if (typeof parsed?.apiKey === 'string') this.amapKey = parsed.apiKey.trim();
       if (typeof parsed?.securityKey === 'string') this.amapSecurityKey = parsed.securityKey.trim();
@@ -110,6 +115,11 @@ export class GeolocationService {
 
       if (!this.amapKey) {
         reject('高德 Key 未配置');
+        return;
+      }
+
+      if (!this.amapSecurityKey) {
+        reject('高德安全密钥未配置');
         return;
       }
 

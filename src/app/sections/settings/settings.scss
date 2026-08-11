@@ -152,6 +152,136 @@
   accent-color: #389bee;
 }
 
+.spatial-source-panel {
+  width: 100%;
+  border: 1px solid #dce4ea;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.spatial-source-panel.expanded {
+  border-color: #a9cff0;
+}
+
+.spatial-source-header {
+  width: 100%;
+  height: 38px;
+  padding: 0 11px;
+  border: 0;
+  background: #f8fafb;
+  color: #4f5e68;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  text-align: left;
+}
+
+.spatial-source-header > i:first-child {
+  width: 18px;
+  color: #389bee;
+  text-align: center;
+}
+
+.spatial-source-header span {
+  min-width: 0;
+  flex: 1;
+}
+
+.spatial-source-header .expand-icon {
+  color: #7c8992;
+  transition: transform 160ms ease;
+}
+
+.spatial-source-panel.expanded .expand-icon {
+  transform: rotate(180deg);
+}
+
+.spatial-source-body {
+  padding: 9px;
+  border-top: 1px solid #e5ebef;
+}
+
+.map-source-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.source-row {
+  width: 100%;
+  min-height: 34px;
+  display: grid;
+  grid-template-columns: minmax(88px, 112px) minmax(0, 1fr) 68px;
+  align-items: center;
+  gap: 7px;
+}
+
+.source-row label {
+  min-width: 0;
+  color: #68747d;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.source-row input:not(.hidden-file-input) {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid #cad4dc;
+  border-radius: 6px;
+  color: #3e4c56;
+  background: #fff;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.source-row input[readonly] {
+  color: #6d7880;
+  background: #f8fafb;
+}
+
+.map-source-fields .source-row:first-child input {
+  grid-column: 2 / 4;
+}
+
+.source-command {
+  min-width: 68px;
+  height: 32px;
+  padding: 0 7px;
+  border: 1px solid #acd3f3;
+  border-radius: 6px;
+  color: #389bee;
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.source-command:disabled {
+  opacity: 0.56;
+}
+
+.hidden-file-input {
+  display: none;
+}
+
+@media (max-width: 360px) {
+  .source-row {
+    grid-template-columns: 88px minmax(0, 1fr) 62px;
+    gap: 5px;
+  }
+
+  .source-command {
+    min-width: 62px;
+  }
+}
+
 .setting-row > i:first-child {
   width: 20px;
   color: #389bee;

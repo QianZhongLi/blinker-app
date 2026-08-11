@@ -43,6 +43,67 @@
         <button [class.active]="viewService.viewMode=='3d'" (click)="setViewMode('3d')">3D</button>
         <button [class.active]="viewService.viewMode=='gis'" (click)="setViewMode('gis')">地图</button>
       </div>
+      <section class="spatial-source-panel" *ngIf="viewService.viewMode!=='home'"
+        [class.expanded]="spatialConfigExpanded">
+        <button type="button" class="spatial-source-header" [attr.aria-expanded]="spatialConfigExpanded"
+          (click)="toggleSpatialConfig()">
+          <i class="fal" [ngClass]="spatialConfigIcon"></i>
+          <span>{{ spatialConfigTitle }}</span>
+          <i class="fal fa-angle-down expand-icon"></i>
+        </button>
+
+        <div class="spatial-source-body" *ngIf="spatialConfigExpanded" [ngSwitch]="viewService.viewMode">
+          <div class="source-row" *ngSwitchCase="'2d'">
+            <label for="home-2d-source">图片文件</label>
+            <input id="home-2d-source" type="text" readonly [value]="home2dSourceLabel">
+            <button type="button" class="source-command" (click)="open2dBackgroundPicker()">
+              <i class="fal fa-folder-open"></i><span>选择</span>
+            </button>
+          </div>
+
+          <div class="source-row" *ngSwitchCase="'3d'">
+            <label for="home-3d-source">GLB 模型</label>
+            <input id="home-3d-source" type="text" readonly
+              [value]="home3dModelName || '尚未导入模型'">
+            <button type="button" class="source-command" [disabled]="home3dModelImporting"
+              (click)="openHome3dModelPicker()">
+              <i class="fal fa-folder-open"></i><span>{{ home3dModelImporting ? '导入中' : '选择' }}</span>
+            </button>
+            <input #homeGlbInput class="hidden-file-input" type="file" accept=".glb,model/gltf-binary"
+              (change)="importHome3dModel($event)">
+          </div>
+
+          <div class="map-source-fields" *ngSwitchCase="'gis'">
+            <div class="source-row">
+              <label for="settings-amap-api-url">API 地址</label>
+              <input id="settings-amap-api-url" type="url" [(ngModel)]="amapApiUrl"
+                autocomplete="url" spellcheck="false" placeholder="https://webapi.amap.com/loader.js"
+                (change)="saveMapConfig()">
+            </div>
+            <div class="source-row secret-row">
+              <label for="settings-amap-key">API Key（公钥）</label>
+              <input id="settings-amap-key" [type]="amapKeyVisible ? 'text' : 'password'"
+                [(ngModel)]="amapKey" autocomplete="new-password" spellcheck="false"
+                (change)="saveMapConfig()">
+              <button type="button" class="source-command" (click)="toggleAmapKey()">
+                <i class="fal" [class.fa-eye]="!amapKeyVisible" [class.fa-eye-slash]="amapKeyVisible"></i>
+                <span>{{ amapKeyVisible ? '隐藏' : '查看' }}</span>
+              </button>
+            </div>
+            <div class="source-row secret-row">
+              <label for="settings-amap-security-key">安全密钥（私钥）</label>
+              <input id="settings-amap-security-key" [type]="amapSecurityKeyVisible ? 'text' : 'password'"
+                [(ngModel)]="amapSecurityKey" autocomplete="new-password" spellcheck="false"
+                (change)="saveMapConfig()">
+              <button type="button" class="source-command" (click)="toggleAmapSecurityKey()">
+                <i class="fal" [class.fa-eye]="!amapSecurityKeyVisible"
+                  [class.fa-eye-slash]="amapSecurityKeyVisible"></i>
+                <span>{{ amapSecurityKeyVisible ? '隐藏' : '查看' }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
       <label class="banner-height-setting" *ngIf="viewService.viewMode!=='home'">
         <span>首页空间卡片高度 {{ viewService.spaceBannerHeight }} px</span>
         <input type="range" min="120" max="360" step="10" [ngModel]="viewService.spaceBannerHeight"

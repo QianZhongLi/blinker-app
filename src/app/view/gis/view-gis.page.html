@@ -27,16 +27,30 @@
         <input type="url" [(ngModel)]="amapApiUrl" autocomplete="url" spellcheck="false"
           (change)="saveMapConfig()">
       </label>
-      <label>
-        <span>API Key</span>
-        <input [type]="apiKeyVisible ? 'text' : 'password'" [(ngModel)]="amapKey"
-          autocomplete="new-password" spellcheck="false" (change)="saveMapConfig()">
+      <label class="secret-map-field">
+        <span>API Key（公钥）</span>
+        <span class="secret-map-input">
+          <input [type]="apiKeyVisible ? 'text' : 'password'" [(ngModel)]="amapKey"
+            autocomplete="new-password" spellcheck="false" (change)="saveMapConfig()">
+          <button type="button" class="key-view-button" [title]="apiKeyVisible ? '隐藏 API Key' : '查看 API Key'"
+            (click)="toggleApiKey()">
+            <i class="fal" [class.fa-eye]="!apiKeyVisible" [class.fa-eye-slash]="apiKeyVisible"></i>
+            <span>{{ apiKeyVisible ? '隐藏' : '查看' }}</span>
+          </button>
+        </span>
       </label>
-      <button type="button" class="key-view-button" [title]="apiKeyVisible ? '隐藏 API Key' : '查看 API Key'"
-        (click)="toggleApiKey()">
-        <i class="fal" [class.fa-eye]="!apiKeyVisible" [class.fa-eye-slash]="apiKeyVisible"></i>
-        <span>{{ apiKeyVisible ? '隐藏' : '查看' }}</span>
-      </button>
+      <label class="secret-map-field">
+        <span>安全密钥（私钥）</span>
+        <span class="secret-map-input">
+          <input [type]="securityKeyVisible ? 'text' : 'password'" [(ngModel)]="amapSecurityKey"
+            autocomplete="new-password" spellcheck="false" (change)="saveMapConfig()">
+          <button type="button" class="key-view-button"
+            [title]="securityKeyVisible ? '隐藏安全密钥' : '查看安全密钥'" (click)="toggleSecurityKey()">
+            <i class="fal" [class.fa-eye]="!securityKeyVisible" [class.fa-eye-slash]="securityKeyVisible"></i>
+            <span>{{ securityKeyVisible ? '隐藏' : '查看' }}</span>
+          </button>
+        </span>
+      </label>
     </section>
     <div class="mapbox">
       <div class="mapview" #mapView></div>

@@ -149,13 +149,13 @@ export class ViewService {
     await actionSheet.present();
   }
 
-  setViewMode(mode: HomeViewMode) {
+  setViewMode(mode: HomeViewMode, navigateHome = true) {
     this.viewMode = mode;
     try {
       localStorage.setItem('blinker.viewMode', mode);
       localStorage.setItem('blinker.home3d.enabled', mode === '3d' ? '1' : '0');
     } catch (_error) { }
-    this.navCtrl.navigateRoot('/view/home');
+    if (navigateHome) this.navCtrl.navigateRoot('/view/home');
   }
 
   isHome3dEnabled(): boolean {
@@ -189,6 +189,15 @@ export class ViewService {
     } catch (_error) {
       return false;
     }
+  }
+
+  clearHome3dPreview(storageId = 'home-main-glb') {
+    try {
+      localStorage.removeItem(`blinker.home3d.preview.${storageId}`);
+      if (storageId === 'home-main-glb') {
+        localStorage.removeItem('blinker.home3d.preview');
+      }
+    } catch (_error) { }
   }
 
   getHome2dBackground(): Home2dBackgroundConfig {

@@ -1162,11 +1162,15 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   toggleTopView() {
     if (!this.camera || !this.controls) return;
     this.stopCameraMotion();
+    this.pendingTopViewMode = false;
+    this.restoredTopViewMode = false;
     if (!this.topViewMode) {
       this.setTopView();
       this.statusText = '俯视摆放视图';
     } else {
-      this.activatePerspectiveCamera(true);
+      // The perspective camera keeps the exact orbit used before entering top view.
+      // Reframing here can restore a stale low-angle view and make the model look flattened.
+      this.activatePerspectiveCamera(false);
       this.statusText = '立体浏览视图';
     }
     this.controls?.update();
@@ -1986,7 +1990,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
 
   private frameCamera() {
     if (!this.camera || !this.controls) return;
-    if (this.placementMode || this.topViewMode) {
+    if (this.topViewMode) {
       this.setTopView();
       return;
     }
@@ -3233,7 +3237,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.resizeRenderer();
     const nextAspect = Math.max(0.01, (host?.clientWidth || 1) / Math.max(1, host?.clientHeight || 1));
     if (Math.abs(previousAspect - nextAspect) > 0.04) {
-      if (this.topViewMode || this.placementMode) this.setTopView();
+      if (this.topViewMode) this.setTopView();
       else this.frameCamera();
       this.controls?.update();
     }

@@ -259,7 +259,9 @@
         </button>
         <button type="button" class="sidebar-item" [class.active]="topViewMode"
           (click)="toggleTopView()">
-          <i class="fal fa-level-down-alt"></i><span>俯视</span>
+          <i class="fal" [class.fa-cube]="topViewMode"
+            [class.fa-level-down-alt]="!topViewMode"></i>
+          <span>{{ topViewMode ? '立体' : '俯视' }}</span>
         </button>
         <button type="button" class="sidebar-item" *ngIf="!cameraPathOpen"
           [class.active]="autoRotate" [disabled]="editUnlocked || placementMode"

@@ -7,7 +7,6 @@ import { IonicModule } from '@ionic/angular';
 
 import { DevicePage } from './device.page';
 import { Layouter2Module } from './layouter2/layouter2.module';
-import { BlinkerTimerModule } from 'src/app/sections/timer/timer.module';
 import { Customizer } from './customizer/customizer.component';
 import { TranslateModule } from '@ngx-translate/core';
 import { LayouterGuard } from './layouter2/layouter.guard';
@@ -30,7 +29,6 @@ const routes: Routes = [
     FormsModule,
     IonicModule,
     DirectivesModule,
-    BlinkerTimerModule,
     Layouter2Module,
     DeviceTemplateModule,
     RouterModule.forChild(routes),

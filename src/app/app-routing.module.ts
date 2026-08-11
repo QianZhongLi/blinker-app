@@ -3,6 +3,10 @@ import { PreloadAllModules, RouterModule, Routes } from '@angular/router';
 
 const routes: Routes = [
   {
+    path: 'timer',
+    loadChildren: () => import('./sections/timer/timer.module').then(module => module.BlinkerTimerModule)
+  },
+  {
     path: 'floorplan-3d',
     loadChildren: () => import('./sections/settings/floorplan-3d.module').then(module => module.Floorplan3dModule)
   },

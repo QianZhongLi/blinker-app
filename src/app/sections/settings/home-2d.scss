@@ -1,5 +1,6 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
   height: 100%;
   background: #eef1f4;
 }
@@ -9,13 +10,267 @@
   --color: #fff;
 }
 
+.header-icon {
+  width: 42px;
+  height: 42px;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font-size: 21px;
+}
+
+.header-file-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.header-file-button input {
+  display: none;
+}
+
 ion-content {
   --background: #eef1f4;
 }
 
-.home-2d-canvas {
+.plane-shell {
   width: 100%;
   height: 100%;
-  min-height: 100%;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.home-2d-canvas {
+  width: 100%;
+  min-height: 0;
+  position: relative;
+  flex: 1;
+  overflow: hidden;
   background-color: #eef1f4;
+}
+
+.plane-device-card {
+  width: 132px;
+  height: 84px;
+  padding: 0;
+  position: absolute;
+  z-index: 3;
+  border: 0;
+  border-radius: 8px;
+  color: #666;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: 0 2px 10px rgba(24, 54, 76, 0.16);
+  cursor: pointer;
+  transform-origin: center;
+  user-select: none;
+  touch-action: none;
+}
+
+.plane-device-card.offline {
+  opacity: 0.55;
+}
+
+.plane-device-card.on {
+  color: #fff;
+  background: linear-gradient(312deg, #3776f6 0%, #58a0fa 100%);
+}
+
+.plane-device-card.selected {
+  box-shadow: 0 0 0 2px #389bee, 0 4px 14px rgba(20, 91, 144, 0.28);
+}
+
+.plane-shell.editing .plane-device-card {
+  cursor: grab;
+}
+
+.plane-device-card > img {
+  width: 48px;
+  height: 48px;
+  position: absolute;
+  left: 9px;
+  top: 9px;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.plane-device-name {
+  max-width: 82px;
+  position: absolute;
+  left: 10px;
+  bottom: 8px;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.plane-device-switch {
+  width: 34px;
+  height: 34px;
+  position: absolute;
+  right: 9px;
+  bottom: 9px;
+  border: 0;
+  border-radius: 50%;
+  color: #389bee;
+  background: #fff;
+  font-size: 15px;
+}
+
+.plane-device-switch.waiting::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border: 2px solid rgba(56, 155, 238, 0.22);
+  border-top-color: #389bee;
+  border-radius: 50%;
+  animation: plane-switch-wait 0.85s linear infinite;
+}
+
+@keyframes plane-switch-wait {
+  to { transform: rotate(360deg); }
+}
+
+.plane-selection-tools {
+  min-height: 42px;
+  padding: 5px 8px;
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  transform: translateX(-50%);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 3px 12px rgba(30, 66, 91, 0.2);
+}
+
+.plane-selection-tools strong {
+  max-width: 140px;
+  overflow: hidden;
+  color: #44525c;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.plane-selection-tools button {
+  width: 32px;
+  height: 32px;
+  border: 1px solid #c7d9e6;
+  border-radius: 5px;
+  color: #389bee;
+  background: #fff;
+}
+
+.plane-selection-tools button.danger {
+  color: #ef5350;
+}
+
+.unplaced-device-dock {
+  min-height: 102px;
+  padding: 8px 10px 9px;
+  flex: 0 0 102px;
+  border-top: 1px solid #d9e0e5;
+  background: rgba(246, 248, 249, 0.98);
+}
+
+.dock-heading {
+  height: 25px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.dock-heading strong {
+  color: #394750;
+  font-size: 12px;
+}
+
+.dock-heading small {
+  color: #8a959c;
+  font-size: 10px;
+}
+
+.dock-list {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.dock-device {
+  width: 104px;
+  height: 62px;
+  padding: 5px 7px;
+  flex: 0 0 104px;
+  border: 1px solid #e0e5e8;
+  border-radius: 6px;
+  color: #56636c;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(38, 62, 78, 0.08);
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.editing .dock-device {
+  border-color: #91c9f1;
+  cursor: grab;
+}
+
+.dock-device img {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+}
+
+.dock-device span {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 10px;
+  line-height: 14px;
+  text-overflow: ellipsis;
+}
+
+::ng-deep .plane-device-drag-ghost {
+  max-width: 140px;
+  padding: 7px 10px;
+  position: fixed;
+  z-index: 10000;
+  border: 1px solid #389bee;
+  border-radius: 6px;
+  color: #287fbd;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 3px 10px rgba(38, 62, 78, 0.18);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+@media (max-width: 480px) {
+  .plane-device-card {
+    width: 112px;
+    height: 72px;
+  }
+
+  .plane-device-card > img {
+    width: 40px;
+    height: 40px;
+  }
+
+  .plane-device-switch {
+    width: 31px;
+    height: 31px;
+    right: 7px;
+    bottom: 7px;
+  }
 }

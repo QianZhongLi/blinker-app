@@ -5,8 +5,8 @@
         <i class="fal fa-angle-left"></i>
       </button>
     </ion-buttons>
-    <ion-title>立体视图</ion-title>
-    <ion-buttons slot="end">
+    <ion-title>{{ planeCaptureMode ? '截取平面图' : '立体视图' }}</ion-title>
+    <ion-buttons slot="end" *ngIf="!planeCaptureMode">
       <button type="button" class="header-icon" title="复制户型 JSON" (click)="copyPlanJson()">
         <i class="fal fa-copy"></i>
       </button>
@@ -22,7 +22,7 @@
 
 <ion-content class="floorplan-page" [scrollY]="false">
   <div class="floorplan-shell">
-    <section class="space-band" aria-label="住宅与房间">
+    <section class="space-band" aria-label="住宅与房间" *ngIf="!planeCaptureMode">
       <label>
         <span>住宅</span>
         <select [ngModel]="selectedHomeId" (ngModelChange)="selectHome($event)">
@@ -42,7 +42,7 @@
         <i class="fal fa-door-open"></i><i class="fal fa-plus"></i>
       </button>
     </section>
-    <section class="mode-band" *ngIf="editUnlocked">
+    <section class="mode-band" *ngIf="editUnlocked && !planeCaptureMode">
       <div class="mode-segment" role="tablist" aria-label="户型编辑模式">
         <button type="button" [class.active]="activeMode==='preview'" (click)="setActiveMode('preview')">
           <i class="fal fa-cube"></i><span>展示</span>
@@ -220,7 +220,8 @@
     <section class="preview-workspace" *ngIf="activeMode==='preview'"
       [class.placement-open]="placementMode"
       [class.camera-open]="cameraPathOpen && editUnlocked"
-      [class.has-device-dock]="unplacedDeviceIds.length > 0">
+      [class.has-device-dock]="unplacedDeviceIds.length > 0 && !planeCaptureMode"
+      [class.capture-mode]="planeCaptureMode">
       <div #threeHost class="three-host" aria-label="3D 户型预览"
         (dragover)="allowDeviceDrop($event)"
         (drop)="dropDeviceOnModel($event)"
@@ -234,7 +235,7 @@
         [attr.data-model-height]="modelDiagnostics?.height"
         [attr.data-model-depth]="modelDiagnostics?.depth"
         [attr.data-camera-projection]="topViewMode ? 'orthographic' : 'perspective'"></div>
-      <div class="simplify-panel" *ngIf="glbModelName && modelSettingsOpen">
+      <div class="simplify-panel" *ngIf="glbModelName && modelSettingsOpen && !planeCaptureMode">
         <label>简化平滑 <b>{{ glbSimplifyPercent }}%</b></label>
         <ion-range min="0" max="100" step="5" [(ngModel)]="glbSimplifyPercent"
           (ionChange)="onGlbSimplifyChange()"></ion-range>
@@ -244,7 +245,7 @@
           (ionChange)="onGlbScaleChange()"></ion-range>
         <button type="button" class="restore-model" (click)="resetGlbScale()">恢复原大小</button>
       </div>
-      <div class="preview-sidebar" aria-label="3D 视图工具">
+      <div class="preview-sidebar" aria-label="3D 视图工具" *ngIf="!planeCaptureMode">
         <button type="button" class="sidebar-item" [class.active]="editUnlocked" (click)="toggleEditLock()">
           <i class="fal" [class.fa-lock-open]="editUnlocked" [class.fa-lock]="!editUnlocked"></i>
           <span>{{ editUnlocked ? '锁定' : '编辑' }}</span>
@@ -283,7 +284,7 @@
           <i class="fal fa-sliders-h"></i><span>模型</span>
         </button>
       </div>
-      <section class="placement-panel" *ngIf="placementMode" aria-label="设备摆放工具">
+      <section class="placement-panel" *ngIf="placementMode && !planeCaptureMode" aria-label="设备摆放工具">
         <input #deviceGlbInput class="mode-file-input" type="file" accept=".glb,model/gltf-binary"
           (change)="importSelectedDeviceGlb($event)">
         <div class="placement-heading">
@@ -341,7 +342,7 @@
           </div>
         </div>
       </section>
-      <section class="camera-path-panel" *ngIf="cameraPathOpen && editUnlocked">
+      <section class="camera-path-panel" *ngIf="cameraPathOpen && editUnlocked && !planeCaptureMode">
         <div class="panel-heading">
           <strong>拍摄镜头</strong><small>方向键调整，按路径匀速航拍</small>
         </div>
@@ -388,7 +389,23 @@
           <button type="button" [disabled]="!cameraPath.length" (click)="clearCameraPath()"><i class="fal fa-trash"></i>清空</button>
         </div>
       </section>
-      <section class="unplaced-device-dock" *ngIf="unplacedDeviceIds.length > 0" [class.editing]="placementMode">
+      <section class="plane-capture-panel" *ngIf="planeCaptureMode" aria-label="俯视图截取设置">
+        <label>
+          <span>模型大小 <b>{{ captureZoom | number:'1.1-2' }}×</b></span>
+          <input type="range" min="0.5" max="2.5" step="0.05" [ngModel]="captureZoom"
+            (ngModelChange)="applyCaptureZoom($event)">
+        </label>
+        <label class="capture-device-toggle">
+          <input type="checkbox" [ngModel]="captureHideDevices"
+            (ngModelChange)="setCaptureHideDevices($event)">
+          <span>隐藏已摆放设备</span>
+        </label>
+        <small>可拖动画面、滚轮或双指缩放，调整好后再保存。</small>
+        <button type="button" class="capture-save" (click)="savePlaneCapture()">
+          <i class="fal fa-camera"></i><span>截图保存</span>
+        </button>
+      </section>
+      <section class="unplaced-device-dock" *ngIf="unplacedDeviceIds.length > 0 && !planeCaptureMode" [class.editing]="placementMode">
         <div class="dock-heading">
           <strong>未放入户型</strong>
           <small>{{ placementMode ? '拖到模型中，或轻点放到中心' : '点击打开设备' }}</small>
@@ -403,7 +420,7 @@
           </button>
         </div>
       </section>
-      <div class="preview-facts">
+      <div class="preview-facts" *ngIf="!planeCaptureMode">
         <span *ngIf="glbModelName" class="glb-fact" [title]="glbModelName">GLB 模型预览</span>
         <ng-container *ngIf="!glbModelName">
           <span>{{ planWidthMeters | number:'1.1-1' }} × {{ planDepthMeters | number:'1.1-1' }} m</span>

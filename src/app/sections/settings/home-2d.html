@@ -4,9 +4,60 @@
       <ion-back-button text="" defaultHref="/view/home" color="light"></ion-back-button>
     </ion-buttons>
     <ion-title>平面</ion-title>
+    <ion-buttons slot="end">
+      <button type="button" class="header-icon" title="从 3D 截取俯视图" (click)="captureFrom3d()">
+        <i class="fal fa-camera"></i>
+      </button>
+      <label class="header-icon header-file-button" title="选择平面图片" aria-label="选择平面图片">
+        <input type="file" accept="image/png,image/jpeg,image/webp" (change)="importPlaneImage($event)">
+        <i class="fal fa-image"></i>
+      </label>
+      <button type="button" class="header-icon" [title]="editUnlocked ? '完成摆放' : '编辑设备摆放'"
+        (click)="toggleEditLock()">
+        <i class="fal" [class.fa-lock-open]="editUnlocked" [class.fa-lock]="!editUnlocked"></i>
+      </button>
+    </ion-buttons>
   </ion-toolbar>
 </ion-header>
 
 <ion-content fullscreen scrollY="false">
-  <div class="home-2d-canvas" [ngStyle]="backgroundStyle"></div>
+  <div class="plane-shell" [class.editing]="editUnlocked">
+    <div #planeCanvas class="home-2d-canvas" [ngStyle]="backgroundStyle"
+      (dragover)="allowDrop($event)" (drop)="dropDevice($event)">
+      <article class="plane-device-card" *ngFor="let deviceId of placedDeviceIds"
+        [class.on]="isDeviceOn(deviceId)" [class.offline]="!isDeviceAvailable(deviceId)"
+        [class.selected]="selectedDeviceId===deviceId" [ngStyle]="getPlacementStyle(deviceId)"
+        (click)="openPlacedDevice(deviceId)" (pointerdown)="beginPlacedDrag($event,deviceId)">
+        <img [src]="getDeviceIconUrl(deviceId)" alt="">
+        <span class="plane-device-name">{{ getDeviceName(deviceId) }}</span>
+        <button type="button" class="plane-device-switch" *ngIf="hasDeviceSwitch(deviceId)"
+          [class.waiting]="isSwitchWaiting(deviceId)" title="设备总开关"
+          (pointerdown)="$event.stopPropagation()" (click)="tapSwitch($event,deviceId)">
+          <i class="fal fa-power-off"></i>
+        </button>
+      </article>
+    </div>
+
+    <section class="plane-selection-tools" *ngIf="editUnlocked && selectedPlacement">
+      <strong>{{ selectedDeviceName }}</strong>
+      <button type="button" title="缩小" (click)="scaleSelected(-0.1)"><i class="fal fa-search-minus"></i></button>
+      <button type="button" title="放大" (click)="scaleSelected(0.1)"><i class="fal fa-search-plus"></i></button>
+      <button type="button" class="danger" title="移回底部" (click)="removeSelected()"><i class="fal fa-level-down-alt"></i></button>
+    </section>
+
+    <section class="unplaced-device-dock" *ngIf="unplacedDeviceIds.length">
+      <div class="dock-heading">
+        <strong>未放入平面</strong>
+        <small>{{ editUnlocked ? '拖到图片中，或轻点放到中心' : '点击打开设备' }}</small>
+      </div>
+      <div class="dock-list" horizontalScroll>
+        <button type="button" class="dock-device" *ngFor="let deviceId of unplacedDeviceIds"
+          [draggable]="editUnlocked" (dragstart)="onUnplacedDeviceDragStart($event,deviceId)"
+          (pointerdown)="beginUnplacedTouchDrag($event,deviceId)" (click)="onUnplacedDeviceClick(deviceId)">
+          <img [src]="getDeviceIconUrl(deviceId)" alt="">
+          <span>{{ getDeviceName(deviceId) }}</span>
+        </button>
+      </div>
+    </section>
+  </div>
 </ion-content>

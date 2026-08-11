@@ -180,6 +180,9 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   cameraPositionZ = 8;
   cameraTargetY = 0;
   cameraFov = 36;
+  planeCaptureMode = false;
+  captureHideDevices = true;
+  captureZoom = 1;
   spatialHomes: SpatialHome[] = [];
   selectedHomeId = '';
   selectedRoomId = '';
@@ -255,6 +258,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.returnUrl = String(this.route.snapshot.queryParamMap.get('return') || '');
     this.pendingPlacementMode = this.route.snapshot.queryParamMap.get('place') === '1';
     this.pendingTopViewMode = this.route.snapshot.queryParamMap.get('view') === 'top';
+    this.planeCaptureMode = this.route.snapshot.queryParamMap.get('capturePlane') === '1';
     const assignment = this.focusDeviceId ? this.spatialHomeService.getAssignment(this.focusDeviceId) : null;
     const homeId = String(this.route.snapshot.queryParamMap.get('home') || assignment?.homeId || this.spatialHomeService.active.homeId);
     const roomId = String(this.route.snapshot.queryParamMap.get('room') || assignment?.roomId || this.spatialHomeService.active.roomId);
@@ -275,6 +279,10 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     } else {
       this.activeMode = 'edit';
       this.editUnlocked = true;
+      if (this.planeCaptureMode) {
+        this.planeCaptureMode = false;
+        this.noticeService.showToast('请先导入 GLB 或完成描墙，再截取俯视图');
+      }
     }
     if (!environment.production) {
       setTimeout(() => void this.loadQaGlbFixture());
@@ -282,7 +290,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
-    if (this.scene) {
+    if (this.scene && !this.planeCaptureMode) {
       this.captureHomeBannerPreview();
       void this.writeStoredDeviceLayout().catch(() => { });
     }
@@ -408,6 +416,10 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   async back() {
+    if (this.planeCaptureMode) {
+      this.navCtrl.navigateBack(this.returnUrl || '/home-2d');
+      return;
+    }
     if (this.scene) {
       this.captureHomeBannerPreview();
       try {
@@ -1614,7 +1626,56 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.topViewMode = true;
     this.bindControls(camera, target);
     this.controls.enableRotate = false;
+    if (this.planeCaptureMode) camera.zoom = this.captureZoom;
+    camera.updateProjectionMatrix();
     this.controls.update();
+  }
+
+  applyCaptureZoom(value: number) {
+    this.captureZoom = this.clampNumber(Number(value), 1, 0.5, 2.5);
+    if (!this.planeCaptureMode || this.camera !== this.orthographicCamera || !this.orthographicCamera) return;
+    this.orthographicCamera.zoom = this.captureZoom;
+    this.orthographicCamera.updateProjectionMatrix();
+    this.controls?.update();
+  }
+
+  setCaptureHideDevices(hidden: boolean) {
+    this.captureHideDevices = !!hidden;
+    if (!this.planeCaptureMode) return;
+    this.deviceMeshes.forEach(mesh => mesh.visible = !this.captureHideDevices);
+  }
+
+  async savePlaneCapture() {
+    if (!this.planeCaptureMode || !this.renderer || !this.scene || !this.camera) return;
+    try {
+      this.renderer.render(this.scene, this.camera);
+      const source = this.renderer.domElement;
+      if (!source.width || !source.height) throw new Error('3D 画面尚未完成');
+      const canvas = document.createElement('canvas');
+      const maxSide = 1600;
+      const scale = Math.min(1, maxSide / Math.max(source.width, source.height));
+      canvas.width = Math.max(1, Math.round(source.width * scale));
+      canvas.height = Math.max(1, Math.round(source.height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('当前设备无法截取 3D 画面');
+      context.fillStyle = '#eef1f3';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(source, 0, 0, canvas.width, canvas.height);
+      const now = new Date();
+      const pad = (value: number) => String(value).padStart(2, '0');
+      const name = `3D俯视图-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.jpg`;
+      const saved = await this.viewService.setHome2dBackground({
+        img: canvas.toDataURL('image/jpeg', 0.86),
+        isFull: false,
+        name
+      });
+      if (!saved) throw new Error('本机存储空间不足');
+      this.viewService.setViewMode('2d', false);
+      this.noticeService.showToast('俯视图已保存到平面视图');
+      this.navCtrl.navigateBack(this.returnUrl || '/home-2d');
+    } catch (error) {
+      this.noticeService.showToast(error instanceof Error ? error.message : '俯视图截取失败');
+    }
   }
 
   onCalibrationMetersInput(event: Event) {
@@ -2227,6 +2288,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     ids.filter(deviceId => !!this.devicePlacements[deviceId]).forEach(deviceId => {
       const placement = this.devicePlacements[deviceId];
       const mesh = this.createDeviceMesh(deviceId, placement);
+      mesh.visible = !(this.planeCaptureMode && this.captureHideDevices);
       (this.modelVisualRoot || this.scene).add(mesh);
       this.deviceMeshes.push(mesh);
     });
@@ -2295,8 +2357,9 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     switchOn: boolean
   ): THREE.CanvasTexture {
     const canvas = document.createElement('canvas');
-    canvas.width = style === 'switch' ? 320 : 256;
-    canvas.height = style === 'switch' ? 200 : 256;
+    const cardLike = style === 'card' || style === 'switch';
+    canvas.width = cardLike ? 320 : 256;
+    canvas.height = cardLike ? 200 : 256;
     const context = canvas.getContext('2d');
     const texture = new THREE.CanvasTexture(canvas);
     texture.encoding = THREE.sRGBEncoding;
@@ -2325,7 +2388,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
         texture.needsUpdate = true;
         return;
       }
-      if (style === 'switch') {
+      if (cardLike) {
         context.save();
         context.shadowColor = 'rgba(30, 74, 105, 0.22)';
         context.shadowBlur = 12;
@@ -2354,38 +2417,40 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
         context.textBaseline = 'middle';
         context.fillText(this.ellipsizeCanvasText(context, name, 205), 24, 151);
 
-        context.beginPath();
-        context.arc(270, 145, 32, 0, Math.PI * 2);
-        context.fillStyle = '#fff';
-        context.fill();
-        context.strokeStyle = renderedSwitchOn ? '#fff' : '#d8e0e5';
-        context.lineWidth = 2;
-        context.stroke();
-        context.strokeStyle = '#389bee';
-        context.lineWidth = 5;
-        context.lineCap = 'round';
-        context.beginPath();
-        context.arc(270, 147, 13, -Math.PI * 0.35, Math.PI * 1.35);
-        context.stroke();
-        context.beginPath();
-        context.moveTo(270, 125);
-        context.lineTo(270, 143);
-        context.stroke();
-        if (renderedPending) {
-          const start = (renderedPendingPhase % 60) / 60 * Math.PI * 2 - Math.PI / 2;
+        if (style === 'switch') {
           context.beginPath();
-          context.arc(270, 145, 38, 0, Math.PI * 2);
-          context.strokeStyle = renderedSwitchOn
-            ? 'rgba(255,255,255,0.28)'
-            : 'rgba(56,155,238,0.22)';
-          context.lineWidth = 4;
+          context.arc(270, 145, 32, 0, Math.PI * 2);
+          context.fillStyle = '#fff';
+          context.fill();
+          context.strokeStyle = renderedSwitchOn ? '#fff' : '#d8e0e5';
+          context.lineWidth = 2;
           context.stroke();
-          context.beginPath();
-          context.arc(270, 145, 38, start, start + Math.PI * 0.72);
-          context.strokeStyle = renderedSwitchOn ? '#fff' : '#389bee';
-          context.lineWidth = 4;
+          context.strokeStyle = '#389bee';
+          context.lineWidth = 5;
           context.lineCap = 'round';
+          context.beginPath();
+          context.arc(270, 147, 13, -Math.PI * 0.35, Math.PI * 1.35);
           context.stroke();
+          context.beginPath();
+          context.moveTo(270, 125);
+          context.lineTo(270, 143);
+          context.stroke();
+          if (renderedPending) {
+            const start = (renderedPendingPhase % 60) / 60 * Math.PI * 2 - Math.PI / 2;
+            context.beginPath();
+            context.arc(270, 145, 38, 0, Math.PI * 2);
+            context.strokeStyle = renderedSwitchOn
+              ? 'rgba(255,255,255,0.28)'
+              : 'rgba(56,155,238,0.22)';
+            context.lineWidth = 4;
+            context.stroke();
+            context.beginPath();
+            context.arc(270, 145, 38, start, start + Math.PI * 0.72);
+            context.strokeStyle = renderedSwitchOn ? '#fff' : '#389bee';
+            context.lineWidth = 4;
+            context.lineCap = 'round';
+            context.stroke();
+          }
         }
         texture.needsUpdate = true;
         return;

@@ -20,6 +20,58 @@ export interface StoredSpatialImage {
 export class SpatialAssetStoreService {
   readonly maxGlbBytes = 15 * 1024 * 1024;
 
+  prepareImageFile(file: File): Promise<string> {
+    if (!/^image\/(png|jpeg|webp)$/i.test(file?.type || '')) {
+      return Promise.reject(new Error('请选择 PNG、JPEG 或 WebP 图片'));
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      return Promise.reject(new Error('图片不能超过 20MB'));
+    }
+
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('无法读取本地图片'));
+      reader.onload = () => {
+        const image = new Image();
+        image.onerror = () => reject(new Error('图片格式无法识别'));
+        image.onload = () => {
+          const maxSide = 1600;
+          const maxDataUrlChars = 900 * 1024;
+          const ratio = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
+          let width = Math.max(1, Math.round(image.naturalWidth * ratio));
+          let height = Math.max(1, Math.round(image.naturalHeight * ratio));
+          let quality = 0.82;
+          const canvas = document.createElement('canvas');
+          const context = canvas.getContext('2d');
+          if (!context) {
+            reject(new Error('当前设备无法处理图片'));
+            return;
+          }
+
+          for (let attempt = 0; attempt < 6; attempt++) {
+            canvas.width = width;
+            canvas.height = height;
+            context.fillStyle = '#ffffff';
+            context.fillRect(0, 0, width, height);
+            context.drawImage(image, 0, 0, width, height);
+            const dataUrl = canvas.toDataURL('image/jpeg', quality);
+            if (dataUrl.length <= maxDataUrlChars) {
+              resolve(dataUrl);
+              return;
+            }
+            width = Math.max(1, Math.round(width * 0.82));
+            height = Math.max(1, Math.round(height * 0.82));
+            quality = Math.max(0.58, quality - 0.05);
+          }
+
+          reject(new Error('图片内容过大，请裁剪后再试'));
+        };
+        image.src = String(reader.result || '');
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   async importGlb(storageId: string, file: File): Promise<StoredSpatialGlb> {
     if (!/\.glb$/i.test(file?.name || '')) {
       throw new Error('请选择 .glb 模型文件');
@@ -69,6 +121,29 @@ export class SpatialAssetStoreService {
       transaction.onerror = () => reject(transaction.error);
     });
     database.close();
+  }
+
+  async writeRecord<T extends { id: string }>(stored: T): Promise<void> {
+    if (!stored?.id) throw new Error('Invalid spatial record');
+    const database = await this.openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction('plans', 'readwrite');
+      transaction.objectStore('plans').put(stored);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+    });
+    database.close();
+  }
+
+  async readRecord<T>(storageId: string): Promise<T | null> {
+    const database = await this.openDatabase();
+    const result = await new Promise<T | null>((resolve, reject) => {
+      const request = database.transaction('plans', 'readonly').objectStore('plans').get(storageId);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error);
+    });
+    database.close();
+    return result;
   }
 
   async readImage(storageId: string): Promise<StoredSpatialImage | null> {

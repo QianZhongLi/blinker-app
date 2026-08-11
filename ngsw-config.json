@@ -3,14 +3,27 @@
   "index": "/index.html",
   "assetGroups": [
     {
-      "name": "blinker-pwa",
+      "name": "blinker-shell",
       "installMode": "prefetch",
       "resources": {
         "files": [
           "/favicon.ico",
           "/index.html",
           "/manifest.webmanifest",
-          "/*.css",
+          "/runtime*.js",
+          "/polyfills*.js",
+          "/main*.js",
+          "/scripts*.js",
+          "/*.css"
+        ]
+      }
+    },
+    {
+      "name": "blinker-route-chunks",
+      "installMode": "lazy",
+      "updateMode": "lazy",
+      "resources": {
+        "files": [
           "/*.js"
         ]
       }

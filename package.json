@@ -15,6 +15,7 @@
     "android": "ionic cordova build android --configuration production --release",
     "test": "ng test",
     "test:protocol": "powershell -ExecutionPolicy Bypass -File scripts/protocol-smoke-test.ps1",
+    "test:pwa-cache": "node scripts/pwa-cache-policy-check.js",
     "benchmark:layouter": "powershell -ExecutionPolicy Bypass -File scripts/layouter-wire-benchmark.ps1",
     "lint": "ng lint",
     "e2e": "ng e2e"

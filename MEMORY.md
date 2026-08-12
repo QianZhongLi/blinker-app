@@ -4,12 +4,25 @@ Read this before changing the PWA/APP code.
 
 ## Current Target
 
-- Active APP: `6APP/blinker-app-3.0/blinker-app-master`
+- Active APP: `6APP/blinker-app`
+- Active integration branch: `dev-qzl`; every new change starts from a dedicated `feature/*`, `fix/*`, `perf/*`, or `docs/*` branch.
+- `origin`: `QianZhongLi/blinker-app`, the single personal APP repository.
+- `history-source`: `QianZhongLi/blinker-app-master`, read-only until migration verification and retirement are complete.
+- `company`: `ailyProject/aily-blinker-app`, read-only from this workspace; only explicitly selected features are ported through separate company branches/PRs.
 - Read-only official baseline for connection behavior: `6APP/blinker-app-master`
 - Local PWA entry after `start-all.py`: `http://localhost:8080`
-- `8080` serves the outer directory `6APP/blinker-app-3.0/dist`, while Angular builds into `blinker-app-master/www`.
+- The current build writes Angular output to `6APP/blinker-app/www` and syncs it to `6APP/dist`.
 - `npm run build` is wired to run `ng build` and then `scripts/sync-www-to-dist.js`; do not stop after `ng build` when the user is testing through `8080`.
 - Refreshing `/view/home` and `/device/...` should return the SPA shell, not 404.
+
+## Git Delivery Rules
+
+- One functional behavior equals one branch and one focused commit series. Do not use date snapshots as development branches.
+- Keep `main` stable. Use `dev-qzl` only as an integration line; open feature branches from it and merge only after tests pass.
+- `archive/qzl-full-20260812` preserves the complete personal build migrated from the former test repository. It is an archive/reference branch, not a PR to the company repository.
+- The imported source history contains two historical bulk commits whose original intermediate steps never existed. Do not fake those steps by committing folders separately.
+- Before pushing, report the target repository, branch, commits, affected behavior, and verification result. Never push the complete personal APP to `company`.
+- See `docs/GITHUB_WORKFLOW.md` for repository roles, branch names, migration evidence, and where reviewers inspect functional commits.
 
 ## Protocol Rules
 

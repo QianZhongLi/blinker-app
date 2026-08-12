@@ -139,6 +139,7 @@ interface StoredDeviceLayout {
 })
 export class Floorplan3dPage implements OnInit, OnDestroy {
   @ViewChild('editorSvg') editorSvg: ElementRef<SVGSVGElement>;
+  @ViewChild('previewWorkspace') previewWorkspace: ElementRef<HTMLElement>;
   @ViewChild('threeHost') threeHost: ElementRef<HTMLDivElement>;
   @ViewChild('glbInput') glbInput: ElementRef<HTMLInputElement>;
   @ViewChild('deviceGlbInput') deviceGlbInput: ElementRef<HTMLInputElement>;
@@ -183,6 +184,8 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   cameraPathPlaying = false;
   selectedCameraWaypointIndex = -1;
   cameraWaypointDragIndex = -1;
+  showCenterModelAction = false;
+  tourFullscreenActive = false;
   topViewMode = false;
   cameraPositionX = 0;
   cameraPositionY = 8;
@@ -250,6 +253,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   private canvasPointerDown = (event: PointerEvent) => this.onCanvasPointerDown(event);
   private canvasPointerMove = (event: PointerEvent) => this.onCanvasPointerMove(event);
   private canvasPointerUp = (event: PointerEvent) => this.onCanvasPointerUp(event);
+  private fullscreenChangeHandler = () => this.onFullscreenChange();
 
   constructor(
     private navCtrl: NavController,
@@ -266,6 +270,8 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   ) { }
 
   async ngOnInit() {
+    document.addEventListener('fullscreenchange', this.fullscreenChangeHandler);
+    document.addEventListener('webkitfullscreenchange', this.fullscreenChangeHandler as EventListener);
     const qaGlb = !environment.production && new URLSearchParams(window.location.search).get('qaGlb');
     this.focusDeviceId = String(this.route.snapshot.queryParamMap.get('device') || '');
     this.returnUrl = String(this.route.snapshot.queryParamMap.get('return') || '');
@@ -303,6 +309,8 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    document.removeEventListener('fullscreenchange', this.fullscreenChangeHandler);
+    document.removeEventListener('webkitfullscreenchange', this.fullscreenChangeHandler as EventListener);
     if (this.scene && !this.planeCaptureMode) {
       this.captureHomeBannerPreview();
       void this.writeStoredDeviceLayout().catch(() => { });
@@ -525,6 +533,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.modelVisualRoot = null;
     this.glbGroundObjects = [];
     this.glbModelName = '';
+    this.showCenterModelAction = false;
     this.glbScale = 1;
     this.glbAppliedScale = 1;
     this.showTracedModel = false;
@@ -924,6 +933,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.glbBuffer = null;
     this.glbSpan = null;
     this.glbModelName = '';
+    this.showCenterModelAction = false;
     this.glbScale = 1;
     this.glbAppliedScale = 1;
     this.showTracedModel = false;
@@ -982,6 +992,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       this.validateGlbBuffer(buffer);
       this.glbBuffer = buffer;
       this.glbModelName = file.name;
+      this.showCenterModelAction = true;
       this.glbScale = 1;
       this.glbAppliedScale = 1;
       this.statusText = 'GLB 模型已导入，保存后生效于本机';
@@ -997,6 +1008,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.glbBuffer = null;
     this.glbSpan = null;
     this.glbModelName = '';
+    this.showCenterModelAction = false;
     this.glbScale = 1;
     this.glbAppliedScale = 1;
     this.showTracedModel = false;
@@ -1085,7 +1097,6 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
 
   centerModel() {
     if (!this.glbModelRoot || !this.scene) {
-      this.resetCamera();
       return;
     }
     // 归中只移动模型和操作中心，不改变用户当前镜头；“视角”按钮才负责重新取景。
@@ -1094,7 +1105,58 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.controls?.target.set(0, this.glbSpan?.centerY || 0, 0);
     this.controls?.update();
     this.captureHomeBannerPreview();
+    this.showCenterModelAction = false;
     this.statusText = '模型与操作中心已归中';
+  }
+
+  async playCameraTourFullscreen() {
+    if (this.cameraPath.length < 2) {
+      this.noticeService.showToast('至少记录两个镜头位置');
+      return;
+    }
+    const workspace = this.previewWorkspace?.nativeElement as any;
+    const request = workspace?.requestFullscreen || workspace?.webkitRequestFullscreen;
+    this.ngZone.run(() => {
+      this.tourFullscreenActive = true;
+      this.previewCameraPath();
+    });
+    setTimeout(() => this.handleHostResize());
+    if (!request) return;
+    try {
+      await request.call(workspace);
+    } catch (_error) {
+      // 浏览器或嵌入式 WebView 禁止原生全屏时，保留页面级全屏兜底。
+      this.ngZone.run(() => {
+        this.tourFullscreenActive = true;
+      });
+    }
+  }
+
+  async exitCameraTourFullscreen() {
+    this.stopCameraMotion();
+    const fullscreenDocument = document as any;
+    const exit = fullscreenDocument.exitFullscreen || fullscreenDocument.webkitExitFullscreen;
+    try {
+      if (exit && this.getFullscreenElement()) await exit.call(fullscreenDocument);
+    } catch (_error) { }
+    this.ngZone.run(() => {
+      this.tourFullscreenActive = false;
+    });
+    setTimeout(() => this.handleHostResize());
+  }
+
+  private onFullscreenChange() {
+    const active = this.getFullscreenElement() === this.previewWorkspace?.nativeElement;
+    this.ngZone.run(() => {
+      if (this.tourFullscreenActive && !active) this.stopCameraMotion();
+      this.tourFullscreenActive = active;
+    });
+    setTimeout(() => this.handleHostResize());
+  }
+
+  private getFullscreenElement(): Element | null {
+    const fullscreenDocument = document as any;
+    return document.fullscreenElement || fullscreenDocument.webkitFullscreenElement || null;
   }
 
   toggleModelSettings() {

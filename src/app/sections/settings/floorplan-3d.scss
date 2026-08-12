@@ -508,6 +508,66 @@
   touch-action: none;
 }
 
+.tour-fullscreen-exit {
+  height: 38px;
+  padding: 0 12px;
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 20;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 6px;
+  color: #fff;
+  background: rgba(35, 49, 59, 0.78);
+  box-shadow: 0 3px 12px rgba(20, 31, 40, 0.25);
+}
+
+.tour-fullscreen-exit i {
+  margin-right: 6px;
+}
+
+.preview-workspace.tour-fullscreen,
+.preview-workspace:fullscreen,
+.preview-workspace:-webkit-full-screen {
+  width: 100vw;
+  height: 100vh;
+  min-height: 100vh;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  background: #f1f3f5;
+}
+
+.preview-workspace.tour-fullscreen .three-host,
+.preview-workspace:fullscreen .three-host,
+.preview-workspace:-webkit-full-screen .three-host {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.preview-workspace.tour-fullscreen .preview-sidebar,
+.preview-workspace.tour-fullscreen .simplify-panel,
+.preview-workspace.tour-fullscreen .placement-panel,
+.preview-workspace.tour-fullscreen .camera-path-panel,
+.preview-workspace.tour-fullscreen .unplaced-device-dock,
+.preview-workspace.tour-fullscreen .preview-facts,
+.preview-workspace:fullscreen .preview-sidebar,
+.preview-workspace:fullscreen .simplify-panel,
+.preview-workspace:fullscreen .placement-panel,
+.preview-workspace:fullscreen .camera-path-panel,
+.preview-workspace:fullscreen .unplaced-device-dock,
+.preview-workspace:fullscreen .preview-facts,
+.preview-workspace:-webkit-full-screen .preview-sidebar,
+.preview-workspace:-webkit-full-screen .simplify-panel,
+.preview-workspace:-webkit-full-screen .placement-panel,
+.preview-workspace:-webkit-full-screen .camera-path-panel,
+.preview-workspace:-webkit-full-screen .unplaced-device-dock,
+.preview-workspace:-webkit-full-screen .preview-facts {
+  display: none;
+}
+
 .preview-sidebar {
   width: 48px;
   max-height: calc(100% - 70px);

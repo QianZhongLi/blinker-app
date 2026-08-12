@@ -217,11 +217,12 @@
       </section>
     </ng-container>
 
-    <section class="preview-workspace" *ngIf="activeMode==='preview'"
+    <section #previewWorkspace class="preview-workspace" *ngIf="activeMode==='preview'"
       [class.placement-open]="placementMode"
       [class.camera-open]="cameraPathOpen && editUnlocked"
       [class.has-device-dock]="unplacedDeviceIds.length > 0 && !planeCaptureMode"
-      [class.capture-mode]="planeCaptureMode">
+      [class.capture-mode]="planeCaptureMode"
+      [class.tour-fullscreen]="tourFullscreenActive">
       <div #threeHost class="three-host" aria-label="3D 户型预览"
         (dragover)="allowDeviceDrop($event)"
         (drop)="dropDeviceOnModel($event)"
@@ -235,6 +236,10 @@
         [attr.data-model-height]="modelDiagnostics?.height"
         [attr.data-model-depth]="modelDiagnostics?.depth"
         [attr.data-camera-projection]="topViewMode ? 'orthographic' : 'perspective'"></div>
+      <button type="button" class="tour-fullscreen-exit" *ngIf="tourFullscreenActive"
+        (click)="exitCameraTourFullscreen()" title="退出漫游">
+        <i class="fal fa-compress"></i><span>退出</span>
+      </button>
       <div class="simplify-panel" *ngIf="glbModelName && modelSettingsOpen && !planeCaptureMode">
         <label>简化平滑 <b>{{ glbSimplifyPercent }}%</b></label>
         <ion-range min="0" max="100" step="5" [(ngModel)]="glbSimplifyPercent"
@@ -254,7 +259,7 @@
         <button type="button" class="sidebar-item" (click)="resetCamera()">
           <i class="fal fa-crosshairs"></i><span>视角</span>
         </button>
-        <button type="button" class="sidebar-item" *ngIf="glbModelName" (click)="centerModel()">
+        <button type="button" class="sidebar-item" *ngIf="showCenterModelAction" (click)="centerModel()">
           <i class="fal fa-compress-arrows-alt"></i><span>归中</span>
         </button>
         <button type="button" class="sidebar-item" [class.active]="topViewMode"
@@ -263,14 +268,18 @@
             [class.fa-level-down-alt]="!topViewMode"></i>
           <span>{{ topViewMode ? '鸟瞰' : '俯视' }}</span>
         </button>
-        <button type="button" class="sidebar-item" *ngIf="!cameraPathOpen"
-          [class.active]="autoRotate" [disabled]="editUnlocked || placementMode"
+        <button type="button" class="sidebar-item" *ngIf="!editUnlocked && !cameraPathOpen"
+          [class.active]="autoRotate"
           (click)="toggleAutoRotate()">
           <i class="fal fa-sync-alt"></i><span>旋转</span>
         </button>
-        <button type="button" class="sidebar-item" *ngIf="glbModelName && !cameraPathOpen"
+        <button type="button" class="sidebar-item" *ngIf="glbModelName && !editUnlocked && !cameraPathOpen"
           [class.active]="modelJumping" (click)="toggleModelJump()">
           <i class="fal fa-arrows-v"></i><span>跳跃</span>
+        </button>
+        <button type="button" class="sidebar-item" *ngIf="!editUnlocked && cameraPath.length >= 2"
+          [class.active]="cameraPathPlaying" (click)="playCameraTourFullscreen()">
+          <i class="fal fa-video"></i><span>漫游</span>
         </button>
         <button type="button" class="sidebar-item" *ngIf="deviceCount > 0 && editUnlocked"
           [class.active]="placementMode" (click)="togglePlacementMode()">

@@ -1168,10 +1168,13 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       this.setTopView();
       this.statusText = '俯视摆放视图';
     } else {
-      // The perspective camera keeps the exact orbit used before entering top view.
-      // Reframing here can restore a stale low-angle view and make the model look flattened.
-      this.activatePerspectiveCamera(false);
-      this.statusText = '立体浏览视图';
+      // Keep the current orthographic framing and only release the top-view lock.
+      // The user can then orbit from the exact same zoom and position without a camera jump.
+      this.topViewMode = false;
+      this.controls.enableRotate = true;
+      this.controls.enablePan = true;
+      this.controls.enableZoom = true;
+      this.statusText = '俯视锁定已取消，可拖动调整视角';
     }
     this.controls?.update();
     this.captureHomeBannerPreview();
@@ -3229,18 +3232,10 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
 
   private handleHostResize() {
     if (!this.camera) return;
-    const host = this.threeHost?.nativeElement;
-    const previousAspect = (this.camera as any).isPerspectiveCamera
-      ? (this.camera as THREE.PerspectiveCamera).aspect
-      : ((this.camera as THREE.OrthographicCamera).right - (this.camera as THREE.OrthographicCamera).left)
-        / Math.max(0.01, (this.camera as THREE.OrthographicCamera).top - (this.camera as THREE.OrthographicCamera).bottom);
+    // Panels can change the canvas aspect while a device is selected. Preserve the
+    // user's orbit/zoom and update projection dimensions only; never auto-frame here.
     this.resizeRenderer();
-    const nextAspect = Math.max(0.01, (host?.clientWidth || 1) / Math.max(1, host?.clientHeight || 1));
-    if (Math.abs(previousAspect - nextAspect) > 0.04) {
-      if (this.topViewMode) this.setTopView();
-      else this.frameCamera();
-      this.controls?.update();
-    }
+    this.controls?.update();
   }
 
   private destroyScene() {

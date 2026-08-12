@@ -623,6 +623,18 @@
   font-size: 14px;
 }
 
+.placement-panel.no-selection .placement-commands,
+.placement-panel.no-selection .placement-adjustments,
+.device-model-actions.inactive {
+  opacity: 0.42;
+}
+
+.placement-panel button:disabled,
+.placement-panel input:disabled {
+  cursor: default;
+  pointer-events: none;
+}
+
 .placement-commands .danger,
 .camera-waypoint .danger {
   color: #e24e45;

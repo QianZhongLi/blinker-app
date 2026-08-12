@@ -286,58 +286,62 @@
           <i class="fal fa-sliders-h"></i><span>模型</span>
         </button>
       </div>
-      <section class="placement-panel" *ngIf="placementMode && !planeCaptureMode" aria-label="设备摆放工具">
+      <section class="placement-panel" *ngIf="placementMode && !planeCaptureMode"
+        [class.no-selection]="!selectedPlacement" aria-label="设备摆放工具">
         <input #deviceGlbInput class="mode-file-input" type="file" accept=".glb,model/gltf-binary"
           (change)="importSelectedDeviceGlb($event)">
         <div class="placement-heading">
           <span>{{ selectedDeviceName || '请选择设备' }}</span>
           <small>拖动卡片调整位置</small>
         </div>
-        <div class="placement-commands" *ngIf="selectedDeviceId">
-          <button type="button" title="逆时针旋转" (click)="rotateSelected(-1)"><i class="fal fa-undo"></i></button>
-          <button type="button" title="顺时针旋转" (click)="rotateSelected(1)"><i class="fal fa-redo"></i></button>
-          <button type="button" title="缩小设备贴图" (click)="scaleSelected(-1)"><i class="fal fa-search-minus"></i></button>
-          <button type="button" title="放大设备贴图" (click)="scaleSelected(1)"><i class="fal fa-search-plus"></i></button>
-          <button type="button" title="移回底部列表" class="danger" (click)="removeSelectedPlacement()"><i class="fal fa-level-down-alt"></i></button>
+        <div class="placement-commands">
+          <button type="button" title="逆时针旋转" [disabled]="!selectedPlacement" (click)="rotateSelected(-1)"><i class="fal fa-undo"></i></button>
+          <button type="button" title="顺时针旋转" [disabled]="!selectedPlacement" (click)="rotateSelected(1)"><i class="fal fa-redo"></i></button>
+          <button type="button" title="缩小设备贴图" [disabled]="!selectedPlacement" (click)="scaleSelected(-1)"><i class="fal fa-search-minus"></i></button>
+          <button type="button" title="放大设备贴图" [disabled]="!selectedPlacement" (click)="scaleSelected(1)"><i class="fal fa-search-plus"></i></button>
+          <button type="button" title="移回底部列表" class="danger" [disabled]="!selectedPlacement" (click)="removeSelectedPlacement()"><i class="fal fa-level-down-alt"></i></button>
         </div>
-        <div class="placement-adjustments" *ngIf="selectedPlacement">
+        <div class="placement-adjustments">
           <div class="card-style-segment" role="group" aria-label="设备形式">
-            <button type="button" [class.active]="selectedPlacement.style==='icon'"
+            <button type="button" [disabled]="!selectedPlacement" [class.active]="selectedPlacement?.style==='icon'"
               (click)="setSelectedCardStyle('icon')">仅图标</button>
-            <button type="button" [class.active]="selectedPlacement.style==='card'"
+            <button type="button" [disabled]="!selectedPlacement" [class.active]="selectedPlacement?.style==='card'"
               (click)="setSelectedCardStyle('card')">卡片式</button>
-            <button type="button" [class.active]="selectedPlacement.style==='switch'"
+            <button type="button" [disabled]="!selectedPlacement" [class.active]="selectedPlacement?.style==='switch'"
               (click)="setSelectedCardStyle('switch')">卡片带开关</button>
-            <button type="button" [class.active]="selectedPlacement.style==='model'"
+            <button type="button" [disabled]="!selectedPlacement" [class.active]="selectedPlacement?.style==='model'"
               (click)="setSelectedCardStyle('model')">3D 模型</button>
           </div>
-          <div class="device-model-actions" *ngIf="selectedPlacement.style==='model'">
-            <button type="button" (click)="openSelectedDeviceGlbPicker()"><i class="fal fa-file-import"></i>替换 GLB</button>
-            <button type="button" class="danger" (click)="removeSelectedDeviceGlb()"><i class="fal fa-times"></i>移除模型</button>
-            <button type="button" [class.active]="selectedPlacement.jump" (click)="toggleSelectedDeviceJump()">
+          <div class="device-model-actions" [class.inactive]="selectedPlacement?.style!=='model'">
+            <button type="button" [disabled]="selectedPlacement?.style!=='model'" (click)="openSelectedDeviceGlbPicker()"><i class="fal fa-file-import"></i>替换 GLB</button>
+            <button type="button" class="danger" [disabled]="selectedPlacement?.style!=='model'" (click)="removeSelectedDeviceGlb()"><i class="fal fa-times"></i>移除模型</button>
+            <button type="button" [disabled]="selectedPlacement?.style!=='model'" [class.active]="selectedPlacement?.jump" (click)="toggleSelectedDeviceJump()">
               <i class="fal fa-arrows-v"></i>上下跳跃
             </button>
           </div>
           <label>
-            <span>卡片大小 {{ selectedPlacement.scale | number:'1.1-1' }}×</span>
-            <input type="range" min="0.5" max="2.5" step="0.1" [ngModel]="selectedPlacement.scale"
+            <span>卡片大小 {{ (selectedPlacement ? selectedPlacement.scale : 1) | number:'1.1-1' }}×</span>
+            <input type="range" min="0.5" max="2.5" step="0.1" [disabled]="!selectedPlacement"
+              [ngModel]="selectedPlacement ? selectedPlacement.scale : 1"
               (ngModelChange)="setSelectedScale($event)">
           </label>
           <label>
-            <span>离地高度 {{ selectedPlacement.y | number:'1.1-1' }} m</span>
-            <input type="range" [min]="-placementHeightRange" [max]="placementHeightRange * 2" step="0.05" [ngModel]="selectedPlacement.y"
+            <span>离地高度 {{ (selectedPlacement ? selectedPlacement.y : 1) | number:'1.1-1' }} m</span>
+            <input type="range" [min]="-placementHeightRange" [max]="placementHeightRange * 2" step="0.05"
+              [disabled]="!selectedPlacement" [ngModel]="selectedPlacement ? selectedPlacement.y : 1"
               (ngModelChange)="setSelectedHeight($event)">
           </label>
           <div class="rotation-axis-control">
             <div class="rotation-axis-buttons" role="group" aria-label="三轴旋转">
               <button type="button" *ngFor="let axis of ['x','y','z']"
-                [class.active]="selectedRotationAxis===axis" (click)="selectRotationAxis(axis)">
+                [disabled]="!selectedPlacement" [class.active]="selectedRotationAxis===axis" (click)="selectRotationAxis(axis)">
                 <b>{{ axis | uppercase }}</b><span>{{ getSelectedRotationDegrees(axis) }}°</span>
               </button>
             </div>
             <label>
               <span>{{ selectedRotationAxis | uppercase }} 轴旋转</span>
               <input type="range" min="-180" max="180" step="90"
+                [disabled]="!selectedPlacement"
                 [ngModel]="getSelectedRotationDegrees(selectedRotationAxis)"
                 (ngModelChange)="setSelectedRotation(selectedRotationAxis,$event)">
             </label>

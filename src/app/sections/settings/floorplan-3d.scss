@@ -903,33 +903,99 @@
 
 .camera-waypoints {
   margin-top: 8px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  display: grid;
+  gap: 4px;
 }
 
 .camera-waypoint {
-  min-height: 28px;
-  padding: 0 2px 0 8px;
-  display: flex;
+  min-height: 32px;
+  padding: 2px 3px;
+  display: grid;
+  grid-template-columns: 24px minmax(52px, auto) minmax(92px, 1fr) repeat(3, 26px);
   align-items: center;
   border: 1px solid #e0e5e8;
-  border-radius: 14px;
+  border-radius: 5px;
   background: #f8fafb;
+  transition: border-color 0.15s ease, background-color 0.15s ease, opacity 0.15s ease;
 }
 
-.camera-waypoint span {
+.camera-waypoint.active {
+  border-color: #65afe7;
+  background: #eef8ff;
+}
+
+.camera-waypoint.dragging {
+  opacity: 0.52;
+}
+
+.camera-waypoint .waypoint-label {
+  width: auto;
+  padding: 0 4px;
+  justify-self: start;
   white-space: nowrap;
   color: #53616a;
   font-size: 11px;
+  font-weight: 600;
+}
+
+.camera-waypoint.active .waypoint-label {
+  color: #2387cf;
 }
 
 .camera-waypoint button {
   width: 24px;
   height: 24px;
+  padding: 0;
   border: 0;
   background: transparent;
   color: #389bee;
+}
+
+.camera-waypoint .waypoint-drag {
+  color: #89969f;
+  cursor: grab;
+  touch-action: none;
+}
+
+.camera-waypoint .waypoint-drag:active {
+  cursor: grabbing;
+}
+
+.waypoint-duration {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto 44px 14px;
+  align-items: center;
+  justify-content: end;
+  gap: 3px;
+  color: #77848d;
+  font-size: 9px;
+}
+
+.waypoint-duration span,
+.waypoint-duration em,
+.waypoint-end {
+  white-space: nowrap;
+  font-style: normal;
+}
+
+.waypoint-duration input {
+  width: 44px;
+  height: 24px;
+  padding: 0 3px;
+  border: 1px solid #cbd9e3;
+  border-radius: 4px;
+  color: #46555f;
+  background: #fff;
+  font-size: 10px;
+  text-align: center;
+}
+
+.waypoint-end {
+  justify-self: end;
+  padding-right: 5px;
+  color: #8a969e;
+  font-size: 9px;
 }
 
 .path-commands {

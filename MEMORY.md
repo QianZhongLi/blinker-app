@@ -7,7 +7,7 @@ Read this before changing the PWA/APP code.
 - Active APP: `6APP/blinker-app`
 - Active integration branch: `dev-qzl`; every new change starts from a dedicated `feature/*`, `fix/*`, `perf/*`, or `docs/*` branch.
 - `origin`: `QianZhongLi/blinker-app`, the single personal APP repository.
-- `history-source`: `QianZhongLi/blinker-app-master`, read-only until migration verification and retirement are complete.
+- `history-source`: retired `QianZhongLi/blinker-app-master`, read-only only until the user deletes the remote. The complete backup is `8backup/blinker-app-master-complete-before-retirement-20260812.bundle`.
 - `company`: `ailyProject/aily-blinker-app`, read-only from this workspace; only explicitly selected features are ported through separate company branches/PRs.
 - Read-only official baseline for connection behavior: `6APP/blinker-app-master`
 - Local PWA entry after `start-all.py`: `http://localhost:8080`
@@ -20,6 +20,7 @@ Read this before changing the PWA/APP code.
 - One functional behavior equals one branch and one focused commit series. Do not use date snapshots as development branches.
 - Keep `main` stable. Use `dev-qzl` only as an integration line; open feature branches from it and merge only after tests pass.
 - `archive/qzl-full-20260812` preserves the complete personal build migrated from the former test repository. It is an archive/reference branch, not a PR to the company repository.
+- Migration was published and verified on 2026-08-12. The archive, integration, spatial feature, and PWA performance branches on `origin` match their local commit IDs; the independent production build and `/view/home` browser smoke test passed.
 - The imported source history contains two historical bulk commits whose original intermediate steps never existed. Do not fake those steps by committing folders separately.
 - Before pushing, report the target repository, branch, commits, affected behavior, and verification result. Never push the complete personal APP to `company`.
 - See `docs/GITHUB_WORKFLOW.md` for repository roles, branch names, migration evidence, and where reviewers inspect functional commits.

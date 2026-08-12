@@ -3,7 +3,7 @@
 ## Repository Roles
 
 - `QianZhongLi/blinker-app`: personal source repository and future PWA release repository.
-- `QianZhongLi/blinker-app-master`: temporary read-only history source. Retire it only after the new repository branches, bundle backup, build, and browser checks are confirmed.
+- `QianZhongLi/blinker-app-master`: retired read-only history source. Its branches, bundle backup, build, and browser checks were confirmed on 2026-08-12, so the user may delete that remote repository.
 - `ailyProject/aily-blinker-app`: company repository. Port only approved functions on isolated branches and pull requests; never merge the full personal archive.
 
 ## Local Branches
@@ -23,6 +23,8 @@ a7879708b7290b9d4f22934aa8be3c0baa661996
 ```
 
 The old history includes two bulk commits (`backup: current app state before continued todo` and `更新`). Their missing intermediate development steps cannot be reconstructed automatically. Keep them as documented import points; do not manufacture history by grouping files into arbitrary directory commits.
+
+The migrated archive, integration, spatial feature, and PWA performance branches were pushed to `QianZhongLi/blinker-app` on 2026-08-12. Local and remote commit IDs matched, `npm run test:protocol` and `npm run build:prod` passed, and the independent `6APP/dist` build rendered `/view/home` without console errors.
 
 ## Feature Delivery
 

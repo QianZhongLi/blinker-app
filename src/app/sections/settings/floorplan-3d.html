@@ -421,6 +421,7 @@
           <button type="button" (click)="recordCameraWaypoint()"><i class="fal fa-plus"></i>追加当前</button>
           <button type="button" [disabled]="cameraPath.length<2" (click)="previewCameraPath()"><i class="fal fa-play"></i>预览</button>
           <button type="button" [disabled]="!cameraPath.length" (click)="clearCameraPath()"><i class="fal fa-trash"></i>清空</button>
+          <button type="button" [disabled]="!cameraPathDeleteUndo" (click)="undoCameraPathDelete()"><i class="fal fa-undo"></i>撤销删除</button>
         </div>
       </section>
       <section class="plane-capture-panel" *ngIf="planeCaptureMode" aria-label="俯视图截取设置">

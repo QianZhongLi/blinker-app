@@ -112,6 +112,13 @@ interface CameraWaypoint {
   durationMs?: number;
 }
 
+interface CameraPathDeleteUndo {
+  kind: 'point' | 'all';
+  points: CameraWaypoint[];
+  index: number;
+  selectedIndex: number;
+}
+
 interface CameraViewState {
   px: number;
   py: number;
@@ -184,6 +191,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   cameraPathPlaying = false;
   selectedCameraWaypointIndex = -1;
   cameraWaypointDragIndex = -1;
+  cameraPathDeleteUndo: CameraPathDeleteUndo = null;
   showCenterModelAction = false;
   tourFullscreenActive = false;
   topViewMode = false;
@@ -549,6 +557,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.devicePlacements = {};
     this.selectedDeviceId = '';
     this.cameraPath = [];
+    this.cameraPathDeleteUndo = null;
     this.selectedCameraWaypointIndex = -1;
     this.restoredCameraView = null;
     this.restoredTopViewMode = false;
@@ -953,6 +962,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.statusText = '示例户型已恢复';
     this.devicePlacements = {};
     this.selectedDeviceId = '';
+    this.cameraPathDeleteUndo = null;
   }
 
   async importFloorplan(event: Event) {
@@ -1723,19 +1733,59 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   removeCameraWaypoint(index: number) {
+    const point = this.cameraPath[index];
+    if (!point) return;
+    this.cameraPathDeleteUndo = {
+      kind: 'point',
+      points: [{ ...point }],
+      index,
+      selectedIndex: this.selectedCameraWaypointIndex
+    };
     this.cameraPath = this.cameraPath.filter((_item, itemIndex) => itemIndex !== index);
     if (this.selectedCameraWaypointIndex === index) this.selectedCameraWaypointIndex = -1;
     else if (this.selectedCameraWaypointIndex > index) this.selectedCameraWaypointIndex--;
     this.stopCameraMotion();
     this.persistDeviceLayout();
+    this.statusText = `点位 ${index + 1} 已删除，可撤销`;
   }
 
   clearCameraPath() {
+    if (!this.cameraPath.length) return;
+    this.cameraPathDeleteUndo = {
+      kind: 'all',
+      points: this.cameraPath.map(point => ({ ...point })),
+      index: 0,
+      selectedIndex: this.selectedCameraWaypointIndex
+    };
     this.cameraPath = [];
     this.selectedCameraWaypointIndex = -1;
     this.stopCameraMotion();
     this.persistDeviceLayout();
-    this.statusText = '镜头路径已清空';
+    this.statusText = '镜头路径已清空，可撤销';
+  }
+
+  undoCameraPathDelete() {
+    const undo = this.cameraPathDeleteUndo;
+    if (!undo || !undo.points.length) return;
+    if (undo.kind === 'all') {
+      this.cameraPath = undo.points.map(point => ({ ...point }));
+      this.selectedCameraWaypointIndex = undo.selectedIndex >= 0
+        ? Math.min(undo.selectedIndex, this.cameraPath.length - 1)
+        : -1;
+      this.statusText = `已恢复 ${this.cameraPath.length} 个镜头点位`;
+    } else {
+      const insertAt = Math.min(Math.max(0, undo.index), this.cameraPath.length);
+      const next = this.cameraPath.slice();
+      next.splice(insertAt, 0, { ...undo.points[0] });
+      this.cameraPath = next;
+      this.selectedCameraWaypointIndex = undo.selectedIndex >= 0
+        ? Math.min(undo.selectedIndex, this.cameraPath.length - 1)
+        : -1;
+      this.statusText = `点位 ${insertAt + 1} 已恢复`;
+    }
+    this.cameraPathDeleteUndo = null;
+    this.stopCameraMotion();
+    this.persistDeviceLayout();
   }
 
   previewCameraPath() {
@@ -3668,6 +3718,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
           durationMs: this.normalizeCameraSegmentDuration(item.durationMs)
         }))
         : [];
+      this.cameraPathDeleteUndo = null;
       this.selectedCameraWaypointIndex = -1;
       this.restoredCameraView = (stored?.v === 3 || stored?.v === 4 || stored?.v === 5 || stored?.v === 6)
         && this.isValidCameraView(stored.cameraView)
@@ -3677,6 +3728,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     } catch (_error) {
       this.devicePlacements = {};
       this.cameraPath = [];
+      this.cameraPathDeleteUndo = null;
       this.selectedCameraWaypointIndex = -1;
     }
   }

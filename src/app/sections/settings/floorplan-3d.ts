@@ -194,6 +194,8 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   selectedRoomId = '';
 
   private draggingIndex = -1;
+  private rotationFineAdjustment = false;
+  private rotationInteractionDeviceId = '';
   private draggingFloorIndex = -1;
   private dragMoved = false;
   private glbBuffer: ArrayBuffer = null;
@@ -1174,7 +1176,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       this.controls.enableRotate = true;
       this.controls.enablePan = true;
       this.controls.enableZoom = true;
-      this.statusText = '俯视锁定已取消，可拖动调整视角';
+      this.statusText = '鸟瞰视图，可自由旋转观察';
     }
     this.controls?.update();
     this.captureHomeBannerPreview();
@@ -1222,7 +1224,11 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   selectRotationAxis(axis: 'x' | 'y' | 'z') {
+    this.syncRotationInteractionDevice();
     this.selectedRotationAxis = axis;
+    if (!this.rotationFineAdjustment) {
+      this.applySelectedRotation(axis, this.getSelectedRotationDegrees(axis) + 90);
+    }
   }
 
   getSelectedRotationDegrees(axis: 'x' | 'y' | 'z'): number {
@@ -1233,18 +1239,37 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   setSelectedRotation(axis: 'x' | 'y' | 'z', degrees: unknown) {
+    this.syncRotationInteractionDevice();
+    this.rotationFineAdjustment = true;
+    this.applySelectedRotation(axis, this.snapFineRotationDegrees(
+      this.clampNumber(degrees, 0, -180, 180)
+    ));
+  }
+
+  private applySelectedRotation(axis: 'x' | 'y' | 'z', degrees: number) {
     const placement = this.selectedPlacement;
     const mesh = this.deviceMeshes.find(item => item.userData?.deviceId === this.selectedDeviceId);
     if (!placement || !mesh) return;
-    const requested = this.clampNumber(degrees, 0, -180, 180);
-    const snapped = Math.round(requested / 90) * 90;
-    const radians = THREE.MathUtils.degToRad(snapped);
+    const normalized = THREE.MathUtils.radToDeg(this.normalizeSignedAngle(THREE.MathUtils.degToRad(degrees)));
+    const radians = THREE.MathUtils.degToRad(normalized);
     if (axis === 'x') placement.rotationX = radians;
     if (axis === 'y') placement.rotationY = radians;
     if (axis === 'z') placement.rotationZ = radians;
     placement.updatedAt = Date.now();
     this.applyDeviceMeshRotation(mesh, placement);
     this.persistDeviceLayout();
+  }
+
+  private syncRotationInteractionDevice() {
+    if (this.rotationInteractionDeviceId === this.selectedDeviceId) return;
+    this.rotationInteractionDeviceId = this.selectedDeviceId;
+    this.rotationFineAdjustment = false;
+  }
+
+  private snapFineRotationDegrees(value: number): number {
+    const targets = [-180, -90, 90, 180];
+    const target = targets.find(item => Math.abs(value - item) <= 4);
+    return target === undefined ? value : target;
   }
 
   setSelectedCardStyle(style: DevicePlacementStyle) {
@@ -1832,8 +1857,8 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.controls.zoomSpeed = 1.2;
     this.controls.panSpeed = 1.1;
     this.controls.screenSpacePanning = true;
-    this.controls.minPolarAngle = 0.18;
-    this.controls.maxPolarAngle = Math.PI / 2.08;
+    this.controls.minPolarAngle = 0.05;
+    this.controls.maxPolarAngle = Math.PI - 0.05;
     this.controls.minDistance = 2;
     this.controls.maxDistance = 80;
     this.controls.minZoom = 0.25;

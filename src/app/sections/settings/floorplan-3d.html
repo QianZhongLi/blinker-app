@@ -261,7 +261,7 @@
           (click)="toggleTopView()">
           <i class="fal" [class.fa-cube]="topViewMode"
             [class.fa-level-down-alt]="!topViewMode"></i>
-          <span>{{ topViewMode ? '立体' : '俯视' }}</span>
+          <span>{{ topViewMode ? '鸟瞰' : '俯视' }}</span>
         </button>
         <button type="button" class="sidebar-item" *ngIf="!cameraPathOpen"
           [class.active]="autoRotate" [disabled]="editUnlocked || placementMode"
@@ -340,7 +340,7 @@
             </div>
             <label>
               <span>{{ selectedRotationAxis | uppercase }} 轴旋转</span>
-              <input type="range" min="-180" max="180" step="90"
+              <input type="range" min="-180" max="180" step="1"
                 [disabled]="!selectedPlacement"
                 [ngModel]="getSelectedRotationDegrees(selectedRotationAxis)"
                 (ngModelChange)="setSelectedRotation(selectedRotationAxis,$event)">

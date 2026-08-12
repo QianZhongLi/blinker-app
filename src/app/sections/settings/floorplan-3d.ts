@@ -1170,10 +1170,13 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       this.setTopView();
       this.statusText = '俯视摆放视图';
     } else {
-      // Keep the current orthographic framing and only release the top-view lock.
-      // The user can then orbit from the exact same zoom and position without a camera jump.
+      // OrbitControls captures camera.up when it is created. Rebuild it with world Y as
+      // the orbit axis while preserving this orthographic camera's framing and target.
+      const camera = this.camera;
+      const target = this.controls.target.clone();
       this.topViewMode = false;
-      this.controls.enableRotate = true;
+      camera.up.set(0, 1, 0);
+      this.bindControls(camera, target);
       this.controls.enablePan = true;
       this.controls.enableZoom = true;
       this.statusText = '鸟瞰视图，可自由旋转观察';

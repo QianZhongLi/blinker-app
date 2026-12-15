@@ -112,23 +112,31 @@ export class TimingEditPage implements OnDestroy {
   }
   async deleteTask(): Promise<void> {
     if (!this.timer.canWrite || !this.formLoaded || this.taskNotFound || !this.record) return;
-    const generation = this.generation, taskId = this.record.taskId, revision = this.revision;
-    const alert = await this.alerts.create({ header: '删除任务？', message: '删除定义不会撤销已经执行的属性赋值。',
-      buttons: [{ text: '取消', role: 'cancel' }, { text: '删除', role: 'confirm' }] });
-    await alert.present();
-    if ((await alert.onDidDismiss()).role !== 'confirm' || generation !== this.generation) return;
+    const generation = this.generation, timerGeneration = this.timer.generation;
+    const taskId = this.record.taskId, revision = this.revision;
+    // Timer generation also retires on account/epoch changes and backgrounding.
+    const isCurrent = () => generation === this.generation && timerGeneration === this.timer.generation;
     try {
-      if (await this.timer.write({ operation: 'remove', expectedRevision: revision, taskId }, false))
-        await this.returnConfirmed();
-    } catch (error) { this.error = taskErrorText(error); }
+      const alert = await this.alerts.create({ header: '删除任务？', message: '删除定义不会撤销已经执行的属性赋值。',
+        buttons: [{ text: '取消', role: 'cancel' }, { text: '删除', role: 'confirm' }] });
+      if (!isCurrent()) { alert.remove(); return; }
+      await alert.present();
+      if (!isCurrent()) { await alert.dismiss(); return; }
+      const dismissal = await alert.onDidDismiss();
+      if (!isCurrent() || dismissal.role !== 'confirm') return;
+      const confirmed = await this.timer.write({ operation: 'remove', expectedRevision: revision, taskId }, false);
+      if (!isCurrent()) return;
+      if (confirmed) await this.returnConfirmed(isCurrent);
+    } catch (error) { if (isCurrent()) this.error = taskErrorText(error); }
   }
-  private async returnConfirmed(): Promise<void> {
+  private async returnConfirmed(isCurrent: () => boolean = () => true): Promise<void> {
     // The editor leaves immediately after a verified response. Keep its exact
     // fresh/historical feedback visible while the list performs its own read.
+    if (!isCurrent()) return;
     if (this.timer.notice) {
       try { void this.notices?.showToast(this.timer.notice, 3000).catch(() => undefined); }
       catch { /* Presentation failure cannot turn a confirmed write into unknown. */ }
     }
-    await this.nav.navigateBack(this.defaultBackHref);
+    if (isCurrent()) await this.nav.navigateBack(this.defaultBackHref);
   }
 }

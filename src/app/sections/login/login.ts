@@ -53,7 +53,10 @@ export class LoginPage implements OnDestroy {
   email: string = '';
   code: string = '';
   countdown: number = 0;
-  private countdownTimer: any;
+  busy = false;
+  private countdownTimer?: ReturnType<typeof setInterval>;
+  private destroyed = false;
+  private operation?: AbortController;
 
   showPoweredBy = true;
   USER_AGREEMENT = CONFIG.USER_AGREEMENT;
@@ -71,9 +74,12 @@ export class LoginPage implements OnDestroy {
   ) { }
 
   ngOnDestroy(): void {
-    if (this.countdownTimer) {
-      clearInterval(this.countdownTimer);
-    }
+    this.destroyed = true;
+    const operation = this.operation;
+    this.operation = undefined;
+    this.busy = false;
+    operation?.abort();
+    this.clearCountdown();
   }
 
   openSettings(): void {
@@ -110,6 +116,7 @@ export class LoginPage implements OnDestroy {
   // 发送验证码
   async sendCode(event: Event) {
     event.preventDefault();
+    if (this.destroyed || this.busy || this.countdown > 0) return;
 
     if (!this.email || !this.isValidEmail(this.email)) {
       this.noticeService.showToast('needValidEmail');
@@ -117,34 +124,44 @@ export class LoginPage implements OnDestroy {
       return;
     }
 
-    await this.noticeService.showLoading('sendingCode');
-
-    const success = await this.authService.sendEmailCode(this.email);
-
-    await this.noticeService.hideLoading();
-
-    if (success) {
-      this.noticeService.showToast('codeSent');
-      this.startCountdown();
-    } else {
-      this.noticeService.showToast('sendCodeFailed');
+    const email = this.email;
+    const operation = this.beginOperation();
+    try {
+      await this.noticeService.showLoading('sendingCode', operation.signal);
+      if (!this.isCurrent(operation)) return;
+      const success = await this.authService.sendEmailCode(email);
+      if (!this.isCurrent(operation)) return;
+      await this.noticeService.hideLoading(operation.signal);
+      if (!this.isCurrent(operation)) return;
+      this.noticeService.showToast(success ? 'codeSent' : 'sendCodeFailed');
+      if (success) this.startCountdown();
+    } catch {
+      if (this.isCurrent(operation)) {
+        await this.noticeService.hideLoading(operation.signal);
+        if (this.isCurrent(operation)) this.noticeService.showToast('sendCodeFailed');
+      }
+    } finally {
+      this.endOperation(operation);
     }
   }
 
   // 开始倒计时
   startCountdown() {
+    if (this.destroyed) return;
+    this.clearCountdown();
     this.countdown = 60;
 
     this.countdownTimer = setInterval(() => {
       this.countdown--;
 
       if (this.countdown <= 0) {
-        clearInterval(this.countdownTimer);
+        this.clearCountdown();
       }
     }, 1000);
   }
 
   async login() {
+    if (this.destroyed || this.busy) return;
     if (!this.email || !this.isValidEmail(this.email)) {
       this.noticeService.showToast('needValidEmail');
 
@@ -157,16 +174,9 @@ export class LoginPage implements OnDestroy {
       return;
     }
 
-    await this.noticeService.showLoading('login');
-
-    // 使用邮箱+验证码登录，如果账号不存在会自动创建
-    if (await this.authService.loginWithEmailCode(this.email, this.code)) {
-      await this.userService.getAllInfo();
-      await this.noticeService.hideLoading();
-      this.returnAfterLogin();
-    } else {
-      await this.noticeService.hideLoading();
-    }
+    const email = this.email;
+    const code = this.code;
+    await this.authenticate(() => this.authService.loginWithEmailCode(email, code), true);
   }
 
   onFocus() {
@@ -178,6 +188,7 @@ export class LoginPage implements OnDestroy {
   }
 
   async openUrl(url, title) {
+    if (this.destroyed) return;
     const modal = await this.modalCtrl.create({
       component: DocPage,
       backdropDismiss: false,
@@ -187,40 +198,77 @@ export class LoginPage implements OnDestroy {
       },
     });
 
-    modal.present();
+    if (this.destroyed) {
+      modal.remove();
+      return;
+    }
+    await modal.present();
+    if (this.destroyed) await modal.dismiss();
   }
 
   async loginWithGithub() {
-    await this.noticeService.showLoading('login');
-
-    try {
-      if (await this.authService.loginWithGithub()) {
-        await this.userService.getAllInfo();
-        await this.noticeService.hideLoading();
-        this.returnAfterLogin();
-      } else {
-        await this.noticeService.hideLoading();
-      }
-    } catch (error) {
-      await this.noticeService.hideLoading();
-      this.noticeService.showToast('loginFailed');
-    }
+    await this.authenticate(() => this.authService.loginWithGithub());
   }
 
   async loginWithWechat() {
-    await this.noticeService.showLoading('login');
+    await this.authenticate(() => this.authService.loginWithWechat());
+  }
 
+  private async authenticate(login: () => Promise<boolean>, notifyOnFalse = false): Promise<void> {
+    if (this.destroyed || this.busy) return;
+    const operation = this.beginOperation();
+    let epoch = this.dataService.sessionEpoch;
+    let authenticated = false;
+    const isCurrent = () => {
+      const auth = this.dataService.auth;
+      return this.isCurrent(operation) && this.dataService.sessionEpoch === epoch &&
+        (!authenticated || !!(auth?.accessToken?.trim() && auth.refreshToken?.trim() && auth.tokenType?.trim()));
+    };
     try {
-      if (await this.authService.loginWithWechat()) {
-        await this.userService.getAllInfo();
-        await this.noticeService.hideLoading();
-        this.returnAfterLogin();
-      } else {
-        await this.noticeService.hideLoading();
+      await this.noticeService.showLoading('login', operation.signal);
+      if (!isCurrent()) return;
+      const success = await login();
+      if (!this.isCurrent(operation)) return;
+      if (success) {
+        epoch = this.dataService.sessionEpoch;
+        authenticated = true;
       }
-    } catch (error) {
-      await this.noticeService.hideLoading();
-      this.noticeService.showToast('loginFailed');
+      if (!isCurrent()) return;
+      const inventoryReady = success && await this.userService.getAllInfo();
+      if (!isCurrent()) return;
+      await this.noticeService.hideLoading(operation.signal);
+      if (!isCurrent()) return;
+      if (inventoryReady) this.returnAfterLogin();
+      else if (success || notifyOnFalse) this.noticeService.showToast('loginFailed');
+    } catch {
+      if (isCurrent()) {
+        await this.noticeService.hideLoading(operation.signal);
+        if (isCurrent()) this.noticeService.showToast('loginFailed');
+      }
+    } finally {
+      this.endOperation(operation);
     }
+  }
+
+  private beginOperation(): AbortController {
+    this.busy = true;
+    return this.operation = new AbortController();
+  }
+
+  private isCurrent(operation: AbortController): boolean {
+    return !this.destroyed && this.operation === operation;
+  }
+
+  private endOperation(operation: AbortController): void {
+    operation.abort();
+    if (this.operation === operation) {
+      this.operation = undefined;
+      this.busy = false;
+    }
+  }
+
+  private clearCountdown(): void {
+    if (this.countdownTimer !== undefined) clearInterval(this.countdownTimer);
+    this.countdownTimer = undefined;
   }
 }

@@ -10,15 +10,31 @@
 <ion-content [fullscreen]="true">
   @if (loaded) {
   <main>
-    <section class="map-preview surface-card" aria-label="当前选择的设备位置">
-      <div class="map-grid" aria-hidden="true"></div>
-      <span class="map-pin" aria-hidden="true">
-        <i class="fa-solid fa-location-dot"></i>
-      </span>
-      <div class="coordinate-badge">
-        <small>WGS84</small>
-        <strong>{{ longitude | number: '1.4-6' }}, {{ latitude | number: '1.4-6' }}</strong>
+    <section class="location-preview" aria-label="位置预览">
+      <div class="preview-heading">
+        <strong>位置预览</strong>
+        <button type="button" class="preview-retry" (click)="refreshMapPreview()"
+          [disabled]="!coordinatesValid" aria-label="重新加载地图" title="重新加载地图">
+          <i class="fa-light fa-arrow-rotate-right" aria-hidden="true"></i>
+        </button>
       </div>
+      <div class="map-preview" aria-live="polite">
+        @for (preview of mapPreviews; track preview.revision) {
+          <widget-map #mapPreview [device]="preview.device" [widget]="mapWidget"
+            [class.preview-unavailable]="mapPreview.mapState !== 'ready'"></widget-map>
+        } @empty {
+          <div class="preview-pending" role="status">
+            @if (coordinatesValid) { <ion-spinner name="crescent"></ion-spinner> }
+            <span>{{ coordinatesValid ? '正在更新地图预览' : '请输入有效经纬度以预览地图' }}</span>
+          </div>
+        }
+      </div>
+      <p class="coordinate-badge">
+        <small>WGS84 · {{ hasChanges ? '未保存' : usingTestData ? '测试坐标' : '已保存坐标' }}</small>
+        @if (coordinatesValid) {
+          <strong>{{ longitude | number: '1.4-6' }}, {{ latitude | number: '1.4-6' }}</strong>
+        }
+      </p>
     </section>
 
     @if (usingTestData) {
@@ -34,13 +50,13 @@
         <span>经度</span>
         <small>-180 至 180</small>
         <input name="longitude" type="number" inputmode="decimal" step="0.000001" min="-180" max="180"
-          [(ngModel)]="longitude" />
+          [(ngModel)]="longitude" (ngModelChange)="refreshMapPreview()" />
       </label>
       <label>
         <span>纬度</span>
         <small>-90 至 90</small>
         <input name="latitude" type="number" inputmode="decimal" step="0.000001" min="-90" max="90"
-          [(ngModel)]="latitude" />
+          [(ngModel)]="latitude" (ngModelChange)="refreshMapPreview()" />
       </label>
       @if (!coordinatesValid) {
       <p class="validation-message">

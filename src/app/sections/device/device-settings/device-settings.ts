@@ -1,4 +1,4 @@
-import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, Inject, OnDestroy, OnInit, Optional } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Clipboard } from '@capacitor/clipboard';
 
@@ -40,7 +40,10 @@ import { Subscription } from 'rxjs';
 import { BDeviceImgComponent } from 'src/app/core/components/b-device-img/b-device-img.component';
 import { DeviceShortcutService } from 'src/app/core/services/device-shortcut.service';
 import { NoticeService } from 'src/app/core/services/notice.service';
+import { NetworkMaintenanceService } from 'src/app/core/services/network-maintenance.service';
 import { taskEntryState } from '../device-timer/device-timer.models';
+import { TASK_CLIENT } from '../device-timer/timer.service';
+import type { DeviceTaskClient } from 'src/app/core/device-v2/tasks/client';
 
 import { readDevicePanelMode, saveSharedDevicePanelMode } from 'src/app/device/device-panel-mode';
 import { DeviceV2SharingService } from 'src/app/core/services/device-v2-sharing.service';
@@ -167,7 +170,7 @@ export class DeviceSettingsPage implements OnInit, OnDestroy {
   }
 
   get deviceMenuItems(): readonly MenuListItem[] {
-    const timer = taskEntryState(this.device);
+    const timer = this.timerEntry;
     const items: MenuListItem[] = [
       {
         id: 'timer',
@@ -207,7 +210,21 @@ export class DeviceSettingsPage implements OnInit, OnDestroy {
       });
     }
 
+    const alternate = this.alternateRegistrationTarget();
+    if (alternate) items.unshift({ id: 'registered-access',
+      title: this.dataService.getDevice(alternate)?.cloudEnabled ? 'Wi-Fi 接入' : '蓝牙接入',
+      description: '打开同一设备已验证的另一种接入方式', icon: 'fa-link',
+      route: `/device/${encodeURIComponent(alternate)}` });
+
     return items;
+  }
+
+  private get timerEntry() {
+    return taskEntryState(this.device, () => this.taskClient?.carrierFor(this.id) ?? 'cloud-v1');
+  }
+
+  private alternateRegistrationTarget(): string | undefined {
+    return this.dataService.registrationDeviceMembers?.(this.id).find(id => id !== this.id);
   }
 
   get managementMenuItems(): readonly MenuListItem[] {
@@ -235,6 +252,10 @@ export class DeviceSettingsPage implements OnInit, OnDestroy {
         title: '设备配置',
         description: '重新配置该设备网络和密钥',
       },
+      ...(this.networkMaintenance?.enabled === true && this.canEditDisplay ? [{
+        id: 'provision-mode', title: '切换配网方式', description: '使用当前设备授权切换蓝牙或热点配网通道',
+        route: `/device/${encodeURIComponent(this.logicalDeviceId)}/provision-mode`,
+      }] : []),
       {
         id: 'uic',
         title: '界面配置',
@@ -310,6 +331,8 @@ export class DeviceSettingsPage implements OnInit, OnDestroy {
     private readonly manifests?: DeviceV2ManifestCache,
     private readonly panels?: DevicePanelService,
     private readonly roomService?: RoomService,
+    @Optional() @Inject(TASK_CLIENT) private readonly taskClient?: DeviceTaskClient,
+    @Optional() private readonly networkMaintenance?: NetworkMaintenanceService,
   ) {}
 
   ngOnInit(): void {
@@ -322,6 +345,7 @@ export class DeviceSettingsPage implements OnInit, OnDestroy {
       this.bindDevice();
     }));
 
+    this.subscriptions.add(this.dataService.deviceDirectoryChanged?.subscribe(() => this.cd.markForCheck()));
     this.subscriptions.add(this.dataService.deviceDataLoader.subscribe(loaded => {
       if (loaded) this.bindDevice();
     }));
@@ -1084,7 +1108,12 @@ export class DeviceSettingsPage implements OnInit, OnDestroy {
   }
 
   selectMenuItem(item: MenuListItem): void {
-    if (item.disabled || (item.id === 'timer' && !taskEntryState(this.device).available)) return;
+    if (item.id === 'registered-access') {
+      const id = this.alternateRegistrationTarget();
+      if (!id || item.route !== `/device/${encodeURIComponent(id)}`) return;
+    }
+
+    if (item.disabled || (item.id === 'timer' && !this.timerEntry.available)) return;
     if (item.id === 'rooms') {
       void this.selectRooms();
 

@@ -17,7 +17,7 @@ export class DeviceTimerPage implements OnDestroy {
   constructor(public readonly timer: TimerService, private readonly route: ActivatedRoute,
     private readonly router: Router, private readonly alerts: AlertController) {}
   get defaultBackHref(): string { return `/device-manager/${this.id}`; }
-  ionViewWillEnter(): void { this.id = this.route.snapshot.paramMap.get('id') || ''; void this.timer.open(this.id); }
+  ionViewWillEnter(): void { this.id = this.route.snapshot.paramMap.get('id') || ''; void this.timer.open(this.id, true); }
   ionViewWillLeave(): void { this.timer.close(); }
   ngOnDestroy(): void { this.timer.close(); }
   addTask(): void {

@@ -300,6 +300,62 @@ describe('DataService', () => {
     expect(service.auth?.accessToken).toBe('new-login-access');
   });
 
+  it.each([
+    ['refresh', 'reject'], ['refresh', 'complete'],
+    ['login', 'reject'], ['login', 'complete'],
+  ] as const)('preserves the new epoch through same-token ABA when old %s persistence %s', async (operation, outcome) => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    let persisted: unknown = null;
+    vi.mocked(SecureStorage.set).mockImplementation(async (_key, value) => {
+      persisted = structuredClone(value);
+    });
+    vi.mocked(SecureStorage.remove).mockImplementation(async () => { persisted = null; return true; });
+    const original = {
+      accessToken: 'synthetic-old-access', refreshToken: 'synthetic-old-refresh',
+      tokenType: 'bearer', uuid: 'synthetic-old-user',
+    };
+    const target = {
+      accessToken: 'synthetic-target-access', refreshToken: 'synthetic-target-refresh', tokenType: 'bearer',
+    };
+    await service.setAuthData(original);
+    let finishWrite!: () => void;
+    let rejectWrite!: (error: Error) => void;
+    const heldWrite = new Promise<void>((resolve, reject) => { finishWrite = resolve; rejectWrite = reject; });
+    vi.mocked(SecureStorage.set).mockImplementationOnce(async (_key, value) => {
+      await heldWrite;
+      persisted = structuredClone(value);
+    });
+    const pending = operation === 'refresh'
+      ? service.replaceAuthData(original, target)
+      : service.setAuthData({ ...target, uuid: original.uuid });
+    const settled = pending.then(value => ({ value, error: null }), error => ({ value: null, error }));
+    await vi.waitFor(() => expect(SecureStorage.set).toHaveBeenCalledTimes(2));
+    expect(service.auth).toMatchObject(target);
+    const pendingEpoch = service.sessionEpoch;
+
+    await service.removeAuthData();
+    expect(service.auth).toBeNull();
+    await expect(service.setAuthData({ ...target, uuid: 'synthetic-new-user' })).resolves.toBe(true);
+    const newSession = { ...service.auth! };
+    const newEpoch = service.sessionEpoch;
+    expect(newEpoch).toBe(pendingEpoch + 2);
+    expect(persisted).toEqual(newSession);
+    let staleEvents = 0;
+    const recordStaleEvent = () => { staleEvents += 1; };
+    const subscriptions = [service.authDataChanged.subscribe(recordStaleEvent),
+      service.authDataLoader.subscribe(recordStaleEvent), service.authDataExpire.subscribe(recordStaleEvent)];
+    staleEvents = 0;
+    const failure = new Error('synthetic old auth write rejected');
+    if (outcome === 'reject') rejectWrite(failure);
+    else finishWrite();
+    const result = await settled;
+    subscriptions.forEach(subscription => subscription.unsubscribe());
+    expect(result).toEqual(outcome === 'reject' ? { value: null, error: failure } : { value: false, error: null });
+    expect(service.sessionEpoch).toBe(newEpoch);
+    expect(persisted).toEqual(newSession);
+    expect({ auth: service.auth, staleEvents }).toEqual({ auth: newSession, staleEvents: 0 });
+  });
+
   it('maps V2 inventory onto the app device model without clearing other domains', async () => {
     await service.setAuthData({
       accessToken: 'access',

@@ -3,3 +3,14 @@ include ':capacitor-cordova-android-plugins'
 project(':capacitor-cordova-android-plugins').projectDir = new File('./capacitor-cordova-android-plugins/')
 
 apply from: 'capacitor.settings.gradle'
+
+// The reviewed WiFiProv SDK adds connection ownership to the provisioning module.
+def wifiProvSdkDir = providers.gradleProperty('wifiProvSdkDir').orNull
+if (wifiProvSdkDir) {
+    def sdkModule = new File(file(wifiProvSdkDir), 'provisioning')
+    if (!new File(sdkModule, 'build.gradle').isFile()) {
+        throw new GradleException('wifiProvSdkDir must point to the patched ESP provisioning SDK checkout.')
+    }
+    include ':wifiprov-esp-provisioning'
+    project(':wifiprov-esp-provisioning').projectDir = sdkModule
+}

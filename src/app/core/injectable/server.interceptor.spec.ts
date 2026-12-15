@@ -3,6 +3,7 @@ import {
   HttpEventType,
   HttpHandler,
   HttpClient,
+  HttpContext,
   HttpRequest,
   provideHttpClient,
   withInterceptorsFromDi,
@@ -732,11 +733,13 @@ describe('ServerInterceptor', () => {
     const storage = new Promise<void>((resolve) => {
       releaseStorage = resolve;
     });
+    const replace = dataService.replaceAuthData.bind(dataService);
+    const epoch = dataService.sessionEpoch;
     vi.spyOn(dataService, 'replaceAuthData').mockImplementation(
-      async (_expected, tokens) => {
-        dataService.auth = tokens;
+      async (expected, tokens) => {
+        const replaced = await replace(expected, tokens);
         await storage;
-        return true;
+        return replaced;
       },
     );
     const results: string[] = [];
@@ -775,6 +778,7 @@ describe('ServerInterceptor', () => {
     replayDevices.flush({ value: 'devices' });
 
     expect(results).toEqual(['me', 'devices']);
+    expect(dataService.sessionEpoch).toBe(epoch);
   });
 
   it('replays a late stale-token 401 without refreshing the rotated token again', async () => {
@@ -1063,5 +1067,178 @@ describe('ServerInterceptor', () => {
 
     await dataService.removeAuthData();
     expect(interceptor?.lastRefresh).toBeNull();
+  });
+
+  describe('session epoch isolation', () => {
+    const initialTokens = { accessToken: 'old-access', refreshToken: 'old-refresh', tokenType: 'bearer' };
+    const nextTokens = { accessToken: 'new-access', refreshToken: 'new-refresh', tokenType: 'bearer' };
+    const denied = { status: 401, statusText: 'Unauthorized' };
+    const tokenResponse = (tokens = nextTokens) => ({ status: 200, data: {
+      access_token: tokens.accessToken, refresh_token: tokens.refreshToken, token_type: tokens.tokenType,
+    } });
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+    const interceptor = () => (TestBed.inject(HTTP_INTERCEPTORS) as unknown[])
+      .find(value => value instanceof ServerInterceptor) as unknown as { lastRefresh: unknown };
+
+    async function renewSession(tokens = initialTokens) {
+      await dataService.removeAuthData();
+      await dataService.setAuthData({ ...tokens, uuid: 'new-session-user' });
+      return dataService.sessionEpoch;
+    }
+
+    it.each([
+      ['GET', API.AUTH.ME],
+      ['POST', API.DEVICE_V2.TASKS('epoch-fixture')],
+      ['DELETE', API.ACCOUNT.ROOT],
+    ])('does not recover an old %s 401 after same-token logout and login', async (method, url) => {
+      let error: unknown;
+      http.request(method, url, { body: method === 'GET' ? undefined : { fixture: true } })
+        .subscribe({ error: value => error = value });
+      const old = httpTesting.expectOne(url);
+      const epoch = await renewSession();
+      old.flush({ errorCode: 'AUTH_TOKEN_EXPIRED' }, denied);
+      const unexpected = httpTesting.match(API.AUTH.REFRESH);
+      // Settle old-source mistakes rather than leave a red case waiting on HTTP.
+      for (const request of unexpected) request.flush({ errorCode: 'AUTH_REFRESH_TOKEN_EXPIRED' }, denied);
+      await settle();
+      expect(unexpected).toHaveLength(0);
+      expect(error).toBeInstanceOf(GatewayHttpError);
+      expect(dataService.sessionEpoch).toBe(epoch);
+      expect(dataService.auth).toMatchObject({ ...initialTokens, uuid: 'new-session-user' });
+      expect(navigateRoot).not.toHaveBeenCalled();
+      httpTesting.expectNone(url);
+    });
+
+    it.each(['success', 'failure'])('rejects old refresh %s after same-token logout and login', async outcome => {
+      let error: unknown;
+      const replace = vi.spyOn(dataService, 'replaceAuthData');
+      http.get(API.AUTH.ME).subscribe({ error: value => error = value });
+      httpTesting.expectOne(API.AUTH.ME).flush({ errorCode: 'AUTH_TOKEN_EXPIRED' }, denied);
+      const refresh = httpTesting.expectOne(API.AUTH.REFRESH);
+      const epoch = await renewSession();
+      if (outcome === 'success') refresh.flush(tokenResponse());
+      else refresh.flush({ errorCode: 'AUTH_REFRESH_TOKEN_EXPIRED' }, denied);
+      await settle();
+      const replays = httpTesting.match(API.AUTH.ME);
+      for (const request of replays) request.flush({ status: 200, data: {} });
+      expect(replace).not.toHaveBeenCalled();
+      expect(replays).toHaveLength(0);
+      expect(error).toBeInstanceOf(GatewayHttpError);
+      expect(dataService.sessionEpoch).toBe(epoch);
+      expect(dataService.auth).toMatchObject({ ...initialTokens, uuid: 'new-session-user' });
+      expect(navigateRoot).not.toHaveBeenCalled();
+    });
+
+    it('does not expire a new same-token session on an old replay 401', async () => {
+      let error: unknown;
+      http.get(API.AUTH.ME).subscribe({ error: value => error = value });
+      httpTesting.expectOne(API.AUTH.ME).flush({ errorCode: 'AUTH_TOKEN_EXPIRED' }, denied);
+      httpTesting.expectOne(API.AUTH.REFRESH).flush(tokenResponse());
+      await settle();
+      const replay = httpTesting.expectOne(API.AUTH.ME);
+      const epoch = await renewSession(nextTokens);
+      replay.flush({ errorCode: 'AUTH_TOKEN_EXPIRED' }, denied);
+      await settle();
+      expect(error).toBeInstanceOf(GatewayHttpError);
+      expect(dataService.sessionEpoch).toBe(epoch);
+      expect(dataService.auth).toMatchObject({ ...nextTokens, uuid: 'new-session-user' });
+      expect(navigateRoot).not.toHaveBeenCalled();
+      httpTesting.expectNone(API.AUTH.REFRESH);
+    });
+
+    it('drops completed refresh lineage on a same-token account switch', async () => {
+      let lateError: unknown;
+      http.get(API.AUTH.ME).subscribe();
+      http.get(API.DEVICE_V2.LIST).subscribe({ error: value => lateError = value });
+      const late = httpTesting.expectOne(API.DEVICE_V2.LIST);
+      httpTesting.expectOne(API.AUTH.ME).flush({ errorCode: 'AUTH_TOKEN_EXPIRED' }, denied);
+      httpTesting.expectOne(API.AUTH.REFRESH).flush(tokenResponse());
+      await settle();
+      httpTesting.expectOne(API.AUTH.ME).flush({ status: 200, data: {} });
+      expect(interceptor().lastRefresh).toBeTruthy();
+      await dataService.setAuthData({ ...nextTokens, uuid: 'new-session-user' });
+      const lineageCleared = interceptor().lastRefresh === null;
+      late.flush({ errorCode: 'AUTH_TOKEN_EXPIRED' }, denied);
+      const replays = httpTesting.match(API.DEVICE_V2.LIST);
+      for (const request of replays) request.flush({ devices: [] });
+      expect({ lineageCleared, replayCount: replays.length }).toEqual({ lineageCleared: true, replayCount: 0 });
+      expect(lateError).toBeInstanceOf(GatewayHttpError);
+      expect(dataService.auth?.uuid).toBe('new-session-user');
+      httpTesting.expectNone(API.AUTH.REFRESH);
+    });
+
+    it('keeps a newer same-token refresh independent when the old refresh settles', async () => {
+      let oldError: unknown;
+      let newError: unknown;
+      let newValue: unknown;
+      http.get(API.AUTH.ME).subscribe({ error: value => oldError = value });
+      httpTesting.expectOne(API.AUTH.ME).flush({ errorCode: 'AUTH_TOKEN_EXPIRED' }, denied);
+      const oldRefresh = httpTesting.expectOne(API.AUTH.REFRESH);
+      const epoch = await renewSession();
+      http.get(API.DEVICE_V2.LIST).subscribe({ next: value => newValue = value, error: value => newError = value });
+      httpTesting.expectOne(API.DEVICE_V2.LIST).flush({ errorCode: 'AUTH_TOKEN_EXPIRED' }, denied);
+      const newRefresh = httpTesting.expectOne(API.AUTH.REFRESH);
+      oldRefresh.flush(tokenResponse({ accessToken: 'discarded-access', refreshToken: 'discarded-refresh', tokenType: 'bearer' }));
+      await settle();
+      const oldReplays = httpTesting.match(API.AUTH.ME);
+      for (const request of oldReplays) request.flush({ status: 200, data: {} });
+      newRefresh.flush(tokenResponse());
+      await settle();
+      const newReplays = httpTesting.match(API.DEVICE_V2.LIST);
+      for (const request of newReplays) request.flush({ devices: [] });
+      expect(oldReplays).toHaveLength(0);
+      expect(oldError).toBeInstanceOf(GatewayHttpError);
+      expect(newReplays).toHaveLength(1);
+      expect(newError).toBeUndefined();
+      expect(newValue).toEqual({ devices: [] });
+      expect(dataService.sessionEpoch).toBe(epoch);
+      expect(dataService.auth).toMatchObject({ ...nextTokens, uuid: 'new-session-user' });
+      expect(navigateRoot).not.toHaveBeenCalled();
+    });
+
+    it('rejects stale commit delivery before caching tokens or replaying', async () => {
+      let release!: () => void;
+      const delivery = new Promise<void>(resolve => { release = resolve; });
+      const replace = dataService.replaceAuthData.bind(dataService);
+      vi.spyOn(dataService, 'replaceAuthData').mockImplementation(async (expected, tokens) => {
+        const replaced = await replace(expected, tokens);
+        await delivery;
+        return replaced;
+      });
+      let error: unknown;
+      http.get(API.AUTH.ME).subscribe({ error: value => error = value });
+      httpTesting.expectOne(API.AUTH.ME).flush({ errorCode: 'AUTH_TOKEN_EXPIRED' }, denied);
+      httpTesting.expectOne(API.AUTH.REFRESH).flush(tokenResponse());
+      await settle();
+      const epoch = await renewSession(nextTokens);
+      release();
+      await settle();
+      const replays = httpTesting.match(API.AUTH.ME);
+      for (const request of replays) request.flush({ status: 200, data: {} });
+      expect(replays).toHaveLength(0);
+      expect(error).toBeInstanceOf(GatewayHttpError);
+      expect(interceptor().lastRefresh).toBeNull();
+      expect(dataService.sessionEpoch).toBe(epoch);
+      expect(dataService.auth?.uuid).toBe('new-session-user');
+    });
+
+    it('does not rebind an older request when callers reuse one HttpContext', async () => {
+      const context = new HttpContext();
+      let error: unknown;
+      http.get(API.AUTH.ME, { context }).subscribe({ error: value => error = value });
+      const old = httpTesting.expectOne(API.AUTH.ME);
+      const epoch = await renewSession();
+      http.get(API.DEVICE_V2.LIST, { context }).subscribe();
+      httpTesting.expectOne(API.DEVICE_V2.LIST).flush({ devices: [] });
+      old.flush({ errorCode: 'AUTH_TOKEN_EXPIRED' }, denied);
+      const unexpected = httpTesting.match(API.AUTH.REFRESH);
+      for (const request of unexpected) request.flush({ errorCode: 'AUTH_REFRESH_TOKEN_EXPIRED' }, denied);
+      await settle();
+      expect(unexpected).toHaveLength(0);
+      expect(error).toBeInstanceOf(GatewayHttpError);
+      expect(dataService.sessionEpoch).toBe(epoch);
+      expect(dataService.auth?.uuid).toBe('new-session-user');
+      expect(navigateRoot).not.toHaveBeenCalled();
+    });
   });
 });

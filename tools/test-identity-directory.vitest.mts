@@ -1,0 +1,3 @@
+import { defineConfig } from 'vitest/config';
+import base from '../vitest.config';
+export default defineConfig({...base,cacheDir:'.tmp/identity-directory-vite-cache',test:{...base.test,globals:true,maxWorkers:1,environment:'jsdom',setupFiles:['tools/test-access-registration.setup.ts','src/test-setup.ts'],include:['src/app/core/services/device-registration-directory.service.spec.ts','src/app/core/services/device-registration-directory-auth.spec.ts'],testNamePattern:/row20 alternate|row20 actual|reads exact independent|default product profile|pending batch|raw order|real Bearer|rejects 401|cacheable binding/}});

@@ -1,29 +1,40 @@
 import { HttpClient } from '@angular/common/http';
+import { environment } from '../../../../environments/environment';
 import { Inject, Injectable, InjectionToken, OnDestroy, inject, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { API } from '../../../configs/api.config';
 import { DeviceV2AccountContext } from '../../../core/device-v2/account-scope';
-import { DeviceTaskClient, HttpTaskApi, TaskPendingState } from '../../../core/device-v2/tasks/client';
+import { DeviceTaskClient, HttpTaskApi, TaskApiTiming, TaskPendingState, TaskTimingObserver } from '../../../core/device-v2/tasks/client';
 import { IndexedDbIntentStorage } from '../../../core/device-v2/intent-storage';
 import { TaskIntent, TaskRecord, TaskResponse } from '../../../core/device-v2/tasks/contract';
 import { DataService } from '../../../core/services/data.service';
 import { DeviceV2ManifestCache } from '../../../core/services/device-v2-manifest-cache.service';
+import {DeviceV2BleService} from '../../../core/services/device-v2-ble.service';
+import {TypedBleTaskApi} from '../../../core/device-v2/tasks/typed-ble-task-api';
+import {TASK_BLE_CARRIER_PROFILE} from '../../../core/device-v2/tasks/task-carrier-context';
+import {HttpAdminTaskDigestIssuer} from '../../../core/device-v2/ble-direct/http-admin-task-digest-issuer';
+import {HttpAdminTaskBootstrapStatus} from '../../../core/device-v2/ble-direct/http-admin-task-bootstrap-status';
 import { AppVisibilityService } from '../../../core/services/app-visibility.service';
 import { capabilityBooleanLabel, capabilityDisplayName, deviceDisplayName } from '../../../core/device-v2/display-metadata';
-import { TaskTarget, taskEntryState, taskErrorCode, taskErrorText, taskTargets } from './device-timer.models';
+import { TaskTarget, taskDirectoryCandidates, taskEntryState, taskErrorCode, taskErrorText, taskTargets } from './device-timer.models';
 
 function context(data: DataService): DeviceV2AccountContext {
   if (!data.auth?.uuid) throw new Error('TASK_ACCOUNT_CHANGED');
   return { authority: API.BASE_URL, accountId: data.auth.uuid, sessionEpoch: data.sessionEpoch };
 }
 // One client per app, page state per view. Ionic may retain both list and editor.
-export const TASK_CLIENT = new InjectionToken<DeviceTaskClient>('task client', {
-  providedIn: 'root', factory: () => {
+export function normalTimerTaskClientFactory():DeviceTaskClient {
     const data = inject(DataService);
-    return new DeviceTaskClient(new HttpTaskApi(inject(HttpClient)),
-      new IndexedDbIntentStorage('blinker-device-tasks', 'TASK_JOURNAL_UNAVAILABLE'), () => context(data));
-  },
-});
+    const manifests = inject(DeviceV2ManifestCache);
+    const profile = Object.getOwnPropertyDescriptor(environment, 'taskSnapshotDeviceIds')?.value;
+    const http=inject(HttpClient),carrier=inject(TASK_BLE_CARRIER_PROFILE);
+    const original=new HttpTaskApi(http,id=>Array.isArray(profile)&&profile.includes(id));
+    const api=new TypedBleTaskApi(original,new HttpAdminTaskDigestIssuer(http),inject(DeviceV2BleService),carrier,()=>context(data),undefined,new HttpAdminTaskBootstrapStatus(http));
+    return new DeviceTaskClient(api,
+      new IndexedDbIntentStorage('blinker-device-tasks', 'TASK_JOURNAL_UNAVAILABLE'), () => context(data), undefined,
+      (id, signal) => { signal.throwIfAborted(); return taskDirectoryCandidates(manifests.load(id)); });
+}
+export const TASK_CLIENT = new InjectionToken<DeviceTaskClient>('task client', {providedIn:'root',factory:normalTimerTaskClientFactory});
 type Mutation = Exclude<TaskIntent, { operation: 'read' | 'catalog' }>;
 type TaskPhase = 'idle' | 'submitting' | 'confirming' | 'confirmed' | 'refreshing';
 interface TaskTimings {
@@ -32,19 +43,22 @@ interface TaskTimings {
 }
 const emptyTimings = (): TaskTimings => ({ submissionMs: null, dispatchWaitMs: null,
   confirmationMs: null, refreshMs: null, evidence: null });
+const PROGRESS_READ_INTERVAL_MS = 5000;
 
 @Injectable()
 export class TimerService implements OnDestroy {
   // Ionic lifecycle and storage/HTTP completions can run outside an Angular
   // template event. Signal-backed accessors notify every consuming page/status
   // view without injecting a view's ChangeDetectorRef into this service.
-  private readonly state = signal({ id: '', busy: false, ready: false, error: '', notice: '',
-    phase: 'idle' as TaskPhase, timings: emptyTimings(),
+  private readonly state = signal({ id: '', busy: false, checkingProgress: false, ready: false, error: '', notice: '',
+    phase: 'idle' as TaskPhase, timings: emptyTimings(), diagnostics: [] as TaskApiTiming[],
     capacity: null as number | null, revision: 0, records: [] as TaskRecord[], targets: [] as TaskTarget[], journal: { held: false } as TaskPendingState });
   get id(): string { return this.state().id; }
   set id(value: string) { this.state.update(s => ({ ...s, id: value })); }
   get busy(): boolean { return this.state().busy; }
   set busy(value: boolean) { this.state.update(s => ({ ...s, busy: value })); }
+  get checkingProgress(): boolean { return this.state().checkingProgress; }
+  private set checkingProgress(value: boolean) { this.state.update(s => ({ ...s, checkingProgress: value })); }
   get ready(): boolean { return this.state().ready; }
   set ready(value: boolean) { this.state.update(s => ({ ...s, ready: value })); }
   get error(): string { return this.state().error; }
@@ -66,12 +80,37 @@ export class TimerService implements OnDestroy {
   private set phase(value: TaskPhase) { this.state.update(s => ({ ...s, phase: value })); }
   get timings(): Readonly<TaskTimings> { return this.state().timings; }
   private set timings(value: TaskTimings) { this.state.update(s => ({ ...s, timings: value })); }
+  get diagnostics(): readonly TaskApiTiming[] { return this.state().diagnostics; }
+  private set diagnostics(value: TaskApiTiming[]) { this.state.update(s => ({ ...s, diagnostics: value })); }
+  private observeTiming(controller: AbortController): TaskTimingObserver {
+    return timing => {
+      if (this.controller === controller && !controller.signal.aborted)
+        this.diagnostics = [...this.diagnostics.slice(-191), timing];
+    };
+  }
+  private queryLabel(timing: TaskApiTiming): string {
+    if (timing.operation === 'catalog') return timing.index == null ? '能力目录' : `属性 ${timing.index + 1}`;
+    if (timing.operation === 'read') return timing.index == null ? '任务目录' : `任务 ${timing.index + 1}`;
+    return timing.operation;
+  }
+  get timingDetailLines(): string[] {
+    const phases = { pace: '发送节拍', http: 'HTTP往返', validate: '响应校验', server: '服务端' };
+    return this.diagnostics.filter(item => item.phase === 'http' || item.status === 'error'
+      || item.phase === 'pace' && item.durationMs >= 1
+      || item.phase === 'server' && ['prepare-exchange', 'commit-exchange', 'total'].includes(item.detail ?? ''))
+      .map(item => `${this.queryLabel(item)} · ${phases[item.phase]}${item.detail ? ' ' + item.detail : ''} ${Math.round(item.durationMs)} ms${item.status === 'error' ? '（失败）' : ''}`);
+  }
   get statusText(): string {
     switch (this.phase) {
       case 'submitting': return '正在准备提交任务请求…';
       case 'confirming': return '请求已提交，等待设备确认…';
       case 'confirmed': return this.timings.evidence === 'historical' ? '已收到历史确认，正在整理请求记录…' : '设备已确认，正在整理请求记录…';
-      case 'refreshing': return '正在更新任务目录与列表；不会重复下发已确认的操作…';
+      case 'refreshing': {
+        const last = this.diagnostics[this.diagnostics.length - 1];
+        return last && ['catalog', 'read'].includes(last.operation)
+          ? `正在读取${this.queryLabel(last)}…`
+          : '正在更新任务目录与列表；不会重复下发已确认的操作…';
+      }
       default: return this.busy ? '正在更新本地请求记录…' : '';
     }
   }
@@ -79,13 +118,17 @@ export class TimerService implements OnDestroy {
     const t = this.timings, parts: string[] = [];
     const confirmation = t.evidence === 'historical' ? '历史确认' : '设备确认';
     if (t.dispatchWaitMs !== null) parts.push(`提交准备 ${Math.round(t.dispatchWaitMs)} ms`);
-    if (t.confirmationMs !== null) parts.push(`HTTP开始至${confirmation} ${Math.round(t.confirmationMs)} ms`);
+    if (t.confirmationMs !== null) parts.push(`${this.id&&this.client.carrierFor(this.id)==='ble-typed-v3'?'授权HTTP':'HTTP'}开始至${confirmation} ${Math.round(t.confirmationMs)} ms`);
     else if (t.submissionMs !== null) parts.push(`提交至${t.evidence ? confirmation : '本次请求结束'} ${Math.round(t.submissionMs)} ms`);
     if (t.refreshMs !== null) parts.push(`列表读取 ${Math.round(t.refreshMs)} ms`);
     return parts.join('；');
   }
   private controller?: AbortController;
   private resumeId?: string;
+  private resumeObservation = false;
+  private observeProgress = false;
+  private progressTimer?: ReturnType<typeof setTimeout>;
+  private progressCursor = 0;
   private account?: DeviceV2AccountContext;
   private readonly subscription: Subscription;
   private viewGeneration = 0;
@@ -100,10 +143,11 @@ export class TimerService implements OnDestroy {
     });
     if (visibility) this.subscription.add(visibility.active.subscribe(active => {
       if (!active && this.controller) {
-        const id = this.id; this.close(); this.resumeId = id;
+        const id = this.id, observe = this.observeProgress;
+        this.close(); this.resumeId = id; this.resumeObservation = observe;
       } else if (active && this.resumeId) {
-        const id = this.resumeId; this.resumeId = undefined;
-        void this.open(id); // Read only. Never resume/retry an unresolved write.
+        const id = this.resumeId, observe = this.resumeObservation; this.resumeId = undefined;
+        void this.open(id, observe); // Read only. Never resume/retry an unresolved write.
       }
     }));
   }
@@ -125,7 +169,7 @@ export class TimerService implements OnDestroy {
       && field.kind === 0 && types[field.type] === expected);
   }
   private get foreground(): boolean { return this.visibility?.active.value ?? true; }
-  get canWrite(): boolean { return this.foreground && this.ready && !this.busy && !this.pending; }
+  get canWrite(): boolean { return this.foreground && this.ready && !this.busy && !this.checkingProgress && !this.pending; }
   get canCreate(): boolean {
     return this.canWrite && this.targets.length > 0 && this.capacity !== null && this.records.length < this.capacity;
   }
@@ -140,21 +184,25 @@ export class TimerService implements OnDestroy {
     if (this.records.length >= this.capacity) return '任务容量已满；仍可编辑、停用或删除已有任务。';
     return '';
   }
-  get sourceText(): string { return '设备本地执行，通过云端查询和管理；查询与管理需要设备云端连接。'; }
+  get sourceText(): string { return this.id&&this.client.carrierFor(this.id)==='ble-typed-v3'
+    ?'设备本地执行，任务数据仅经蓝牙；手机联网完成授权与证明核验。'
+    :'设备本地执行，通过云端查询和管理；查询与管理需要设备云端连接。'; }
   get canInitialize(): boolean {
     return this.foreground && !this.busy && !!this.controller && !this.recoveryUnsupported
       && (!!this.journal.authority || ['TASK_SCOPE_REQUIRED', 'TASK_AUTHORITY_REQUIRED'].includes(this.lastCode));
   }
-  get canRetry(): boolean { return !!this.pending && !this.busy && !this.journal.held && !this.canInitialize && !this.recoveryUnsupported; }
+  get canRetry(): boolean { return !!this.pending && !this.busy && (!this.journal.held||!!this.journal.carrierRecord) && !this.canInitialize && !this.recoveryUnsupported; }
   private get recoveryUnsupported(): boolean { return this.lastCode === 'TASK_AUTHORITY_RECOVERY_UNSUPPORTED'; }
   private lastCode = '';
-  async open(id: string): Promise<void> {
+  async open(id: string, observeProgress = false): Promise<void> {
     this.close(); this.id = id; this.notice = '';
-    if (!this.foreground) { this.resumeId = id; return; }
+    this.observeProgress = observeProgress;
+    if (!this.foreground) { this.resumeId = id; this.resumeObservation = observeProgress; return; }
     const generation = this.viewGeneration;
     try {
       this.account = context(this.data);
-      if (!taskEntryState(this.data.device?.dict?.[id]).available) throw new Error('TASK_PAGE_UNAVAILABLE');
+      const device=this.data.device?.dict?.[id];
+      if (!taskEntryState(device, () => this.client.carrierFor(id)).available) throw new Error('TASK_PAGE_UNAVAILABLE');
       const controller = this.controller = new AbortController();
       this.busy = true;
       const journal = await this.client.inspect(id); this.assertCurrent(controller);
@@ -164,10 +212,12 @@ export class TimerService implements OnDestroy {
   }
   close(): void {
     ++this.viewGeneration;
+    this.cancelProgressRead(); this.observeProgress = false; this.progressCursor = 0;
     this.resumeId = undefined;
+    this.resumeObservation = false;
     this.controller?.abort(); this.controller = undefined;
-    this.clearTable(); this.busy = false;
-    this.phase = 'idle'; this.timings = emptyTimings(); this.notice = '';
+    this.clearTable(); this.busy = false; this.checkingProgress = false;
+    this.phase = 'idle'; this.timings = emptyTimings(); this.diagnostics = []; this.notice = '';
     this.journal = { held: false };
     this.lastCode = '';
   }
@@ -175,14 +225,16 @@ export class TimerService implements OnDestroy {
     this.state.update(s => ({ ...s, ready: false, capacity: null, revision: 0, records: [], targets: [] }));
   }
   ngOnDestroy(): void { this.close(); this.subscription.unsubscribe(); }
-  async refresh(): Promise<void> {
-    if (this.busy || !this.foreground) return;
+  async refresh(keepDiagnostics = false): Promise<void> {
+    if (this.busy || this.checkingProgress || !this.foreground) return;
     if (!this.controller) { if (this.id) await this.open(this.id); return; }
+    this.cancelProgressRead();
     const controller = this.controller, started = performance.now();
+    if (!keepDiagnostics) this.diagnostics = [];
     this.busy = true; this.phase = 'refreshing'; this.clearTable(); this.error = ''; this.lastCode = '';
     this.timings = { ...this.timings, refreshMs: null };
     try {
-      const { catalog, table } = await this.client.snapshot(this.id, controller.signal);
+      const { catalog, table } = await this.client.snapshot(this.id, controller.signal, this.observeTiming(controller));
       const journal = await this.client.inspect(this.id);
       this.assertCurrent(controller);
       if (table.records.length > catalog.capacity) throw new Error('TASK_CONTRACT_INVALID');
@@ -194,6 +246,58 @@ export class TimerService implements OnDestroy {
       if (this.controller === controller) {
         this.timings = { ...this.timings, refreshMs: Math.max(0, performance.now() - started) };
         this.busy = false; this.phase = 'idle';
+        this.scheduleProgressRead();
+      }
+    }
+  }
+  private cancelProgressRead(): void {
+    if (this.progressTimer !== undefined) clearTimeout(this.progressTimer);
+    this.progressTimer = undefined;
+  }
+  private running(record: TaskRecord): boolean {
+    return record.definition.enabled && record.definition.schedule.kind === 'countdown'
+      && (record.progress === 1 || record.progress === 2);
+  }
+  private scheduleProgressRead(): void {
+    this.cancelProgressRead();
+    if (!this.observeProgress || !this.foreground || !this.controller || !this.ready || this.busy
+      || this.checkingProgress || this.pending || !this.records.some(record => this.running(record))) return;
+    // One authenticated row per interval, not a whole catalog or a repeated Start.
+    this.progressTimer = setTimeout(() => {
+      this.progressTimer = undefined;
+      void this.readProgress();
+    }, PROGRESS_READ_INTERVAL_MS);
+  }
+  private async readProgress(): Promise<void> {
+    const controller = this.controller;
+    if (!controller || !this.observeProgress || !this.canWrite) return;
+    const count = this.records.length, revision = this.revision;
+    let index = -1;
+    for (let offset = 0; offset < count; ++offset) {
+      const candidate = (this.progressCursor + offset) % count;
+      if (this.running(this.records[candidate])) { index = candidate; break; }
+    }
+    if (index < 0) return;
+    const record = this.records[index];
+    this.progressCursor = (index + 1) % count;
+    this.checkingProgress = true;
+    try {
+      this.assertCurrent(controller);
+      const response = await this.client.read(this.id, revision, index, controller.signal, this.observeTiming(controller));
+      this.assertCurrent(controller);
+      const result = response.result;
+      if (response.evidence !== 'fresh' || result?.kind !== 'record' || result.tableRevision !== revision
+        || result.count !== count || result.index !== index || result.record.taskId !== record.taskId
+        || result.record.definitionRevision !== record.definitionRevision || result.record.startSequence !== record.startSequence)
+        throw new Error('TASK_TABLE_CHANGED');
+      this.records = this.records.map((value, i) => i === index ? result.record : value);
+    } catch (error) {
+      // An unverified read stops observation. It never retries an unresolved write.
+      if (this.controller === controller) this.fail(error);
+    } finally {
+      if (this.controller === controller) {
+        this.checkingProgress = false;
+        this.scheduleProgressRead();
       }
     }
   }
@@ -205,13 +309,13 @@ export class TimerService implements OnDestroy {
       throw new Error('TASK_TARGET_UNAVAILABLE');
     const expected = this.journal;
     const authorityRecovery = intent.operation === 'initialize' && !!expected.pending;
-    return this.mutate((signal, onDispatch) => authorityRecovery
-      ? this.client.synchronizeAuthority(this.id, expected, signal, onDispatch)
-      : this.client.submit(this.id, intent, signal, onDispatch), refreshAfter, authorityRecovery);
+    return this.mutate((signal, onDispatch, onTiming) => authorityRecovery
+      ? this.client.synchronizeAuthority(this.id, expected, signal, onDispatch, onTiming)
+      : this.client.submit(this.id, intent, signal, onDispatch, onTiming), refreshAfter, authorityRecovery);
   }
   async retry(): Promise<boolean> {
     if (!this.canRetry) return false;
-    return this.mutate((signal, onDispatch) => this.client.retry(this.id, signal, onDispatch));
+    return this.mutate((signal, onDispatch, onTiming) => this.client.retry(this.id, signal, onDispatch, onTiming));
   }
   // UI must first show the fresh table and explicitly explain that this is NOT
   // a device cancellation. Exact request comparison prevents clearing a new intent.
@@ -222,19 +326,21 @@ export class TimerService implements OnDestroy {
       await this.client.forgetPending(this.id, expected); this.assertCurrent(controller); this.journal = { held: false };
       this.notice = '仅停止追踪原请求；设备上可能已安装/执行的任务没有被取消。';
     } finally { if (this.controller === controller) this.busy = false; }
+    if (this.controller === controller && !controller.signal.aborted) this.scheduleProgressRead();
   }
   get canReviewPending(): boolean { return this.ready && !!this.pending && !this.busy; }
-  private async mutate(send: (signal: AbortSignal, onDispatch: () => void) => Promise<TaskResponse>, refreshAfter = true, authorityRecovery = false): Promise<boolean> {
+  private async mutate(send: (signal: AbortSignal, onDispatch: () => void, onTiming: TaskTimingObserver) => Promise<TaskResponse>, refreshAfter = true, authorityRecovery = false): Promise<boolean> {
     const controller = this.controller; if (!controller) return false;
+    this.cancelProgressRead();
     const started = performance.now(); let dispatched: number | undefined;
-    this.busy = true; this.phase = 'submitting'; this.timings = emptyTimings();
+    this.busy = true; this.phase = 'submitting'; this.timings = emptyTimings(); this.diagnostics = [];
     this.clearTable(); this.error = ''; this.notice = ''; let confirmed = false;
     try {
       const response = await send(controller.signal, () => {
         if (this.controller !== controller || controller.signal.aborted || confirmed || dispatched !== undefined) return;
         dispatched = performance.now(); this.phase = 'confirming';
         this.timings = { ...this.timings, dispatchWaitMs: Math.max(0, dispatched - started) };
-      });
+      }, this.observeTiming(controller));
       this.assertCurrent(controller);
       confirmed = true;
       const now = performance.now();
@@ -263,7 +369,7 @@ export class TimerService implements OnDestroy {
     // not read the entire catalog/table twice or mark this stale view ready.
     // Confirmation is complete before this read. Its eventual failure cannot
     // turn the confirmed mutation into an unknown write or delay feedback.
-    if (confirmed && refreshAfter && this.controller === controller && this.foreground) void this.refresh();
+    if (confirmed && refreshAfter && this.controller === controller && this.foreground) void this.refresh(true);
     return confirmed && this.controller === controller;
   }
   private assertCurrent(controller: AbortController): void {

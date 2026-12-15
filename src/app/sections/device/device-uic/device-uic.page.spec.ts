@@ -145,6 +145,35 @@ describe('interface studio workflow', () => {
     expect(page.error).toContain('尚未识别');
   });
 
+  it('does not publish a late saved-layout response after account epoch changes', async () => {
+    let finish!: (value: unknown) => void;
+    (page as any).data.sessionEpoch = 1;
+    (page as any).pageLayouts.get = () => new Promise(resolve => { finish = resolve; });
+    page.selected = 'ai';
+    const pending = page.refreshCapabilities();
+    await Promise.resolve();
+    (page as any).data.sessionEpoch = 2;
+    finish({ revision: 99 });
+    await pending;
+    expect((page as any).revision).not.toBe(99);
+    expect((page as any).layoutReady).toBe(false);
+    expect(page.canApply).toBe(false);
+  });
+
+  it('does not publish a late layout failure into another account epoch', async () => {
+    let fail!: (error: unknown) => void;
+    (page as any).data.sessionEpoch = 1;
+    (page as any).pageLayouts.get = () => new Promise((_, reject) => { fail = reject; });
+    page.selected = 'ai';
+    const pending = page.refreshCapabilities();
+    await Promise.resolve();
+    (page as any).data.sessionEpoch = 2;
+    page.error = 'new account status';
+    fail(new Error('old account request failed'));
+    await pending;
+    expect(page.error).toBe('new account status');
+  });
+
   it('enables generation when capabilities arrive after the empty state', async () => {
     state.next({ ...snapshot, manifestAccepted: false });
     await select('ai');

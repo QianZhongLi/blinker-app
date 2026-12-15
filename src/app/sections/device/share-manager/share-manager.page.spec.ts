@@ -1,5 +1,14 @@
 import { ShareManagerPage } from './share-manager.page';
 import { Subject } from 'rxjs';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { Capacitor } from '@capacitor/core';
+import { API } from '../../../configs/api.config';
+import { DataService } from '../../../core/services/data.service';
+import { UserService } from '../../../core/services/user.service';
+import { DeviceV2SharingService } from '../../../core/services/device-v2-sharing.service';
+import { NoticeService } from '../../../core/services/notice.service';
 
 describe('ShareManagerPage input and inventory', () => {
   function fixture() {
@@ -86,5 +95,156 @@ describe('ShareManagerPage input and inventory', () => {
     expect(f.page.pendingInvitations).toEqual([]);
     resolve({ items: [{ invitationId: 'old' }], nextCursor: null }); await task;
     expect(f.page.pendingInvitations).toEqual([]); f.page.ngOnDestroy();
+  });
+});
+
+describe('ShareManagerPage leave operation ownership', () => {
+  let page: ShareManagerPage;
+  let data: DataService;
+  let users: UserService;
+  let http: HttpTestingController;
+  let inventory: ReturnType<typeof vi.spyOn>;
+  let notices: { showToast: ReturnType<typeof vi.fn>; hideLoading: ReturnType<typeof vi.fn> };
+  let cd: { markForCheck: ReturnType<typeof vi.fn> };
+  const deviceId = 'synthetic-device';
+  const auth = { accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh', tokenType: 'bearer', uuid: 'synthetic-a' };
+  const tick = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+  const left = (id = deviceId, pending = false) => ({ status: 200, data: {
+    logicalDeviceId: id, replayed: false, realtimeRefreshPending: pending,
+    share: { shareId: 'synthetic-share', role: 'viewer', commandEndpointKeys: null,
+      version: 2, state: 'revoked', createdAt: 1000, updatedAt: 2000, revokedAt: 2000 },
+  } });
+
+  function flushReads(userValid = true) {
+    for (const request of http.match(request => request.method === 'GET')) {
+      if (request.request.url === API.AUTH.ME) request.flush({ data: userValid ? { id: data.auth?.uuid || 'synthetic-a', nickname: 'Synthetic' } : {} });
+      else if (request.request.url === API.ACCOUNT.REGIONS) request.flush({ data: { revision: 0, order: [], rooms: {} } });
+      else if (request.request.url === API.DEVICE_V2.INVITATION_INBOX) request.flush({ status: 200, data: { items: [], nextCursor: null } });
+      else if ([API.DEVICE_V2.LIST, API.DEVICE_V2.RECEIVED_SHARES].includes(request.request.url)) request.flush({ status: 200, data: { devices: [] } });
+      else throw new Error('UNEXPECTED_SYNTHETIC_GET');
+    }
+  }
+
+  async function changeOwner(change: 'logout' | 'switch' | 'destroy') {
+    if (change === 'destroy') page.ngOnDestroy();
+    else if (change === 'logout') await data.removeAuthData();
+    else await data.setAuthData({ ...auth, uuid: 'synthetic-b' });
+    await tick();
+    flushReads();
+    await tick();
+    cd.markForCheck.mockClear();
+  }
+
+  beforeEach(async () => {
+    localStorage.clear(); sessionStorage.clear();
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(false);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => { throw new Error('REAL_NETWORK_FORBIDDEN'); });
+    vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(() => { throw new Error('REAL_NETWORK_FORBIDDEN'); });
+    notices = { showToast: vi.fn().mockResolvedValue(undefined), hideLoading: vi.fn().mockResolvedValue(undefined) };
+    cd = { markForCheck: vi.fn() };
+    TestBed.configureTestingModule({ providers: [DataService, UserService, DeviceV2SharingService,
+      { provide: NoticeService, useValue: notices }, provideHttpClient(), provideHttpClientTesting()] });
+    data = TestBed.inject(DataService); users = TestBed.inject(UserService); http = TestBed.inject(HttpTestingController);
+    await data.setAuthData(auth);
+    inventory = vi.spyOn(users, 'getAllInfo');
+    page = new ShareManagerPage(TestBed.inject(DeviceV2SharingService), data, users, {} as never,
+      notices as never, {} as never, {} as never, { load: vi.fn() } as never, cd as never);
+    page.ngOnInit();
+  });
+
+  afterEach(() => {
+    try {
+      page.ngOnDestroy();
+      http.verify();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+      expect(XMLHttpRequest.prototype.send).not.toHaveBeenCalled();
+    } finally { TestBed.resetTestingModule(); vi.restoreAllMocks(); }
+  });
+
+  it.each([false, true])('preserves the normal DELETE, inventory and success message with syncPending=%s', async pending => {
+    const task = page.leaveShare(deviceId);
+    const request = http.expectOne(API.DEVICE_V2.RECEIVED_SHARE(deviceId));
+    expect(request.request.method).toBe('DELETE');
+    expect(request.request.body).toBeNull();
+    request.flush(left(deviceId, pending));
+    await tick(); flushReads(); await tick(); flushReads(); await task;
+    expect(inventory).toHaveBeenCalledOnce();
+    expect(notices.showToast).toHaveBeenCalledWith(pending ? '已退出分享，通信权限同步中' : '已退出分享');
+    expect(page.busyDeviceId).toBe('');
+  });
+
+  for (const outcome of ['success', 'error'] as const) {
+    it.each(['logout', 'switch', 'destroy'] as const)(`retires late DELETE ${outcome} after %s`, async change => {
+      const task = page.leaveShare(deviceId);
+      const request = http.expectOne(API.DEVICE_V2.RECEIVED_SHARE(deviceId));
+      await changeOwner(change);
+      if (outcome === 'success') request.flush(left());
+      else request.flush({}, { status: 503, statusText: 'Synthetic unavailable' });
+      await tick(); flushReads(); await tick(); flushReads(); await task;
+      expect(inventory).not.toHaveBeenCalled();
+      expect(notices.showToast).not.toHaveBeenCalled();
+      expect(console.error).not.toHaveBeenCalled();
+      expect(cd.markForCheck).not.toHaveBeenCalled();
+    });
+  }
+
+  it.each(['logout', 'switch', 'destroy'] as const)('ignores late real inventory after %s', async change => {
+    const task = page.leaveShare(deviceId);
+    http.expectOne(API.DEVICE_V2.RECEIVED_SHARE(deviceId)).flush(left());
+    await tick();
+    const requests = http.match(request => request.method === 'GET');
+    expect(requests).toHaveLength(4);
+    await changeOwner(change);
+    for (const request of requests) {
+      if (request.request.url === API.AUTH.ME) request.flush({ data: { id: 'synthetic-a', nickname: 'Old' } });
+      else if (request.request.url === API.ACCOUNT.REGIONS) request.flush({ data: { revision: 0, order: [], rooms: {} } });
+      else request.flush({ data: { devices: [] } });
+    }
+    await tick(); flushReads(); await tick(); await task;
+    expect(notices.showToast).not.toHaveBeenCalled();
+    expect(console.error).not.toHaveBeenCalled();
+    expect(cd.markForCheck).not.toHaveBeenCalled();
+  });
+
+  it('keeps a committed leave as success when only current inventory fails', async () => {
+    const task = page.leaveShare(deviceId);
+    http.expectOne(API.DEVICE_V2.RECEIVED_SHARE(deviceId)).flush(left());
+    await tick(); flushReads(false); await task;
+    expect(data.userLoadError.value).toBeInstanceOf(Error);
+    expect(notices.showToast).toHaveBeenCalledExactlyOnceWith('已退出分享');
+  });
+
+  it.each(['resolve', 'reject'] as const)('does not clear a successor operation when the old toast %s', async outcome => {
+    let finish!: () => void, reject!: (error: Error) => void;
+    notices.showToast.mockReturnValueOnce(new Promise<void>((resolve, refuse) => { finish = resolve; reject = refuse; }));
+    const old = page.leaveShare(deviceId);
+    http.expectOne(API.DEVICE_V2.RECEIVED_SHARE(deviceId)).flush(left());
+    await tick(); flushReads(); await tick(); flushReads(); await tick();
+    expect(notices.showToast).toHaveBeenCalledOnce();
+    await changeOwner('switch');
+    const newer = page.leaveShare('synthetic-new-device');
+    const requests = http.match(API.DEVICE_V2.RECEIVED_SHARE('synthetic-new-device'));
+    if (outcome === 'resolve') finish(); else reject(new Error('Synthetic late toast failure'));
+    await old;
+    const observed = { requests: requests.length, busy: page.busyDeviceId, toasts: notices.showToast.mock.calls.length,
+      errors: vi.mocked(console.error).mock.calls.length, marks: cd.markForCheck.mock.calls.length };
+    for (const request of requests) request.flush({}, { status: 503, statusText: 'Synthetic unavailable' });
+    await newer;
+    expect(observed).toEqual({ requests: 1, busy: 'synthetic-new-device', toasts: 1, errors: 0, marks: 0 });
+  });
+
+  it.each(['resolve', 'reject'] as const)('retires a pending error toast on destroy when it %s', async outcome => {
+    let finish!: () => void, reject!: (error: Error) => void;
+    notices.showToast.mockReturnValueOnce(new Promise<void>((resolve, refuse) => { finish = resolve; reject = refuse; }));
+    const task = page.leaveShare(deviceId);
+    const settled = task.then(() => 'resolved', () => 'rejected');
+    http.expectOne(API.DEVICE_V2.RECEIVED_SHARE(deviceId)).flush({}, { status: 503, statusText: 'Synthetic unavailable' });
+    await tick();
+    expect(notices.showToast).toHaveBeenCalledOnce();
+    await changeOwner('destroy');
+    if (outcome === 'resolve') finish(); else reject(new Error('Synthetic late toast failure'));
+    expect(await settled).toBe('resolved');
+    expect(cd.markForCheck).not.toHaveBeenCalled();
   });
 });

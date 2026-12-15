@@ -56,6 +56,199 @@ const definition = { schedule: { kind: 'countdown' as const, durationMillis: 300
   key: 'power', valueType: 'boolean' as const, value: false };
 
 describe('V2 task page lifecycle and original intent', () => {
+  function runningFixture(count = 1) {
+    const f = fixture(); f.setRevision(4);
+    for (let i = 0; i < count; i++) f.records.push({ taskId: i + 1, definitionRevision: 1,
+      consumedUtcMillis: 0, startSequence: 1, progress: 1, definition: structuredClone(definition) });
+    return f;
+  }
+  describe('forget progress resumption', () => {
+    async function pendingProgressFixture(count = 1) {
+      const f = runningFixture(count), page = f.page();
+      f.execute.mockRejectedValueOnce(new Error('TASK_OUTCOME_UNKNOWN'));
+      await expect(f.client.submit(id, { operation: 'start', taskId: 1, expectedRevision: 4 }))
+        .rejects.toThrow('TASK_OUTCOME_UNKNOWN');
+      await page.open(id, true);
+      expect(page.ready).toBe(true); expect(page.pending?.operation).toBe('start');
+      f.execute.mockClear();
+      return { ...f, page };
+    }
+    it('resumes one normal row read after five seconds only after successful forget releases busy', async () => {
+      vi.useFakeTimers(); const f = await pendingProgressFixture(), page = f.page;
+      try {
+        const expected = page.journal;
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(f.execute).not.toHaveBeenCalled(); expect(page.journal).toEqual(expected);
+        const work = page.forget(expected);
+        expect(page.busy).toBe(true); expect(page.canWrite).toBe(false);
+        await work;
+        expect(page.busy).toBe(false); expect(page.canWrite).toBe(true);
+        expect(page.pending).toBeUndefined(); expect(f.storage.size).toBe(0);
+        expect(f.execute).not.toHaveBeenCalled();
+        f.records[0].progress = 3;
+        await vi.advanceTimersByTimeAsync(4999); expect(f.execute).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(f.execute.mock.calls.map(([device, request]) => [device, request.operation,
+          'index' in request ? request.index : null, 'expectedRevision' in request ? request.expectedRevision : null]))
+          .toEqual([[id, 'read', 0, 4]]);
+        expect(page.records[0].progress).toBe(3); expect(page.ready).toBe(true);
+        expect(page.checkingProgress).toBe(false); expect(f.storage.size).toBe(0);
+        await vi.advanceTimersByTimeAsync(60000); expect(f.execute).toHaveBeenCalledOnce();
+      } finally { page.ngOnDestroy(); vi.useRealTimers(); }
+    });
+    it.each(['journal-mismatch', 'storage-failure'] as const)('does not resume after %s', async failure => {
+      vi.useFakeTimers(); const f = await pendingProgressFixture(), page = f.page;
+      try {
+        const original = [...f.storage.entries()], expected = page.journal;
+        if (failure === 'storage-failure') vi.spyOn(f.storage, 'delete').mockImplementationOnce(() => {
+          throw new Error('synthetic remove failed');
+        });
+        const supplied = failure === 'journal-mismatch'
+          ? { ...expected, pending: { ...expected.pending!, requestId: base64UrlEncode(new Uint8Array(16).fill(99)) } }
+          : expected;
+        await expect(page.forget(supplied)).rejects.toThrow(
+          failure === 'journal-mismatch' ? 'TASK_JOURNAL_CHANGED' : 'synthetic remove failed');
+        expect(page.busy).toBe(false); expect(page.journal).toEqual(expected);
+        expect([...f.storage.entries()]).toEqual(original);
+        await vi.advanceTimersByTimeAsync(60000); expect(f.execute).not.toHaveBeenCalled();
+        expect(page.canWrite).toBe(false);
+      } finally { page.ngOnDestroy(); vi.restoreAllMocks(); vi.useRealTimers(); }
+    });
+    it.each(['close', 'session-retire', 'background'] as const)('does not resume when %s retires an in-flight forget', async retirement => {
+      vi.useFakeTimers(); const f = await pendingProgressFixture(), page = f.page;
+      try {
+        const original = [...f.storage.entries()];
+        const work = page.forget(page.journal), rejected = expect(work).rejects.toThrow();
+        expect(page.busy).toBe(true);
+        if (retirement === 'close') page.close();
+        else if (retirement === 'background') f.visibility.active.next(false);
+        else { f.data.sessionEpoch++; f.data.authDataChanged.next(); }
+        await rejected;
+        expect(page.ready).toBe(false); expect(page.busy).toBe(false);
+        if (retirement === 'session-retire') expect([...f.storage.entries()]).toEqual(original);
+        await vi.advanceTimersByTimeAsync(60000); expect(f.execute).not.toHaveBeenCalled();
+      } finally { page.ngOnDestroy(); vi.useRealTimers(); }
+    });
+    it.each(['empty', 'idle', 'completed', 'disabled', 'calendar'] as const)('does not resume for %s without a running countdown', async mode => {
+      vi.useFakeTimers(); const f = await pendingProgressFixture(mode === 'empty' ? 0 : 1), page = f.page;
+      try {
+        if (mode === 'idle') f.records[0].progress = 0;
+        if (mode === 'completed') f.records[0].progress = 3;
+        if (mode === 'disabled') f.records[0].definition.enabled = false;
+        if (mode === 'calendar') f.records[0].definition.schedule = { kind: 'once', utcMillis: 1800000000000 };
+        await page.refresh(); f.execute.mockClear();
+        await page.forget(page.journal);
+        expect(page.busy).toBe(false); expect(page.ready).toBe(true); expect(page.pending).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(60000); expect(f.execute).not.toHaveBeenCalled();
+        expect(f.storage.size).toBe(0);
+      } finally { page.ngOnDestroy(); vi.useRealTimers(); }
+    });
+  });
+  it('updates completed progress with one authenticated row, preserving the displayed table', async () => {
+    vi.useFakeTimers(); const f = runningFixture(), page = f.page();
+    try {
+      await page.open(id, true); f.execute.mockClear();
+      f.records[0].progress = 3;
+      await vi.advanceTimersByTimeAsync(4999); expect(f.execute).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.execute.mock.calls.map(([, r]) => [r.operation, 'index' in r ? r.index : null])).toEqual([['read', 0]]);
+      expect(page.ready).toBe(true); expect(page.busy).toBe(false); expect(page.records[0].progress).toBe(3);
+      expect(page.capacity).toBe(4); expect(page.revision).toBe(4); expect(f.storage.size).toBe(0);
+      await vi.advanceTimersByTimeAsync(60000); expect(f.execute).toHaveBeenCalledOnce();
+    } finally { page.ngOnDestroy(); vi.useRealTimers(); }
+  });
+  it('bounds polling to one row per interval and rotates between running tasks', async () => {
+    vi.useFakeTimers(); const f = runningFixture(2), page = f.page();
+    try {
+      await page.open(id, true); f.execute.mockClear();
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(f.execute.mock.calls.map(([, r]) => [r.operation, 'index' in r ? r.index : null]))
+        .toEqual([['read', 0], ['read', 1], ['read', 0]]);
+    } finally { page.ngOnDestroy(); vi.useRealTimers(); }
+  });
+  it('never polls editors, idle countdowns, calendar tasks or unresolved requests', async () => {
+    vi.useFakeTimers();
+    const pages: TimerService[] = [];
+    try {
+      for (const mode of ['editor', 'idle', 'calendar', 'pending']) {
+        const f = runningFixture(), page = f.page(); pages.push(page);
+        if (mode === 'idle') f.records[0].progress = 0;
+        if (mode === 'calendar') f.records[0].definition.schedule = { kind: 'once', utcMillis: 1800000000000 };
+        if (mode === 'pending') {
+          f.execute.mockRejectedValueOnce(new Error('offline'));
+          await expect(f.client.submit(id, { operation: 'start', taskId: 1, expectedRevision: 4 })).rejects.toThrow();
+        }
+        await page.open(id, mode !== 'editor'); f.execute.mockClear();
+        await vi.advanceTimersByTimeAsync(60000); expect(f.execute).not.toHaveBeenCalled();
+        page.close();
+      }
+    } finally { pages.forEach(page => page.ngOnDestroy()); vi.useRealTimers(); }
+  });
+  it('stops on a failed progress read without replay, keeping confirmation separate from execution', async () => {
+    vi.useFakeTimers(); const f = runningFixture(), page = f.page();
+    try {
+      await page.open(id, true); page.notice = '设备已确认本次管理操作'; f.execute.mockClear();
+      f.execute.mockRejectedValueOnce(new Error('TASK_DEVICE_OFFLINE'));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(page.ready).toBe(false); expect(page.error).toContain('云端连接'); expect(page.notice).toContain('已确认');
+      expect(page.checkingProgress).toBe(false); expect(f.storage.size).toBe(0);
+      await vi.advanceTimersByTimeAsync(60000); expect(f.execute).toHaveBeenCalledOnce();
+    } finally { page.ngOnDestroy(); vi.useRealTimers(); }
+  });
+  it.each(['taskId', 'definitionRevision', 'startSequence'] as const)('rejects changed %s without publishing a different task', async field => {
+    vi.useFakeTimers(); const f = runningFixture(), page = f.page();
+    try {
+      await page.open(id, true); f.records[0][field]++;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(page.ready).toBe(false); expect(page.error).toContain('任务表已变化');
+      expect(page.records).toEqual([]); expect(page.checkingProgress).toBe(false);
+    } finally { page.ngOnDestroy(); vi.useRealTimers(); }
+  });
+  it('keeps the table visible while reading and refuses overlapping writes or refreshes', async () => {
+    vi.useFakeTimers(); const f = runningFixture(), page = f.page();
+    try {
+      await page.open(id, true); f.execute.mockClear();
+      const execute = f.execute.getMockImplementation()!; let finish!: () => void;
+      f.execute.mockImplementationOnce((...args) => new Promise(resolve => { finish = () => { void execute(...args).then(resolve); }; }));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(page.checkingProgress).toBe(true); expect(page.ready).toBe(true); expect(page.records).toHaveLength(1);
+      expect(page.canWrite).toBe(false); expect(page.busy).toBe(false);
+      expect(await page.write({ operation: 'start', taskId: 1, expectedRevision: 4 })).toBe(false);
+      await page.refresh(); expect(f.execute).toHaveBeenCalledOnce();
+      page.close(); finish(); await vi.advanceTimersByTimeAsync(0);
+      expect(page.ready).toBe(false); expect(page.records).toEqual([]);
+      await vi.advanceTimersByTimeAsync(60000); expect(f.execute).toHaveBeenCalledOnce();
+    } finally { page.ngOnDestroy(); vi.useRealTimers(); }
+  });
+  it('cancels on background and restores only a fresh read and observation on foreground', async () => {
+    vi.useFakeTimers(); const f = runningFixture(), page = f.page();
+    try {
+      await page.open(id, true); f.execute.mockClear();
+      f.visibility.active.next(false); await vi.advanceTimersByTimeAsync(60000); expect(f.execute).not.toHaveBeenCalled();
+      f.visibility.active.next(true); await vi.advanceTimersByTimeAsync(0); expect(page.ready).toBe(true);
+      f.execute.mockClear(); f.records[0].progress = 3;
+      await vi.advanceTimersByTimeAsync(5000); expect(page.records[0].progress).toBe(3);
+      expect(f.execute.mock.calls.map(([, r]) => r.operation)).toEqual(['read']);
+      f.data.sessionEpoch++; f.data.authDataChanged.next(); await vi.advanceTimersByTimeAsync(60000);
+      expect(f.execute).toHaveBeenCalledOnce(); expect(page.ready).toBe(false);
+    } finally { page.ngOnDestroy(); vi.useRealTimers(); }
+  });
+  it('reports bounded per-query timing and drops observations after leaving the page', async () => {
+    const f = fixture(), page = f.page(), original = f.execute.getMockImplementation()!;
+    let late: Parameters<TaskApi['execute']>[4];
+    f.execute.mockImplementation(async (device, request, signal, onDispatch, onTiming) => {
+      late = onTiming;
+      for (let i = 0; i < 220; i++) onTiming?.({ operation: request.operation,
+        index: 'index' in request ? request.index : undefined, phase: 'http', durationMs: 42, status: 'ok' });
+      return original(device, request, signal, onDispatch, onTiming);
+    });
+    await page.open(id);
+    expect(page.ready).toBe(true); expect(page.diagnostics).toHaveLength(192);
+    expect(page.timingDetailLines.at(-1)).toContain('HTTP往返 42 ms');
+    page.close();
+    late?.({ operation: 'read', index: 0, phase: 'http', durationMs: 5, status: 'ok' });
+    expect(page.diagnostics).toEqual([]); page.ngOnDestroy();
+  });
   it('returns confirmed before a deferred refresh and keeps stale revision unavailable for writes', async () => {
     const f = fixture(), page = f.page(); await page.open(id);
     const execute = f.execute.getMockImplementation()!;

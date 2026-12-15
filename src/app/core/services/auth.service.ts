@@ -39,10 +39,17 @@ interface PendingWechatBind {
   expiresAt: number;
 }
 
+interface LoginAttempt {
+  readonly id: number;
+  readonly epoch: number;
+}
+
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private emailCodeRequest: Promise<boolean> | null = null;
   private pendingWechatBind: PendingWechatBind | null = null;
+  private loginAttemptId = 0;
+  private authCommit: Promise<void> = Promise.resolve();
 
   get accessToken(): string | null {
     return this.dataService.auth?.accessToken || null;
@@ -93,6 +100,7 @@ export class AuthService {
   }
 
   async login(username: string, password: string): Promise<boolean> {
+    const attempt = this.beginLogin();
     try {
       const response = await firstValueFrom(
         this.http.get<BlinkerResponse>(API.AUTH.LOGIN, {
@@ -102,7 +110,8 @@ export class AuthService {
           },
         }),
       );
-      return await this.storeLegacyAuth(response);
+      const stored = await this.storeLegacyAuth(response, attempt);
+      return stored && this.isCommittedLogin(attempt);
     } catch (error) {
       return this.handleError(error);
     }
@@ -113,6 +122,7 @@ export class AuthService {
     smscode: string,
     password: string,
   ): Promise<boolean> {
+    const attempt = this.beginLogin();
     try {
       const response = await firstValueFrom(
         this.http.get<BlinkerResponse>(API.AUTH.REGISTER, {
@@ -123,7 +133,8 @@ export class AuthService {
           },
         }),
       );
-      return await this.storeLegacyAuth(response);
+      const stored = await this.storeLegacyAuth(response, attempt);
+      return stored && this.isCommittedLogin(attempt);
     } catch (error) {
       return this.handleError(error);
     }
@@ -172,6 +183,7 @@ export class AuthService {
   }
 
   async loginWithEmailCode(email: string, code: string): Promise<boolean> {
+    const attempt = this.beginLogin();
     try {
       const response = await firstValueFrom(
         this.http.post<AilyResponse<AuthTokenResponseData>>(
@@ -184,10 +196,10 @@ export class AuthService {
         ),
       );
       const tokens = this.toTokenPair(response?.data);
-      if (!tokens) return false;
-      if (!await this.dataService.setAuthData(tokens)) return false;
-      await this.bindPendingWechatIfPossible();
-      return true;
+      if (!tokens || !this.isCurrentLogin(attempt)) return false;
+      if (!await this.storeLoginAuth(tokens, attempt)) return false;
+      await this.bindPendingWechatIfPossible(attempt);
+      return this.isCommittedLogin(attempt);
     } catch {
       return false;
     }
@@ -195,6 +207,8 @@ export class AuthService {
 
   async refreshSession(): Promise<AuthTokenPair | null> {
     const current = this.dataService.auth;
+    const epoch = this.dataService.sessionEpoch;
+    const attemptId = this.loginAttemptId;
     if (!current?.refreshToken) return null;
     try {
       const response = await firstValueFrom(
@@ -205,25 +219,31 @@ export class AuthService {
       );
       const tokens = this.toTokenPair(response?.data);
       if (!tokens) return null;
-      const replaced = await this.dataService.replaceAuthData(current, tokens);
-      return replaced ? tokens : null;
+      const replaced = await this.serializeAuthCommit(async () => {
+        if (this.dataService.sessionEpoch !== epoch || this.loginAttemptId !== attemptId) return false;
+        return this.dataService.replaceAuthData(current, tokens);
+      });
+      return replaced && this.dataService.sessionEpoch === epoch && this.loginAttemptId === attemptId
+        ? tokens : null;
     } catch {
       return null;
     }
   }
 
   async loginWithWechat(): Promise<boolean> {
+    const attempt = this.beginLogin();
     const platform = Capacitor.getPlatform();
     if (
       !Capacitor.isNativePlatform() ||
       (platform !== 'android' && platform !== 'ios')
     ) {
-      return this.loginWithLegacyWechat();
+      const stored = await this.loginWithLegacyWechat(attempt);
+      return stored && this.isCommittedLogin(attempt);
     }
 
     try {
       const installed = await Wechat.isInstalled();
-      if (!installed.value) return false;
+      if (!installed.value || !this.isCurrentLogin(attempt)) return false;
 
       const deviceId = this.dataService.getInstallationId();
       const startResponse = await firstValueFrom(
@@ -233,14 +253,14 @@ export class AuthService {
         ),
       );
       const start = startResponse?.data;
-      if (!this.isValidWechatStart(start)) return false;
+      if (!this.isValidWechatStart(start) || !this.isCurrentLogin(attempt)) return false;
 
       const expiresAt = Date.now() + start.expires_in * 1000;
       const sdkResult = await Wechat.login({
         scope: start.scope,
         state: start.state,
       });
-      if (!sdkResult?.code || sdkResult.state !== start.state || Date.now() >= expiresAt) {
+      if (!this.isCurrentLogin(attempt) || !sdkResult?.code || sdkResult.state !== start.state || Date.now() >= expiresAt) {
         return false;
       }
 
@@ -257,12 +277,12 @@ export class AuthService {
           ),
         );
         const tokens = this.toTokenPair(loginResponse?.data);
-        if (!tokens) return false;
-        if (!await this.dataService.setAuthData(tokens)) return false;
+        if (!tokens || !this.isCurrentLogin(attempt)) return false;
+        if (!await this.storeLoginAuth(tokens, attempt) || !this.isCommittedLogin(attempt)) return false;
         this.pendingWechatBind = null;
         return true;
       } catch (error) {
-        if (error instanceof GatewayHttpError && error.code === 'AUTH_WECHAT_NOT_BOUND') {
+        if (this.isCurrentLogin(attempt) && error instanceof GatewayHttpError && error.code === 'AUTH_WECHAT_NOT_BOUND') {
           this.pendingWechatBind = {
             loginId: start.login_id,
             expiresAt,
@@ -276,6 +296,7 @@ export class AuthService {
   }
 
   async logout(nextRegion?: ServiceRegion): Promise<void> {
+    this.loginAttemptId += 1;
     const expectedEpoch = this.dataService.sessionEpoch;
     try {
       await this.ntfyService.revoke();
@@ -299,6 +320,7 @@ export class AuthService {
     nextRegion?: ServiceRegion,
   ): Promise<boolean> {
     if (this.dataService.sessionEpoch !== expectedEpoch) return false;
+    this.loginAttemptId += 1;
     this.pendingWechatBind = null;
     this.dataService.authDataExpire.next(true);
     await this.dataService.removeAuthData();
@@ -312,26 +334,29 @@ export class AuthService {
     if (nextRegion) setServiceRegion(nextRegion);
 
     await this.navCtrl.navigateRoot('/login');
-    return true;
+    return this.dataService.sessionEpoch === expectedEpoch + 1 && !this.dataService.auth;
   }
 
   async loginWithGithub(): Promise<boolean> {
+    const attempt = this.beginLogin();
     try {
       const response = await firstValueFrom(
         this.http.get<BlinkerResponse>(API.AUTH.GITHUB_LOGIN),
       );
-      return await this.storeLegacyAuth(response);
+      const stored = await this.storeLegacyAuth(response, attempt);
+      return stored && this.isCommittedLogin(attempt);
     } catch (error) {
       return this.handleError(error);
     }
   }
 
-  private async loginWithLegacyWechat(): Promise<boolean> {
+  private async loginWithLegacyWechat(attempt: LoginAttempt): Promise<boolean> {
     try {
       const response = await firstValueFrom(
         this.http.get<BlinkerResponse>(API.AUTH.WECHAT_LOGIN),
       );
-      return await this.storeLegacyAuth(response);
+      const stored = await this.storeLegacyAuth(response, attempt);
+      return stored && this.isCommittedLogin(attempt);
     } catch (error) {
       return this.handleError(error);
     }
@@ -367,7 +392,8 @@ export class AuthService {
     }
   }
 
-  private async bindPendingWechatIfPossible(): Promise<void> {
+  private async bindPendingWechatIfPossible(attempt: LoginAttempt): Promise<void> {
+    if (!this.isCommittedLogin(attempt)) return;
     const pending = this.getPendingWechatBind();
     if (!pending) return;
     try {
@@ -377,7 +403,9 @@ export class AuthService {
           { login_id: pending.loginId },
         ),
       );
-      if (response?.data?.bound === true) this.pendingWechatBind = null;
+      if (this.isCommittedLogin(attempt) && this.pendingWechatBind === pending && response?.data?.bound === true) {
+        this.pendingWechatBind = null;
+      }
     } catch {
       // Email authentication remains valid even if the optional bind fails.
     }
@@ -400,11 +428,40 @@ export class AuthService {
     };
   }
 
-  private async storeLegacyAuth(response: BlinkerResponse): Promise<boolean> {
-    if (response?.message !== 1000) return false;
+  private beginLogin(): LoginAttempt {
+    return { id: ++this.loginAttemptId, epoch: this.dataService.sessionEpoch };
+  }
+
+  private isCurrentLogin(attempt: LoginAttempt): boolean {
+    return this.loginAttemptId === attempt.id && this.dataService.sessionEpoch === attempt.epoch;
+  }
+
+  private isCommittedLogin(attempt: LoginAttempt): boolean {
+    // setAuthData advances the epoch once; token equality cannot identify a session.
+    return this.loginAttemptId === attempt.id && this.dataService.sessionEpoch === attempt.epoch + 1
+      && !!this.dataService.auth;
+  }
+
+  private serializeAuthCommit<T>(commit: () => Promise<T>): Promise<T> {
+    const result = this.authCommit.then(commit);
+    this.authCommit = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  private storeLoginAuth(auth: AuthData, attempt: LoginAttempt): Promise<boolean> {
+    // Only this service's commits are queued; logout invalidation remains immediate.
+    return this.serializeAuthCommit(async () => {
+      if (!this.isCurrentLogin(attempt)) return false;
+      const stored = await this.dataService.setAuthData(auth);
+      return stored && this.isCommittedLogin(attempt);
+    });
+  }
+
+  private async storeLegacyAuth(response: BlinkerResponse, attempt: LoginAttempt): Promise<boolean> {
+    if (!this.isCurrentLogin(attempt) || response?.message !== 1000) return false;
     const auth = this.toLegacyAuth(response.detail);
     if (!auth) return false;
-    return this.dataService.setAuthData(auth);
+    return this.storeLoginAuth(auth, attempt);
   }
 
   private toLegacyAuth(detail: unknown): AuthData | null {

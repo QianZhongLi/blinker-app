@@ -12,6 +12,9 @@ import {
 import { ActionSheetController } from '@ionic/angular';
 import { NavController } from '@ionic/angular/standalone';
 import * as L from 'leaflet';
+import { Subscription } from 'rxjs';
+import { AppVisibilityService } from 'src/app/core/services/app-visibility.service';
+import { GatewayMapSession, GatewayMapsService, gatewayMapErrorText } from 'src/app/core/services/gateway-maps.service';
 import {
   ActiveThirdPartyService,
   GeolocationServiceProvider,
@@ -48,25 +51,51 @@ export class WidgetMapComponent
   private initTimer: number | null = null;
   private loadingDeadlineTimer: number | null = null;
   private resizeObserver: ResizeObserver | null = null;
+  private stopWatchingTiles: (() => void) | null = null;
   private destroyed = false;
+  private gatewaySession: GatewayMapSession | null = null;
+  private sourceSubscription: Subscription | null = null;
+  private closedSubscription: Subscription | null = null;
+  private visibilitySubscription: Subscription | null = null;
+  private page: Element | null = null;
+  private pageActive = true;
+  private viewStarted = false;
+  private generation = 0;
+  private readonly leavePage = (event: Event) => {
+    if (!this.isOwnPageEvent(event)) return;
+    this.pageActive = false;
+    this.retireMap();
+  };
+  private readonly enterPage = (event: Event) => {
+    if (!this.isOwnPageEvent(event)) return;
+    this.pageActive = true;
+    this.startMapSource();
+  };
 
   get key() {
     return this.widget.key;
   }
 
   get longitude() {
-    if (typeof this.device.config.position == 'undefined') return 104.07;
-    return this.device.config.position.location[0];
+    return this.coordinates[0];
   }
 
   get latitude() {
-    if (typeof this.device.config.position == 'undefined') return 30.67;
-    return this.device.config.position.location[1];
+    return this.coordinates[1];
+  }
+
+  private get coordinates(): [number, number] {
+    const location = this.device?.config?.position?.location;
+    if (
+      !Array.isArray(location) ||
+      !Number.isFinite(location[0]) ||
+      !Number.isFinite(location[1])
+    ) return [104.07, 30.67];
+    return [location[0], location[1]];
   }
 
   get address() {
-    if (typeof this.device.config.position == 'undefined') return '';
-    return this.device.config.position.address;
+    return this.device?.config?.position?.address ?? '';
   }
 
   getValue(valueKey) {
@@ -96,7 +125,9 @@ export class WidgetMapComponent
     private thirdPartyServices: ThirdPartyServicesService,
     private ngZone: NgZone,
     private changeDetectorRef: ChangeDetectorRef,
-    private navController: NavController
+    private navController: NavController,
+    private gatewayMaps: GatewayMapsService,
+    private visibility: AppVisibilityService
   ) {}
 
   openThirdPartyServices(): void {
@@ -106,26 +137,69 @@ export class WidgetMapComponent
   ngOnInit() {
     this.activeMapService =
       this.thirdPartyServices.getActiveGeolocationService();
-    if (!this.activeMapService) {
-      this.updateMapState('missing-key');
-      return;
-    }
-
-    this.mapProviderName = MAP_PROVIDER_NAMES[this.activeMapService.provider];
+    if (this.activeMapService) this.mapProviderName = MAP_PROVIDER_NAMES[this.activeMapService.provider];
   }
 
   ngAfterViewInit() {
-    if (!this.activeMapService) return;
+    if (this.viewStarted || this.destroyed) return;
+    this.viewStarted = true;
+    // Ionic inserts the route host before first change detection, but adds
+    // ion-page only during the later transition. Bind the stable host now.
+    this.page = this.findPageHost();
+    this.page?.addEventListener('ionViewWillLeave', this.leavePage);
+    this.page?.addEventListener('ionViewDidEnter', this.enterPage);
+    this.visibilitySubscription = this.visibility.active.subscribe(active => {
+      if (active) this.startMapSource();
+      else this.retireMap();
+    });
+  }
 
-    this.loadingDeadlineTimer = window.setTimeout(() => {
-      if (this.destroyed || this.mapState !== 'loading') return;
-      this.updateMapState(
-        'error',
-        this.mymap
-          ? '地图瓦片加载超时，请检查网络、API Key 和服务权限'
-          : '地图容器初始化失败，请重新打开设备页面'
-      );
-    }, 12000);
+  private findPageHost(): Element | null {
+    let node: Element = this.map.nativeElement;
+    while (node.parentElement) {
+      if (node.parentElement.matches('ion-router-outlet, ion-nav')) return node;
+      node = node.parentElement;
+    }
+    return this.map.nativeElement.closest('ion-page, .ion-page');
+  }
+
+  private isOwnPageEvent(event: Event): boolean {
+    return this.page !== null && event.target === this.page && this.findPageHost() === this.page;
+  }
+
+  private startMapSource(): void {
+    if (this.destroyed || !this.pageActive || !this.visibility.active.value) return;
+    if (this.gatewaySession?.current()) return;
+    this.retireMap();
+    const generation = this.generation;
+    this.activeMapService = this.thirdPartyServices.getActiveGeolocationService();
+    this.mapProviderName = this.activeMapService ? MAP_PROVIDER_NAMES[this.activeMapService.provider] : '天地图';
+    this.updateMapState('loading');
+    this.startLoadingDeadline();
+    if (this.activeMapService) { this.scheduleMap(); return; }
+    const session = this.gatewayMaps.open();
+    this.gatewaySession = session;
+    this.closedSubscription = session.closed$.subscribe(() => {
+      if (this.gatewaySession !== session || this.destroyed) return;
+      this.retireMap();
+      this.updateMapState('error', '会话已变更，请重新打开地图');
+    });
+    this.sourceSubscription = session.config().subscribe({
+      next: enabled => {
+        if (this.destroyed || generation !== this.generation) return;
+        if (enabled) this.scheduleMap();
+        else { this.retireMap(); this.updateMapState('missing-key'); }
+      },
+      error: error => {
+        if (this.destroyed || generation !== this.generation) return;
+        this.retireMap();
+        this.updateMapState('error', gatewayMapErrorText(error));
+      },
+    });
+  }
+
+  private scheduleMap(): void {
+    this.startLoadingDeadline();
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
@@ -141,15 +215,33 @@ export class WidgetMapComponent
 
   ngOnDestroy() {
     this.destroyed = true;
+    this.visibilitySubscription?.unsubscribe();
+    this.page?.removeEventListener('ionViewWillLeave', this.leavePage);
+    this.page?.removeEventListener('ionViewDidEnter', this.enterPage);
+    this.retireMap();
+  }
+
+  private retireMap(): void {
+    ++this.generation;
+    this.closedSubscription?.unsubscribe();
+    this.closedSubscription = null;
+    this.sourceSubscription?.unsubscribe();
+    this.sourceSubscription = null;
     if (this.initTimer !== null) window.clearTimeout(this.initTimer);
+    this.initTimer = null;
     this.clearLoadingDeadline();
     this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.stopWatchingTiles?.();
+    this.stopWatchingTiles = null;
+    this.gatewaySession?.close();
+    this.gatewaySession = null;
     this.mymap?.remove();
     this.mymap = null;
   }
 
   private initializeOrResizeMap(): void {
-    if (this.destroyed) return;
+    if (this.destroyed || !this.pageActive || !this.visibility.active.value) return;
 
     const { width, height } = this.map.nativeElement.getBoundingClientRect();
     if (width <= 0 || height <= 0) return;
@@ -163,16 +255,24 @@ export class WidgetMapComponent
   }
 
   async initMap(): Promise<void> {
-    if (!this.activeMapService || this.destroyed || this.mymap) return;
-
-    this.mymap = L.map(this.map.nativeElement, {
-      center: [this.latitude, this.longitude],
-      zoom: 10,
-      attributionControl: true,
-    });
+    if ((!this.activeMapService && !this.gatewaySession) || this.destroyed || this.mymap
+      || !this.pageActive || !this.visibility.active.value) return;
 
     try {
-      this.addMapLayer(this.activeMapService);
+      this.updateMapState('loading');
+      this.startLoadingDeadline();
+      this.mymap = L.map(this.map.nativeElement, {
+        center: [this.latitude, this.longitude],
+        zoom: 10,
+        attributionControl: true,
+      });
+      if (this.activeMapService) this.addMapLayer(this.activeMapService);
+      else {
+        const base = this.gatewaySession.layer('base');
+        this.watchTileLoading(base);
+        base.addTo(this.mymap);
+        this.gatewaySession.layer('annotation').addTo(this.mymap);
+      }
       if (this.destroyed || !this.mymap) return;
 
       const markerIcon = L.icon({
@@ -186,37 +286,59 @@ export class WidgetMapComponent
         icon: markerIcon,
       }).addTo(this.mymap);
       const popupContent = document.createElement('span');
-      popupContent.textContent = this.device.config.customName;
+      popupContent.textContent = this.device?.config?.customName ?? '';
       marker.bindPopup(popupContent);
     } catch {
+      this.stopWatchingTiles?.();
+      this.stopWatchingTiles = null;
+      this.clearLoadingDeadline();
       this.mymap?.remove();
       this.mymap = null;
       this.updateMapState('error', '地图初始化失败，请重新打开设备页面');
     }
   }
 
-  private watchTileLoading(baseLayer: L.TileLayer): void {
+  private watchTileLoading(baseLayer: L.GridLayer): void {
+    this.stopWatchingTiles?.();
+    let active = true;
+    let tileLoaded = false;
     let tileErrorCount = 0;
+    let gatewayError: unknown;
     const markReady = () => {
-      if (this.destroyed) return;
+      if (!active || this.destroyed || tileLoaded) return;
+      tileLoaded = true;
       this.clearLoadingDeadline();
       this.updateMapState('ready');
     };
-
-    baseLayer.once('tileload', markReady);
-    baseLayer.once('load', markReady);
-    baseLayer.on('tileerror', () => {
-      tileErrorCount += 1;
-      if (tileErrorCount < 3 || this.mapState === 'ready') return;
-
+    const markError = () => {
+      if (!active || this.destroyed || tileLoaded) return;
       this.clearLoadingDeadline();
       this.updateMapState(
         'error',
-        this.activeMapService?.provider === 'tianditu'
+        this.gatewaySession ? gatewayMapErrorText(gatewayError) : this.activeMapService?.provider === 'tianditu'
           ? '天地图瓦片请求被拒绝，请检查 Key 是否已开通地图服务及应用域名权限'
           : '地图瓦片加载失败，请检查 API Key、服务权限和网络连接'
       );
-    });
+    };
+    const onTileError = (event: L.TileErrorEvent) => {
+      if (!active || this.destroyed) return;
+      gatewayError = event.error;
+      tileErrorCount += 1;
+      if (tileErrorCount >= 3) markError();
+    };
+    // Leaflet also emits load when every tile has failed.
+    const onLoad = () => {
+      if (!tileLoaded) markError();
+    };
+    this.stopWatchingTiles = () => {
+      active = false;
+      baseLayer.off('tileload', markReady);
+      baseLayer.off('load', onLoad);
+      baseLayer.off('tileerror', onTileError);
+    };
+    baseLayer.on('tileload', markReady);
+    baseLayer.on('load', onLoad);
+    baseLayer.on('tileerror', onTileError);
   }
 
   private addMapLayer(
@@ -272,6 +394,20 @@ export class WidgetMapComponent
         return baseLayer.addTo(this.mymap);
       }
     }
+  }
+
+  private startLoadingDeadline(): void {
+    if (this.loadingDeadlineTimer !== null) return;
+    this.loadingDeadlineTimer = window.setTimeout(() => {
+      this.loadingDeadlineTimer = null;
+      if (this.destroyed || this.mapState !== 'loading') return;
+      this.updateMapState(
+        'error',
+        this.gatewaySession ? '地图服务加载超时，请稍后重新打开地图' : this.mymap
+          ? '地图瓦片加载超时，请检查网络、API Key 和服务权限'
+          : '地图容器初始化失败，请重新打开设备页面'
+      );
+    }, 12000);
   }
 
   private clearLoadingDeadline(): void {

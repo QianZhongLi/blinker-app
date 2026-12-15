@@ -15,6 +15,17 @@ import {
   RefresherCustomEvent,
 } from '@ionic/angular';
 import { BehaviorSubject } from 'rxjs';
+import { Capacitor } from '@capacitor/core';
+import { Ntfy } from 'capacitor-ntfy';
+import { AppVisibilityService } from '../../core/services/app-visibility.service';
+import { NTFY_CONFIG } from '../../configs/ntfy.config';
+
+const notificationConfig = NTFY_CONFIG as { enabled: boolean };
+const originalNotificationEnabled = notificationConfig.enabled;
+vi.mock('capacitor-ntfy', () => ({ Ntfy: {
+  getNotificationPermission: vi.fn(), requestNotificationPermission: vi.fn(),
+  openAppSettings: vi.fn(), start: vi.fn(), publish: vi.fn(),
+} }));
 
 import { MessageItem } from './message.model';
 import { MessagePage } from './message.page';
@@ -27,8 +38,16 @@ describe('MessagePage', () => {
   let page: MessagePage;
   let service: ReturnType<typeof createMessageService>;
   let queryParamMap: BehaviorSubject<ParamMap>;
+  let appActive: BehaviorSubject<boolean>;
 
   beforeEach(async () => {
+    vi.clearAllMocks();
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('web');
+    notificationConfig.enabled = true;
+    appActive = new BehaviorSubject(true);
+    vi.mocked(Ntfy.getNotificationPermission).mockReset().mockResolvedValue({ state: 'prompt' });
+    vi.mocked(Ntfy.requestNotificationPermission).mockReset().mockResolvedValue({ state: 'granted' });
+    vi.mocked(Ntfy.openAppSettings).mockReset().mockResolvedValue(undefined);
     service = createMessageService();
     queryParamMap = new BehaviorSubject(convertToParamMap({}));
 
@@ -43,10 +62,17 @@ describe('MessagePage', () => {
           useValue: { queryParamMap },
         },
         { provide: MessageService, useValue: service },
+        { provide: AppVisibilityService, useValue: { active: appActive } },
         { provide: DeviceV2ShareInvitationService, useValue: { stageDirected: vi.fn().mockReturnValue(true), accept: vi.fn() } },
       ],
     }).compileComponents();
 
+  });
+
+  afterEach(() => {
+    fixture?.destroy();
+    notificationConfig.enabled = originalNotificationEnabled;
+    vi.restoreAllMocks();
   });
 
   function createFixture(beforeDetect?: () => void): void {
@@ -55,6 +81,181 @@ describe('MessagePage', () => {
     beforeDetect?.();
     fixture.detectChanges();
   }
+
+  async function renderPermissions(): Promise<void> {
+    vi.mocked(Capacitor.getPlatform).mockReturnValue('android');
+    createFixture();
+    await permissionSettled();
+    expect(permissionBanner()).not.toBeNull();
+    expect(Ntfy.getNotificationPermission).toHaveBeenCalledTimes(1);
+  }
+
+  async function permissionSettled(): Promise<void> {
+    for (let index = 0; index < 24; index++) await Promise.resolve();
+    fixture.detectChanges();
+  }
+
+  function permissionBanner(): HTMLElement | null {
+    return fixture.nativeElement.querySelector('[data-testid="notification-permission"]');
+  }
+
+  function permissionButton(): HTMLButtonElement {
+    const button = permissionBanner()?.querySelector('button');
+    expect(button).toBeTruthy();
+    return button as HTMLButtonElement;
+  }
+
+  it.each(['empty', 'error', 'loading'] as const)('keeps explicit permission action reachable with inbox %s', async state => {
+    service.errorMessage = state === 'error' ? '消息服务暂时不可用' : null;
+    service.loading = state === 'loading';
+    service.hasLoaded = state === 'empty';
+    service.init.mockImplementation(() => new Promise(() => {}));
+    await renderPermissions();
+    expect(permissionButton().getAttribute('aria-label')).toBe('申请通知权限');
+    expect(Ntfy.requestNotificationPermission).not.toHaveBeenCalled();
+    permissionButton().click();
+    await permissionSettled();
+    expect(Ntfy.requestNotificationPermission).toHaveBeenCalledTimes(1);
+    expect(permissionBanner()?.textContent).toContain('系统通知权限已允许');
+    expect(permissionBanner()?.textContent).not.toMatch(/已连接|可收到|已送达/);
+    expect(Ntfy.start).not.toHaveBeenCalled();
+    expect(Ntfy.publish).not.toHaveBeenCalled();
+    expect(service.loadFirst).not.toHaveBeenCalled();
+    expect(service.refresh).not.toHaveBeenCalled();
+  });
+
+  it.each(['web', 'disabled'] as const)('does not expose native permissions for %s', async mode => {
+    vi.mocked(Capacitor.getPlatform).mockReturnValue(mode === 'web' ? 'web' : 'android');
+    notificationConfig.enabled = mode !== 'disabled';
+    createFixture(); await permissionSettled();
+    expect(permissionBanner()).toBeNull();
+    expect(Ntfy.getNotificationPermission).not.toHaveBeenCalled();
+    expect(appActive.observed).toBe(false);
+  });
+
+  it.each(['granted', 'unsupported'] as const)('shows %s without prompting or a misleading action', async state => {
+    vi.mocked(Ntfy.getNotificationPermission).mockResolvedValue({ state });
+    await renderPermissions();
+    expect(permissionBanner()?.textContent).toContain(state === 'granted' ? '系统通知权限已允许' : '此平台不支持通知权限');
+    expect(permissionBanner()?.querySelector('button')).toBeNull();
+    expect(Ntfy.requestNotificationPermission).not.toHaveBeenCalled();
+    expect(Ntfy.openAppSettings).not.toHaveBeenCalled();
+  });
+
+  it('opens only this app settings on denied and re-reads on foreground return', async () => {
+    vi.mocked(Ntfy.getNotificationPermission).mockResolvedValue({ state: 'denied' });
+    await renderPermissions();
+    expect(permissionButton().getAttribute('aria-label')).toBe('打开系统通知设置');
+    permissionButton().click(); await permissionSettled();
+    expect(Ntfy.openAppSettings).toHaveBeenCalledTimes(1);
+    expect(Ntfy.requestNotificationPermission).not.toHaveBeenCalled();
+    appActive.next(false);
+    vi.mocked(Ntfy.getNotificationPermission).mockResolvedValue({ state: 'granted' });
+    appActive.next(true); await permissionSettled();
+    expect(permissionBanner()?.textContent).toContain('系统通知权限已允许');
+    expect(permissionBanner()?.querySelector('button')).toBeNull();
+    expect(Ntfy.start).not.toHaveBeenCalled();
+  });
+
+  it('coalesces repeated clicks and a foreground event while a prompt is pending', async () => {
+    let release!: (value: { state: 'denied' }) => void;
+    vi.mocked(Ntfy.requestNotificationPermission).mockReturnValue(new Promise(resolve => { release = resolve; }));
+    await renderPermissions();
+    const button = permissionButton(); button.click(); button.click();
+    await permissionSettled();
+    expect(button.disabled).toBe(true);
+    expect(Ntfy.requestNotificationPermission).toHaveBeenCalledTimes(1);
+    appActive.next(false); appActive.next(true);
+    vi.mocked(Ntfy.getNotificationPermission).mockResolvedValue({ state: 'denied' });
+    release({ state: 'denied' }); await permissionSettled();
+    expect(permissionButton().disabled).toBe(false);
+    expect(Ntfy.requestNotificationPermission).toHaveBeenCalledTimes(1);
+    expect(Ntfy.getNotificationPermission).toHaveBeenCalledTimes(3);
+    expect(Ntfy.openAppSettings).not.toHaveBeenCalled();
+  });
+
+  it.each(['read', 'request', 'settings'] as const)('releases busy after %s failure and retries from the rendered button', async failure => {
+    if (failure === 'read') vi.mocked(Ntfy.getNotificationPermission).mockRejectedValueOnce(new Error('private-detail'));
+    if (failure === 'settings') vi.mocked(Ntfy.getNotificationPermission).mockResolvedValue({ state: 'denied' });
+    if (failure === 'request') vi.mocked(Ntfy.requestNotificationPermission).mockRejectedValueOnce(new Error('private-detail'));
+    if (failure === 'settings') vi.mocked(Ntfy.openAppSettings).mockRejectedValueOnce(new Error('private-detail'));
+    await renderPermissions();
+    if (failure !== 'read') { permissionButton().click(); await permissionSettled(); }
+    expect(permissionBanner()?.textContent).toContain('失败');
+    expect(permissionBanner()?.textContent).not.toContain('private-detail');
+    expect(permissionButton().disabled).toBe(false);
+    permissionButton().click(); await permissionSettled();
+    expect(permissionBanner()?.textContent).not.toContain('失败');
+    if (failure === 'read') expect(Ntfy.requestNotificationPermission).not.toHaveBeenCalled();
+    if (failure === 'request') expect(Ntfy.requestNotificationPermission).toHaveBeenCalledTimes(2);
+    if (failure === 'settings') expect(Ntfy.openAppSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['granted', 'unsupported'] as const)('makes a failed foreground read retryable after %s', async state => {
+    vi.mocked(Ntfy.getNotificationPermission).mockResolvedValue({ state });
+    await renderPermissions();
+    expect(permissionBanner()?.querySelector('button')).toBeNull();
+    appActive.next(false);
+    vi.mocked(Ntfy.getNotificationPermission).mockRejectedValueOnce(new Error('private-detail'));
+    appActive.next(true); await permissionSettled();
+    expect(permissionBanner()?.textContent).toContain('读取失败');
+    expect(permissionButton().getAttribute('aria-label')).toBe('重试读取通知权限');
+    expect(permissionButton().disabled).toBe(false);
+    permissionButton().click(); await permissionSettled();
+    expect(permissionBanner()?.querySelector('button')).toBeNull();
+    expect(permissionBanner()?.textContent).not.toContain('失败');
+    expect(Ntfy.requestNotificationPermission).not.toHaveBeenCalled();
+    expect(Ntfy.openAppSettings).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['leave', false], ['destroy', false], ['leave', true], ['destroy', true],
+  ] as const)('retires permission callbacks on %s (rejected=%s)', async (exit, rejected) => {
+    let release!: (value: { state: 'granted' }) => void;
+    let reject!: (error: Error) => void;
+    vi.mocked(Ntfy.requestNotificationPermission).mockReturnValue(new Promise((resolve, fail) => {
+      release = resolve; reject = fail;
+    }));
+    await renderPermissions(); permissionButton().click(); await permissionSettled();
+    expect(appActive.observed).toBe(true);
+    if (exit === 'destroy') fixture.destroy();
+    else (page as unknown as { ionViewWillLeave(): void }).ionViewWillLeave();
+    const reads = vi.mocked(Ntfy.getNotificationPermission).mock.calls.length;
+    appActive.next(false); appActive.next(true);
+    if (rejected) reject(new Error('late private-detail'));
+    else release({ state: 'granted' });
+    for (let index = 0; index < 24; index++) await Promise.resolve();
+    expect((page as any).notificationPermission).toBe('prompt');
+    expect((page as any).notificationPermissionError).toBe('');
+    expect(Ntfy.getNotificationPermission).toHaveBeenCalledTimes(reads);
+    expect(appActive.observed).toBe(false);
+    if (exit === 'leave') {
+      vi.mocked(Ntfy.getNotificationPermission).mockResolvedValue({ state: 'denied' });
+      (page as unknown as { ionViewWillEnter(): void }).ionViewWillEnter();
+      await permissionSettled();
+      expect(permissionBanner()?.textContent).toContain('系统通知权限未允许');
+      expect(appActive.observed).toBe(true);
+    }
+  });
+
+  it('waits for a retired prompt then reads afresh when the same cached page re-enters', async () => {
+    let release!: (value: { state: 'granted' }) => void;
+    vi.mocked(Ntfy.requestNotificationPermission).mockReturnValue(new Promise(resolve => { release = resolve; }));
+    await renderPermissions(); permissionButton().click(); await permissionSettled();
+    (page as unknown as { ionViewWillLeave(): void }).ionViewWillLeave();
+    let read!: (value: { state: 'denied' }) => void;
+    vi.mocked(Ntfy.getNotificationPermission).mockReturnValueOnce(new Promise(resolve => { read = resolve; }));
+    (page as unknown as { ionViewWillEnter(): void }).ionViewWillEnter();
+    await permissionSettled();
+    expect(permissionButton().disabled).toBe(true);
+    expect(Ntfy.getNotificationPermission).toHaveBeenCalledTimes(2);
+    release({ state: 'granted' }); await permissionSettled();
+    expect((page as any).notificationPermission).toBe('unknown');
+    expect(Ntfy.getNotificationPermission).toHaveBeenCalledTimes(3);
+    read({ state: 'denied' }); await permissionSettled();
+    expect(permissionButton().getAttribute('aria-label')).toBe('打开系统通知设置');
+    expect(Ntfy.requestNotificationPermission).toHaveBeenCalledTimes(1);
+  });
 
   it('loads the first page after initializing an empty state', async () => {
     service.hasLoaded = false;

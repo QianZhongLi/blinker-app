@@ -31,6 +31,7 @@
           type="email"
           [(ngModel)]="email"
           name="email"
+          [disabled]="busy"
           placeholder="{{'ACCOUNT.EMAIL' | translate}}"
           (focus)="onFocus()"
           (blur)="onBlur()"
@@ -44,6 +45,7 @@
           type="text"
           [(ngModel)]="code"
           name="code"
+          [disabled]="busy"
           placeholder="{{'ACCOUNT.VERIFY_CODE' | translate}}"
           maxlength="6"
           (focus)="onFocus()"
@@ -52,7 +54,7 @@
         <button
           type="button"
           class="send-code-btn"
-          [disabled]="countdown > 0"
+          [disabled]="busy || countdown > 0"
           (click)="sendCode($event)"
         >
           @if (countdown === 0) {
@@ -73,7 +75,7 @@
           {{'ACCOUNT.PRIVACY_POLICY' | translate}}
         </span>
       </div>
-      <button type="submit" class="login-btn">
+      <button type="submit" class="login-btn" [disabled]="busy">
         {{'ACCOUNT.LOGIN' | translate}}
       </button>
     </form>
@@ -88,6 +90,7 @@
         <button
           type="button"
           class="social-btn github-btn"
+          [disabled]="busy"
           (click)="loginWithGithub()"
         >
           <i class="fa-brands fa-github"></i>
@@ -95,6 +98,7 @@
         <button
           type="button"
           class="social-btn wechat-btn"
+          [disabled]="busy"
           (click)="loginWithWechat()"
         >
           <i class="fa-brands fa-weixin"></i>

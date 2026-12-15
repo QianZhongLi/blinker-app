@@ -50,12 +50,24 @@ export class CustomPanelEditorComponent implements OnChanges, OnDestroy {
   private savedState = '';
   private capabilityKey = '';
   private generation?: Subscription;
+  private generationVersion = 0;
+  private saveOwner?: object;
+  private readonly sessionSubscription: Subscription;
 
   constructor(private readonly http: HttpClient, private readonly devices: DeviceService,
     private readonly panels: DevicePanelService, private readonly nav: NavController,
     private readonly alerts: AlertController, private readonly cd: ChangeDetectorRef,
     private readonly consoles: DeviceConsoleService,
-    @Inject(DEVICE_CONSOLE_HOST) private readonly host: DeviceConsoleHost) {}
+    @Inject(DEVICE_CONSOLE_HOST) private readonly host: DeviceConsoleHost) {
+    let session = host.sessionVersion;
+    this.sessionSubscription = host.sessionChanges.subscribe(() => {
+      if (session === host.sessionVersion) return;
+      session = host.sessionVersion;
+      this.saveOwner = undefined;
+      this.saving = false;
+      this.cancel();
+    });
+  }
 
   get selectedTheme() { return this.themes.find(option => option.id === this.theme)!; }
   get themeTriggerId() { return `custom-theme-${this.device.id || this.device.deviceName}`; }
@@ -87,7 +99,13 @@ export class CustomPanelEditorComponent implements OnChanges, OnDestroy {
     if (saved) this.refreshPreview();
   }
 
-  ngOnDestroy(): void { this.destroyed = true; this.generation?.unsubscribe(); }
+  ngOnDestroy(): void {
+    this.destroyed = true;
+    this.saveOwner = undefined;
+    this.generationVersion++;
+    this.generation?.unsubscribe();
+    this.sessionSubscription.unsubscribe();
+  }
 
   private refreshPreview(): void {
     try {
@@ -105,9 +123,19 @@ export class CustomPanelEditorComponent implements OnChanges, OnDestroy {
   }
 
   generate(): void {
-    if (this.generating || this.saving || !this.ready || !canEditConsole(this.device)) return;
+    if (this.destroyed || this.generating || this.saving || !this.ready || !canEditConsole(this.device)) return;
 
     if (this.device.config.isPreview) { this.error = '请登录并选择自己的设备后使用 AI 生成。'; return; }
+
+    const session = this.host.sessionVersion;
+    const device = this.device;
+    const version = ++this.generationVersion;
+    const current = () => {
+      if (version !== this.generationVersion) return false;
+      if (this.isCurrent(session, device) && canEditConsole(device)) return true;
+      this.cancel();
+      return false;
+    };
 
     this.generating = true;
     this.error = '';
@@ -121,6 +149,7 @@ export class CustomPanelEditorComponent implements OnChanges, OnDestroy {
       catalog: ATOM_GUIDE, template: CUSTOM_PANEL_TEMPLATE, html: this.html,
     }, { responseType: 'text', headers: { Accept: 'application/x-ndjson' } }).pipe(timeout(190000)).subscribe({
       next: response => {
+        if (!current()) return;
         try {
           if (response.length > 2 * 1024 * 1024) throw interfaceGenerationError('INTERFACE_AI_OUTPUT_TOO_LARGE');
 
@@ -147,6 +176,7 @@ export class CustomPanelEditorComponent implements OnChanges, OnDestroy {
         this.finishGeneration();
       },
       error: error => {
+        if (!current()) return;
         this.error = interfaceGenerationErrorMessage(error) + (this.preview ? '当前预览已保留。' : '');
 
         this.finishGeneration();
@@ -155,6 +185,7 @@ export class CustomPanelEditorComponent implements OnChanges, OnDestroy {
   }
 
   cancel(): void {
+    this.generationVersion++;
     this.generation?.unsubscribe();
     this.finishGeneration();
   }
@@ -163,6 +194,9 @@ export class CustomPanelEditorComponent implements OnChanges, OnDestroy {
     if (!this.canApply) return;
 
     const session = this.host.sessionVersion;
+    const device = this.device;
+    const owner = this.saveOwner = {};
+    const current = () => this.saveOwner === owner && this.isCurrent(session, device) && canEditConsole(device);
 
     this.saving = true;
     this.error = '';
@@ -172,65 +206,85 @@ export class CustomPanelEditorComponent implements OnChanges, OnDestroy {
     try {
       const customPanel = parseCustomPanel({ version: 1, html: this.html, theme: this.theme });
 
-      if (this.device.config.mode === 'bbp2') {
+      if (device.config.mode === 'bbp2') {
         const config = { customPanel, component: 'DeviceV2', panelMode: 'custom' as const };
 
-        if (cloudConsole(this.device)) {
-          const source = await this.consoles.save(this.device.deviceName,
+        if (cloudConsole(device)) {
+          const source = await this.consoles.save(device.deviceName,
             { uiConfig: { customPanel, panelMode: 'custom' } });
 
-          if (session !== this.host.sessionVersion || this.destroyed) return;
+          if (!current()) return;
 
-          installConsole(this.device, source);
-        } else if (!this.device.config.isPreview && !await this.devices.saveDeviceConfig(this.device, config)) {
-          throw new Error('保存失败，请重试。');
+          installConsole(device, source);
+        } else if (!device.config.isPreview) {
+          const saved = await this.devices.saveDeviceConfig(device, config);
+          if (!current()) return;
+          if (!saved) throw new Error('保存失败，请重试。');
         }
 
-        Object.assign(this.device.config, config);
+        Object.assign(device.config, config);
       } else {
-        const legacy = this.record?.panel || readLegacyPanel(this.device);
+        const legacy = this.record?.panel || readLegacyPanel(device);
 
-        this.record = await this.panels.save(this.device, legacy.document, legacy.bindings, this.record?.revision ?? 0, 'custom', customPanel);
+        const record = await this.panels.save(device, legacy.document, legacy.bindings, this.record?.revision ?? 0, 'custom', customPanel);
+        if (!current()) return;
 
-        this.panels.install(this.device, this.record);
+        this.record = record;
+        this.panels.install(device, record);
       }
 
-      if (session !== this.host.sessionVersion || this.destroyed) return;
+      if (!current()) return;
 
       this.savedState = this.serialize();
       this.message = '自定义界面已应用。';
 
-      this.device.subject.next({ key: 'component', value: this.device.config.component, source: 'custom-panel' });
+      device.subject.next({ key: 'component', value: device.config.component, source: 'custom-panel' });
 
       this.saving = false;
 
       this.busy.emit(false);
-      await this.nav.navigateRoot(`/device/${encodeURIComponent(this.device.id || this.device.deviceName)}`);
+      await this.nav.navigateRoot(`/device/${encodeURIComponent(device.id || device.deviceName)}`);
+      if (!current()) return;
     } catch (error) {
+      if (!current()) return;
       this.error = ['DEVICE_PANEL_CONFLICT'].includes((error as { code?: string })?.code || '')
         ? '界面已在其他位置更新，请重新打开后再生成。当前预览尚未保存。'
         : error instanceof Error ? error.message : '保存失败，请重试。';
-    } finally { this.saving = false; this.busy.emit(false); this.cd.markForCheck(); }
+    } finally {
+      if (this.saveOwner === owner) {
+        this.saveOwner = undefined;
+        this.saving = false; this.busy.emit(false); this.cd.markForCheck();
+      }
+    }
   }
 
   async canDeactivate(): Promise<boolean> {
     if (this.saving) return false;
-    if (!await this.confirmDiscard()) return false;
+    const session = this.host.sessionVersion;
+    const device = this.device;
+    if (!await this.confirmDiscard(session, device) || !this.isCurrent(session, device)) return false;
 
     this.cancel();
 
     return true;
   }
 
-  private async confirmDiscard(): Promise<boolean> {
+  private async confirmDiscard(session: number, device: BlinkerDevice): Promise<boolean> {
     if (!this.initialized || !this.preview || this.serialize() === this.savedState) return true;
 
     const alert = await this.alerts.create({ header: '放弃未应用的界面？', message: '当前调整尚未应用，离开后将保留原来的界面。',
       buttons: [{ text: '继续编辑', role: 'cancel' }, { text: '放弃修改', role: 'discard' }] });
+    if (!this.isCurrent(session, device)) return false;
 
     await alert.present();
+    if (!this.isCurrent(session, device)) { await alert.dismiss(); return false; }
 
-    return (await alert.onDidDismiss()).role === 'discard';
+    const result = await alert.onDidDismiss();
+    return this.isCurrent(session, device) && result.role === 'discard';
+  }
+
+  private isCurrent(session: number, device: BlinkerDevice): boolean {
+    return !this.destroyed && session === this.host.sessionVersion && device === this.device;
   }
 
   private fields() {

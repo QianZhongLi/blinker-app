@@ -1,14 +1,35 @@
 import { GatewayHttpError } from '../../../core/model/response.model';
 import { Subject } from 'rxjs';
+// Controller test: Ionic components/navigation are UI ports, not a rendered page.
+vi.mock('@ionic/angular/standalone',()=>({IonBackButton:class{},IonButtons:class{},IonContent:class{},IonHeader:class{},IonTitle:class{},IonToolbar:class{},NavController:class{},ToastController:class{},AlertController:class{},LoadingController:class{}}));
 
 import { BleDeviceGuidePage } from './ble-device.page';
 
 describe('BleDeviceGuidePage', () => {
+  it('explicit pending UNO recovery selects HTTP coordination, never Direct discovery',async()=>{
+    const changes=new Subject<void>(),data={auth:{accessToken:'fixture'},sessionEpoch:1,authDataChanged:changes};
+    const ble={enrollmentRecoveryKind:vi.fn(async()=>'uno'),coordinateUnoEnrollment:vi.fn(async()=>({logicalDeviceId:'ble_pending',next:'uno-wifi'})),resume:vi.fn(),enroll:vi.fn(),discoverDirect:vi.fn()};
+    const nav={navigateRoot:vi.fn(),navigateForward:vi.fn(async()=>true)},users={getAllInfo:vi.fn(async()=>true)};
+    const page=new BleDeviceGuidePage(ble as any,data as any,users as any,nav as any,{instant:(s:string)=>s} as any,{markForCheck(){}} as any);
+    page.pendingEnrollments=['ble_pending'];await page.resumeEnrollment('ble_pending');
+    expect(ble.coordinateUnoEnrollment).toHaveBeenCalledOnce();expect(ble.resume).not.toHaveBeenCalled();expect(ble.enroll).not.toHaveBeenCalled();expect(ble.discoverDirect).not.toHaveBeenCalled();expect(nav.navigateForward).toHaveBeenCalledWith('/tools/esp32-provision',{queryParams:{unoDeviceId:'ble_pending'}});
+  });
+  it.each(['success','account','failed'])('UNO normal guide %s never uses Method2/enroll fallback',async mode=>{
+    const changes=new Subject<void>(),data={auth:{accessToken:'fixture'},sessionEpoch:1,authDataChanged:changes};
+    const ble={enroll:vi.fn(),pendingEnrollmentLogicalDeviceIds:vi.fn(async()=>[]),enrollUno:vi.fn(async(_t:any,_o:any,check:any)=>{if(mode==='account')data.sessionEpoch++;check();if(mode==='failed')throw Error('unknown');return {logicalDeviceId:'ble_fixture',next:'uno-wifi'};})};
+    const nav={navigateRoot:vi.fn(),navigateForward:vi.fn(async()=>true)},users={getAllInfo:vi.fn(async()=>true)};
+    const page=new BleDeviceGuidePage(ble as any,data as any,users as any,nav as any,{instant:(s:string)=>s} as any,{markForCheck(){}} as any);
+    page.unoFirstSetup=true;page.phase='selecting';await page.selectCandidate({} as any);
+    expect(ble.enroll).not.toHaveBeenCalled();expect(nav.navigateForward).toHaveBeenCalledTimes(mode==='success'?1:0);
+    if(mode==='success')expect(nav.navigateForward).toHaveBeenCalledWith('/tools/esp32-provision',{queryParams:{unoDeviceId:'ble_fixture'}});
+    expect(users.getAllInfo).toHaveBeenCalledTimes(mode==='success'?1:0);
+  });
   function recoveryFixture() {
     const changes = new Subject<void>();
     const data = { auth: { accessToken: 'fixture' }, sessionEpoch: 1, authDataChanged: changes };
     const ble = { pendingEnrollmentLogicalDeviceIds: vi.fn().mockResolvedValue(['ble_pending']),
-      resume: vi.fn(), enroll: vi.fn(), discoverProvisioningDevices: vi.fn() };
+      accessRegistrationSources: vi.fn().mockResolvedValue([]), accessRegistrationCheckpoints: vi.fn().mockResolvedValue([]),
+      resume: vi.fn(), enroll: vi.fn(), discoverProvisioningDevices: vi.fn(),enrollmentRecoveryKind:vi.fn(async()=>'direct') };
     const nav = { navigateRoot: vi.fn().mockResolvedValue(true) };
     const users = { getAllInfo: vi.fn().mockResolvedValue(true) };
     const page = new BleDeviceGuidePage(ble as any, data as any, users as any, nav as any,
@@ -38,6 +59,7 @@ describe('BleDeviceGuidePage', () => {
     f.page.pendingEnrollments = ['ble_pending'];
     f.ble.resume.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
     const attempt = f.page.resumeEnrollment('ble_pending');
+    await Promise.resolve(); // Actual async checkpoint-kind lookup completes first.
     const signal = f.ble.resume.mock.calls[0][1] as AbortSignal;
     await f.page.resumeEnrollment('ble_pending'); // no overlapping recovery
     expect(f.ble.resume).toHaveBeenCalledOnce();
@@ -55,6 +77,7 @@ describe('BleDeviceGuidePage', () => {
     f.page.ionViewWillEnter(); f.page.pendingEnrollments = ['ble_pending'];
     f.ble.resume.mockImplementation(() => new Promise((_, fail) => { reject = fail; }));
     const attempt = f.page.resumeEnrollment('ble_pending');
+    await Promise.resolve();
     f.data.sessionEpoch++; f.changes.next();
     reject(Error('old failure')); list(['ble_old']); await attempt;
     expect(f.page.phase).toBe('idle'); expect(f.page.error).toBe(''); expect(f.page.pendingEnrollments).toEqual([]);

@@ -15,6 +15,9 @@ export class NoticeService {
   alert;
   loading;
   loadTimer;
+  private loadingGeneration = 0;
+  private loadingSignal?: AbortSignal;
+  private removeLoadingAbortListener?: () => void;
 
   toastCodeList = [
     -1,
@@ -78,25 +81,86 @@ export class NoticeService {
     this.alert.present()
   }
 
-  async showLoading(content) {
-    this.hideLoading();
-    this.loading = await this.loadingCtrl.create(this.loadingMess[content])
-    await this.loading.present();
-    if (content == "connect" || content == "login" || content == "load")
-      this.loadTimer = window.setTimeout(async () => {
-        let toast = await this.toastCtrl.create(this.loadTimeoutMess[content])
-        toast => toast.present()
-        if (typeof this.loading != 'undefined') {
-          this.loading.dismiss();
+  async showLoading(content, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return;
+
+    const previous = this.retireLoading();
+    const generation = this.loadingGeneration;
+    this.loadingSignal = signal;
+    const isCurrent = () => generation === this.loadingGeneration && !signal?.aborted;
+    if (signal) {
+      const abort = () => {
+        if (generation === this.loadingGeneration) {
+          void this.hideLoading(signal).catch(() => {});
         }
-      }, 10000);
-    return
+      };
+      signal.addEventListener('abort', abort, { once: true });
+      this.removeLoadingAbortListener = () => signal.removeEventListener('abort', abort);
+    }
+
+    let loading: HTMLIonLoadingElement | undefined;
+    try {
+      await previous?.dismiss();
+      if (!isCurrent()) return;
+      loading = await this.loadingCtrl.create(this.loadingMess[content]);
+      if (!isCurrent()) {
+        loading.remove();
+        return;
+      }
+      this.loading = loading;
+      await loading.present();
+      if (!isCurrent()) {
+        await loading.dismiss();
+        return;
+      }
+      if (content === 'connect' || content === 'login' || content === 'load') {
+        this.loadTimer = window.setTimeout(() => {
+          void this.loadingTimedOut(loading!, generation, content);
+        }, 10000);
+      }
+    } catch (error) {
+      if (generation === this.loadingGeneration) this.retireLoading();
+      loading?.remove();
+      throw error;
+    }
   }
 
-  async hideLoading() {
-    if (typeof this.loading != 'undefined')
-      await this.loading.dismiss();
-    return
+  async hideLoading(signal?: AbortSignal): Promise<void> {
+    if (signal && signal !== this.loadingSignal) return;
+    const loading = this.retireLoading();
+    await loading?.dismiss();
+  }
+
+  private retireLoading(): HTMLIonLoadingElement | undefined {
+    ++this.loadingGeneration;
+    const loading = this.loading;
+    this.loading = undefined;
+    if (this.loadTimer !== undefined) window.clearTimeout(this.loadTimer);
+    this.loadTimer = undefined;
+    this.removeLoadingAbortListener?.();
+    this.removeLoadingAbortListener = undefined;
+    this.loadingSignal = undefined;
+    return loading;
+  }
+
+  private async loadingTimedOut(loading: HTMLIonLoadingElement, generation: number, content: string) {
+    const isCurrent = () => generation === this.loadingGeneration && this.loading === loading;
+    if (!isCurrent()) return;
+    this.loadTimer = undefined;
+    let toast: HTMLIonToastElement | undefined;
+    try {
+      toast = await this.toastCtrl.create(this.loadTimeoutMess[content]);
+      if (!isCurrent()) {
+        toast.remove();
+        return;
+      }
+      await toast.present();
+      if (!isCurrent()) await toast.dismiss();
+    } catch {
+      toast?.remove();
+    } finally {
+      if (isCurrent()) await this.hideLoading().catch(() => {});
+    }
   }
 
   hideAlert() {
@@ -112,6 +176,10 @@ export class NoticeService {
     },
     "login": {
       message: `登录中...`
+    },
+    "sendingCode": {
+      message: '正在发送验证码...',
+      spinner: 'crescent'
     },
     "cancelAccount": {
       message: `正在验证并注销账号...`
@@ -381,6 +449,10 @@ export class NoticeService {
     },
     'sendCodeFailed': {
       message: '验证码发送失败，请稍后重试',
+      type: 'warn'
+    },
+    'loginFailed': {
+      message: '登录失败，请稍后再试',
       type: 'warn'
     },
     'sendingCode': {

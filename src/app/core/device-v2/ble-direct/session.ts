@@ -1,5 +1,8 @@
 import { Bbp2FrameFlag, Bbp2MessageKind } from '../../protocol/device-v2';
-import { DirectDeviceSession } from '../../protocol/device-v2/direct-session';
+import { DirectDeviceSession, DirectDeviceFrameChannel, DirectManifestCache } from '../../protocol/device-v2/direct-session';
+import { DeviceV2Store } from '../../protocol/device-v2/store';
+import { DirectTimeOptions } from '../../protocol/device-v2/direct-time';
+import { MaintenanceWindow } from './network-maintenance';
 import { BleDirectCrypto } from './crypto';
 import {
   ControllerMutationReceipt,
@@ -19,6 +22,21 @@ import {
 // ACK/replay and cleanup are shared with the LAN self-device session.
 export class BleDirectSession extends DirectDeviceSession {
   private readonly crypto = new BleDirectCrypto();
+  constructor(channel: DirectDeviceFrameChannel, store?: DeviceV2Store, timeout?: number,
+    capabilities?: DirectTimeOptions, manifest?: DirectManifestCache, readonly networkMaintenanceSupported = false) {
+    super(channel, store, timeout, capabilities, manifest);
+  }
+
+  networkMaintenance(body: Uint8Array, window: MaintenanceWindow): Promise<Uint8Array> {
+    if (!this.networkMaintenanceSupported || body.length > 60) return Promise.reject(Error('NETWORK_MAINTENANCE_UNSUPPORTED'));
+    const owned = body.slice();
+    return this.enqueue(async () => {
+      window.check();
+      const response = await this.exchange(Bbp2MessageKind.NetworkMaintenance, Bbp2FrameFlag.AckRequired,
+        owned, Bbp2MessageKind.NetworkMaintenance, Bbp2FrameFlag.IsResponse, window, true);
+      window.check(); return response.body.slice();
+    });
+  }
 
   openControllerControl(): Promise<Uint8Array> {
     return this.enqueue(async () => {

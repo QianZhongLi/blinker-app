@@ -755,7 +755,7 @@ export class PanelEditorPage implements OnInit, OnDestroy {
       .sort((left, right) => left.grid.y - right.grid.y || left.grid.x - right.grid.x);
   }
 
-  private commit(widgets: PageLayoutWidget[], bindings = this.bindings): void {
+  private commit(widgets: PageLayoutWidget[], bindings = this.bindings, allowLegacySizes = false): void {
     if (!this.document) return;
 
     const parsed = parsePageWidgets(widgets, this.isV2 ? this.endpoints : undefined);
@@ -838,7 +838,8 @@ export class PanelEditorPage implements OnInit, OnDestroy {
       });
 
     try {
-      this.commit(widgets);
+      // Reordering retains dimensions already accepted by the V2 layout reader.
+      this.commit(widgets, this.bindings, this.isV2);
     } catch {
       this.rebuildItems();
       this.error = '无法保存这次排序，已恢复原顺序。';

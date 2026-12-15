@@ -9,6 +9,7 @@ import {
 import { BleEnrollmentApi, BleEnrollmentIntentRequest } from './api';
 import { BleDirectClient } from './client';
 import { BleDirectSession } from './session';
+import { UnoWifiAdapter } from './uno-wifi';
 import { BleControllerCredential, BleControllerCredentialStore } from './credential-store';
 import { BleDirectCrypto, NoiseNnInitiator } from './crypto';
 import { BleDirectRecordLink, BleDirectTarget } from './transport';
@@ -254,7 +255,7 @@ describe('BLE enrollment client commit boundary', () => {
     expect(session.close).toHaveBeenCalledOnce(); expect(credential.controllerSecret).toEqual(bytes(32, 0));
   });
 
-  it.each(['grantContext', 'receiptProof', 'receiptEpoch', 'exactReceipt', 'commit', 'synchronize', 'complete'] as const)(
+  it.each(['grantContext', 'receiptProof', 'receiptEpoch', 'exactReceipt', 'commit', 'synchronize', 'complete','unoComplete','unoCommit','unoPersist','unoCryptoAbort','unoCryptoDeadline'] as const)(
     'keeps %s on the correct side of durable save, Method 2 and cloud commit', async fault => {
       const crypto = new BleDirectCrypto();
       const instance = bytes(16, 0x21);
@@ -269,9 +270,12 @@ describe('BLE enrollment client commit boundary', () => {
       };
       let pending: BleControllerCredential | undefined;
       let temporarySecret: Uint8Array | undefined;
+      let temporaryPresence:Uint8Array|undefined;
       const store: BleControllerCredentialStore = {
         save: vi.fn(async value => {
+          if(fault==='unoPersist'&&value.unoCompletion)throw Error('SNAPSHOT_WRITE_FAILED');
           temporarySecret = value.controllerSecret;
+          temporaryPresence=value.presenceKeys?.[0]?.key;
           pending = structuredClone(value);
         }),
         load: vi.fn(), findPending: vi.fn(), listPending: vi.fn(),
@@ -292,7 +296,7 @@ describe('BLE enrollment client commit boundary', () => {
             securityProfile: 1, serverKeyId: 1, signatureAlgorithm: 1, replayed: false };
         }),
         commit: vi.fn(async () => {
-          if (fault === 'commit') throw Error('COMMIT_FAILED');
+          if (fault === 'commit'||fault==='unoCommit') throw Error('COMMIT_FAILED');
           return { logicalDeviceId: pending!.logicalDeviceId, accessEpoch: pending!.accessEpoch,
             controllerId: pending!.controllerId, presenceKeyVersion: 1, state: 'active' as const, replayed: false };
         }), cancel: vi.fn(),
@@ -301,7 +305,7 @@ describe('BLE enrollment client commit boundary', () => {
         connect: vi.fn().mockResolvedValue(undefined),
         sendRecord: vi.fn().mockResolvedValue(undefined),
         disconnect: vi.fn().mockResolvedValue(undefined),
-        waitForMode: ['commit', 'synchronize', 'complete'].includes(fault)
+        waitForMode: fault.startsWith('uno') ? vi.fn().mockResolvedValue({...target,profile:{...target.profile,capabilities:139}}) : ['commit', 'synchronize', 'complete'].includes(fault)
           ? vi.fn().mockResolvedValue({ ...target, profile: { ...target.profile, mode: BleApplicationMode.Direct } })
           : vi.fn().mockRejectedValue(new Error('METHOD_2_BOUNDARY')),
         finishBootstrap: vi.fn(() => { throw Error('OPTIONAL_HINT_FAILED'); }),
@@ -339,7 +343,48 @@ describe('BLE enrollment client commit boundary', () => {
         ? vi.fn().mockRejectedValue(Error('ENROLLMENT_STATE_FAILED')) : vi.fn().mockResolvedValue(undefined),
         close: vi.fn().mockResolvedValue(undefined) };
       const client = new BleDirectClient(link, api, store, crypto);
+      store.activateUno=async(value,check)=>{check();await store.save({...value,state:'active'});};
       const authenticate = vi.spyOn(client as any, 'authenticate').mockResolvedValue(session);
+      if(fault.startsWith('uno')){
+        if(fault==='unoCryptoAbort'||fault==='unoCryptoDeadline'){
+          let resolve!: (value:Uint8Array)=>void;const deferred=new Promise<Uint8Array>(r=>resolve=r),abort=new AbortController();
+          const stalled=vi.spyOn(crypto,'sha256').mockReturnValueOnce(deferred);
+          const record=vi.spyOn(link,'disconnect');
+          if(fault==='unoCryptoDeadline')vi.useFakeTimers({toFake:['setTimeout','clearTimeout','Date','performance']});
+          try{
+            const task=client.enrollUno(target,{displayName:'Test child'},()=>{},abort.signal);
+            const rejection=expect(task).rejects.toThrow('UNO_COMPLETION_UNKNOWN');
+            for(let i=0;i<30;i++)await Promise.resolve();
+            expect(stalled).toHaveBeenCalledOnce();const temporary=stalled.mock.calls[0]![0]!;
+            if(fault==='unoCryptoAbort')abort.abort();else await vi.advanceTimersByTimeAsync(60001);
+            await rejection;expect(api.issue).not.toHaveBeenCalled();expect(api.commit).not.toHaveBeenCalled();expect(record).toHaveBeenCalled();expect(temporary.every(v=>v===0)).toBe(true);
+            resolve(bytes(32,1));for(let i=0;i<20;i++)await Promise.resolve();
+            expect(api.issue).not.toHaveBeenCalled();expect(store.save).not.toHaveBeenCalled();
+          }finally{vi.useRealTimers();}
+          return;
+        }
+        // Prefix crypto is a controlled port here; real NN/HMAC adapter chain is
+        // exercised independently by tools/test-uno-wifi.cjs.
+        vi.spyOn(UnoWifiAdapter.prototype,'verifyPendingRoot').mockImplementation(async(_target,credential)=>{
+          expect(credential.state).toBe('pending');return {kind:'uno-pending-root-proof-v1',deviceInstanceId:credential.deviceInstanceId.slice(),controllerId:credential.controllerId.slice(),accessEpoch:credential.accessEpoch,credentialVersion:1,setupSessionId:bytes(16,4),transcriptHash:bytes(32,5),setupSessionLocator:bytes(8,6),clientNonce:bytes(16,7),deviceNonce:bytes(16,8),deviceProof:bytes(32,9),purpose:1};
+        });
+        const result=client.enrollUno(target,{displayName:'Test child'},()=>{});
+        if(fault==='unoComplete')await expect(result).resolves.toEqual({logicalDeviceId:'ble_test',next:'uno-wifi'});
+        else await expect(result).rejects.toThrow(fault==='unoPersist'?'SNAPSHOT_WRITE_FAILED':'COMMIT_FAILED');
+        expect(authenticate).not.toHaveBeenCalled();expect(session.synchronize).not.toHaveBeenCalled();
+        expect(api.commit).toHaveBeenCalledTimes(fault==='unoPersist'?0:1);
+        if(fault!=='unoPersist'){
+          const completion=vi.mocked(api.commit).mock.calls[0]![3]!;
+          expect(completion.type).toBe('uno-wifi-admin-device-proof-v1');expect(Object.isFrozen(completion)).toBe(true);
+          expect(store.save.mock.invocationCallOrder[1]).toBeLessThan(vi.mocked(api.commit).mock.invocationCallOrder[0]!);
+          expect(pending!.state).toBe(fault==='unoComplete'?'active':'pending');expect(pending!.unoCompletion).toEqual(completion);
+        }
+        expect(temporarySecret!.every(value=>value===0)).toBe(true);
+        expect(temporaryPresence!.every(value=>value===0)).toBe(true);
+        expect(presenceKey.every(value=>value===0)).toBe(false); // API fixture retains its independent copy.
+        expect(pending!.controllerSecret.some(value=>value!==0)).toBe(true); // Durable copy survives.
+        return;
+      }
       const result = client.enroll(target, { displayName: 'Test child' });
       if (fault === 'complete') {
         await expect(result).resolves.toEqual({ logicalDeviceId: 'ble_test', session });

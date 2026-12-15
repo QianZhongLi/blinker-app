@@ -1,6 +1,7 @@
 import { Injectable } from '@angular/core';
 import {
   HttpBackend,
+  HttpContext,
   HttpContextToken,
   HttpClient,
   HttpErrorResponse,
@@ -36,7 +37,10 @@ import {
 import { DataService } from '../services/data.service';
 
 const REQUEST_RETRIED = new HttpContextToken<boolean>(() => false);
+// Opt-in only: management callers reconcile UNKNOWN instead of replaying a POST.
+export const GATEWAY_NO_AUTH_REPLAY = new HttpContextToken<boolean>(() => false);
 const REQUEST_REFRESH_TOKEN = new HttpContextToken<string>(() => '');
+const REQUEST_SESSION_EPOCH = new HttpContextToken<number>(() => -1);
 const GATEWAY_REQUEST_TIMEOUT_MS = 30_000;
 const GATEWAY_UPLOAD_TIMEOUT_MS = 120_000;
 let requestSequence = 0;
@@ -46,14 +50,17 @@ export class ServerInterceptor implements HttpInterceptor {
   private readonly rawHttp: HttpClient;
   private refreshRequest: Observable<AuthTokenPair> | null = null;
   private refreshSource: {
+    epoch: number;
     accessToken: string;
     refreshToken: string;
   } | null = null;
   private refreshTarget: {
+    epoch: number;
     accessToken: string;
     refreshToken: string;
   } | null = null;
   private lastRefresh: {
+    epoch: number;
     sourceAccessToken: string;
     sourceRefreshToken: string;
     tokens: AuthTokenPair;
@@ -68,18 +75,14 @@ export class ServerInterceptor implements HttpInterceptor {
     this.dataService.authDataChanged.subscribe(() => {
       if (
         this.lastRefresh &&
-        !this.tokensMatchCurrentSession(this.lastRefresh.tokens)
+        !this.tokensMatchCurrentSession(this.lastRefresh.tokens, this.lastRefresh.epoch)
       ) {
         this.lastRefresh = null;
       }
-      const current = this.dataService.auth;
       if (this.refreshRequest && this.refreshSource) {
-        const matchesSource =
-          this.refreshSource.accessToken === current?.accessToken &&
-          this.refreshSource.refreshToken === current?.refreshToken;
-        const matchesTarget =
-          this.refreshTarget?.accessToken === current?.accessToken &&
-          this.refreshTarget?.refreshToken === current?.refreshToken;
+        const matchesSource = this.tokensMatchCurrentSession(this.refreshSource, this.refreshSource.epoch);
+        const matchesTarget = !!this.refreshTarget &&
+          this.tokensMatchCurrentSession(this.refreshTarget, this.refreshTarget.epoch);
         if (!matchesSource && !matchesTarget) {
           this.refreshRequest = null;
           this.refreshSource = null;
@@ -89,8 +92,7 @@ export class ServerInterceptor implements HttpInterceptor {
       if (
         this.refreshSource &&
         !this.refreshRequest &&
-        (this.refreshSource.accessToken !== current?.accessToken ||
-          this.refreshSource.refreshToken !== current?.refreshToken)
+        !this.tokensMatchCurrentSession(this.refreshSource, this.refreshSource.epoch)
       ) {
         this.refreshSource = null;
       }
@@ -113,6 +115,7 @@ export class ServerInterceptor implements HttpInterceptor {
     if (!isGatewayUrl(request.url)) return next.handle(request);
 
     const prepared = this.prepareGatewayRequest(request);
+    const requestEpoch = prepared.context.get(REQUEST_SESSION_EPOCH);
     return this.withGatewayTimeout(
       next.handle(prepared),
       this.gatewayTimeoutMs(prepared.url),
@@ -125,6 +128,7 @@ export class ServerInterceptor implements HttpInterceptor {
           !this.isConsoleViewUrl(prepared.url) &&
           !this.isAccountDeletionTokenMissing(prepared.url, error) &&
           !prepared.context.get(REQUEST_RETRIED) &&
+          !prepared.context.get(GATEWAY_NO_AUTH_REPLAY) &&
           !!this.dataService.auth?.refreshToken
         ) {
           const recovery = this.tokensForUnauthorized(prepared);
@@ -137,12 +141,12 @@ export class ServerInterceptor implements HttpInterceptor {
                 return throwError(() => this.normalizeError(refreshError));
               }
               if (this.requestMatchesCurrentSession(prepared)) {
-                return this.expireSessionAndThrow(refreshError);
+                return this.expireSessionAndThrow(refreshError, requestEpoch);
               }
               return throwError(() => this.normalizeError(error));
             }),
             switchMap((tokens) => {
-              if (!this.tokensMatchCurrentSession(tokens)) {
+              if (!this.tokensMatchCurrentSession(tokens, requestEpoch)) {
                 return throwError(() => this.normalizeError(error));
               }
               const replay = prepared.clone({
@@ -167,12 +171,12 @@ export class ServerInterceptor implements HttpInterceptor {
                       return throwError(() => this.normalizeError(replayError));
                     }
                     if (
-                      !this.tokensMatchCurrentSession(tokens) ||
-                      this.refreshInFlightFor(tokens)
+                      !this.tokensMatchCurrentSession(tokens, requestEpoch) ||
+                      this.refreshInFlightFor(tokens, requestEpoch)
                     ) {
                       return throwError(() => this.normalizeError(replayError));
                     }
-                    return this.expireSessionAndThrow(replayError);
+                    return this.expireSessionAndThrow(replayError, requestEpoch);
                   }
                   return throwError(() => this.normalizeError(replayError));
                 }),
@@ -219,13 +223,16 @@ export class ServerInterceptor implements HttpInterceptor {
       headers = headers.set('Content-Type', 'application/json');
     }
 
+    // HttpContext is mutable and may be shared by callers; keep this dispatch's fence private.
+    const context = new HttpContext();
+    for (const key of request.context.keys()) context.set(key, request.context.get(key));
     return request.clone({
       headers,
       body,
-      context: request.context.set(
+      context: context.set(
         REQUEST_REFRESH_TOKEN,
         sessionRefreshToken,
-      ),
+      ).set(REQUEST_SESSION_EPOCH, this.dataService.sessionEpoch),
       params: request.params.delete('uuid').delete('token'),
     });
   }
@@ -233,8 +240,9 @@ export class ServerInterceptor implements HttpInterceptor {
   private refreshTokens(
     sourceAccessToken: string,
     sourceRefreshToken: string,
+    epoch: number,
   ): Observable<AuthTokenPair> {
-    if (this.refreshRequest) return this.refreshRequest;
+    if (this.refreshRequest && this.refreshSource?.epoch === epoch) return this.refreshRequest;
     const refreshToken = this.dataService.auth?.refreshToken;
     if (!refreshToken) {
       return throwError(() => new GatewayHttpError({
@@ -245,6 +253,7 @@ export class ServerInterceptor implements HttpInterceptor {
     }
 
     this.refreshSource = {
+      epoch,
       accessToken: sourceAccessToken,
       refreshToken: sourceRefreshToken,
     };
@@ -280,12 +289,14 @@ export class ServerInterceptor implements HttpInterceptor {
         switchMap((tokens) => {
           if (this.refreshRequest === createdRequest) {
             this.refreshTarget = {
+              epoch,
               accessToken: tokens.accessToken,
               refreshToken: tokens.refreshToken,
             };
           }
           const current = this.dataService.auth;
           if (
+            this.dataService.sessionEpoch !== epoch ||
             current?.accessToken !== sourceAccessToken ||
             current.refreshToken !== sourceRefreshToken
           ) {
@@ -303,7 +314,7 @@ export class ServerInterceptor implements HttpInterceptor {
             tokens,
           )).pipe(
             switchMap((replaced) => {
-              if (!replaced) {
+              if (!replaced || !this.tokensMatchCurrentSession(tokens, epoch)) {
                 return throwError(() => new GatewayHttpError({
                   httpStatus: 401,
                   code: 'AUTH_SESSION_CHANGED',
@@ -311,6 +322,7 @@ export class ServerInterceptor implements HttpInterceptor {
                 }));
               }
               this.lastRefresh = {
+                epoch,
                 sourceAccessToken,
                 sourceRefreshToken,
                 tokens: { ...tokens },
@@ -342,11 +354,13 @@ export class ServerInterceptor implements HttpInterceptor {
       .get('Authorization')
       ?.replace(/^Bearer\s+/i, '');
     const attemptedRefreshToken = request.context.get(REQUEST_REFRESH_TOKEN);
+    const epoch = request.context.get(REQUEST_SESSION_EPOCH);
     const current = this.dataService.auth;
-    if (!attemptedToken || !attemptedRefreshToken || !current) return null;
+    if (!attemptedToken || !attemptedRefreshToken || !current || this.dataService.sessionEpoch !== epoch) return null;
 
     if (
       this.refreshRequest &&
+      this.refreshSource?.epoch === epoch &&
       this.refreshSource?.accessToken === attemptedToken &&
       this.refreshSource.refreshToken === attemptedRefreshToken
     ) {
@@ -358,21 +372,23 @@ export class ServerInterceptor implements HttpInterceptor {
       attemptedRefreshToken === current.refreshToken
     ) {
       if (this.refreshRequest) {
-        return this.refreshSource?.accessToken === current.accessToken &&
+        return this.refreshSource?.epoch === epoch &&
+          this.refreshSource.accessToken === current.accessToken &&
           this.refreshSource.refreshToken === current.refreshToken
           ? this.refreshRequest
           : null;
       }
-      return this.refreshTokens(current.accessToken, current.refreshToken);
+      return this.refreshTokens(current.accessToken, current.refreshToken, epoch);
     }
 
     const lastRefresh = this.lastRefresh;
     if (
-      lastRefresh?.sourceAccessToken === attemptedToken &&
+      lastRefresh?.epoch === epoch &&
+      lastRefresh.sourceAccessToken === attemptedToken &&
       lastRefresh.sourceRefreshToken === attemptedRefreshToken &&
-      this.tokensMatchCurrentSession(lastRefresh.tokens)
+      this.tokensMatchCurrentSession(lastRefresh.tokens, epoch)
     ) {
-      if (this.refreshInFlightFor(lastRefresh.tokens)) {
+      if (this.refreshInFlightFor(lastRefresh.tokens, epoch)) {
         return this.refreshRequest;
       }
       return of({
@@ -394,30 +410,36 @@ export class ServerInterceptor implements HttpInterceptor {
     const current = this.dataService.auth;
     return !!attemptedToken &&
       !!attemptedRefreshToken &&
+      request.context.get(REQUEST_SESSION_EPOCH) === this.dataService.sessionEpoch &&
       attemptedToken === current?.accessToken &&
       attemptedRefreshToken === current.refreshToken;
   }
 
-  private tokensMatchCurrentSession(tokens: AuthTokenPair): boolean {
+  private tokensMatchCurrentSession(
+    tokens: Pick<AuthTokenPair, 'accessToken' | 'refreshToken'>,
+    epoch: number,
+  ): boolean {
     const current = this.dataService.auth;
-    return !!current &&
+    return this.dataService.sessionEpoch === epoch && !!current &&
       current.accessToken === tokens.accessToken &&
       current.refreshToken === tokens.refreshToken;
   }
 
   private refreshInFlightFor(
     tokens: Pick<AuthTokenPair, 'accessToken' | 'refreshToken'>,
+    epoch: number,
   ): boolean {
     return !!this.refreshRequest &&
+      this.refreshSource?.epoch === epoch &&
       this.refreshSource?.accessToken === tokens.accessToken &&
       this.refreshSource.refreshToken === tokens.refreshToken;
   }
 
   private expireSessionAndThrow(
     error: unknown,
+    expectedEpoch: number,
   ): Observable<never> {
     const normalized = this.normalizeError(error);
-    const expectedEpoch = this.dataService.sessionEpoch;
     return from(this.clearExpiredSession(expectedEpoch)).pipe(
       switchMap(() => throwError(() => normalized)),
     );

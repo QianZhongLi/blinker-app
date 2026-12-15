@@ -1,3 +1,5 @@
+import { RegistrationDeviceGroups, RegistrationDeviceReadTicket, RegistrationDeviceScope } from '../device-v2/registration-device-groups';
+import type { RegistrationBindingRead } from '../device-v2/registration-binding-contract';
 import { RegionSnapshot } from '../model/region.model';
 import { Injectable } from '@angular/core';
 import { Capacitor } from '@capacitor/core';
@@ -5,6 +7,7 @@ import { SecureStorage } from '@aparajita/capacitor-secure-storage';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { API } from '../../configs/api.config';
+import { getServiceRegion } from '../../configs/service-region.config';
 import { deviceV2AccountCacheScope } from '../device-v2/account-scope';
 import { DeviceDisplayMetadata, parseDeviceDisplayMetadata } from '../device-v2/display-metadata';
 import { DeviceCatalogItem, loadDeviceCatalog, removeDeviceCatalog, saveDeviceCatalog } from '../device-v2/device-catalog-cache';
@@ -37,6 +40,8 @@ export class DataService {
   readonly authDataChanged = new Subject<void>();
   readonly userLoadError = new BehaviorSubject<unknown>(null);
   readonly deviceLoadError = new BehaviorSubject<unknown>(null);
+  readonly deviceDirectoryChanged = new Subject<void>();
+  private readonly registrationGroups = new RegistrationDeviceGroups();
   readonly configLoadError = new BehaviorSubject<unknown>(null);
   readonly authStorageCleanupError = new BehaviorSubject<unknown>(null);
   firstBoot = true;
@@ -99,6 +104,7 @@ export class DataService {
     const previous = this._auth ? { ...this._auth } : null;
 
     this._sessionEpoch += 1;
+    const epoch = this._sessionEpoch;
 
     this.resetBlinkerMemory();
 
@@ -110,9 +116,10 @@ export class DataService {
     this.authDataChanged.next();
 
     try {
+      if (this._sessionEpoch !== epoch || !this.authMatches(next)) return false;
       await this.persistAuthData(next);
 
-      if (!this.authMatches(next)) {
+      if (this._sessionEpoch !== epoch || !this.authMatches(next)) {
         await this.persistCurrentAuth();
 
         return false;
@@ -130,7 +137,7 @@ export class DataService {
 
       return true;
     } catch (error) {
-      if (this.authMatches(next)) {
+      if (this._sessionEpoch === epoch && this.authMatches(next)) {
         this._auth = previous;
 
         this.authDataLoader.next(!!previous);
@@ -151,6 +158,7 @@ export class DataService {
 
     if (!this.authMatches(expected)) return false;
 
+    const epoch = this._sessionEpoch;
     const previous = this._auth ? { ...this._auth } : null;
 
     const next = {
@@ -165,9 +173,10 @@ export class DataService {
     this.authDataChanged.next();
 
     try {
+      if (this._sessionEpoch !== epoch || !this.authMatches(next)) return false;
       await this.persistAuthData(next);
 
-      if (!this.authMatches(next)) {
+      if (this._sessionEpoch !== epoch || !this.authMatches(next)) {
         await this.persistCurrentAuth();
 
         return false;
@@ -175,7 +184,7 @@ export class DataService {
 
       return true;
     } catch (error) {
-      if (this.authMatches(next)) {
+      if (this._sessionEpoch === epoch && this.authMatches(next)) {
         this._auth = previous;
 
         this.authDataLoader.next(!!previous);
@@ -286,6 +295,7 @@ export class DataService {
   }
 
   private resetBlinkerMemory(): void {
+    this.registrationGroups.syncInventory([], undefined);
     this.user = this.emptyUser();
     this.device = this.emptyOrder();
     this.scene = this.emptyOrder();
@@ -354,7 +364,8 @@ export class DataService {
     const scope = deviceV2AccountCacheScope(this, API.BASE_URL);
 
     if (scope) {
-      if (complete) saveDeviceCatalog(scope, inventory.map(item => {
+      if (complete) saveDeviceCatalog(scope, [...inventory].sort((a, b) =>
+        this.device.list.indexOf(a.device.logicalDeviceId) - this.device.list.indexOf(b.device.logicalDeviceId)).map(item => {
         const current = this.device.dict[item.device.logicalDeviceId];
         return { ...item, device: { ...item.device, name: current?.name || item.device.name,
           displayMetadata: current?.displayMetadata } };
@@ -368,6 +379,22 @@ export class DataService {
     const inventory = scope && loadDeviceCatalog(scope);
 
     if (inventory) this.applyDeviceInventory(inventory);
+  }
+
+  saveDeviceOrder(order: readonly string[]): void {
+    const scope = deviceV2AccountCacheScope(this, API.BASE_URL);
+    const current = this.device.list;
+    if (!scope || order.length !== current.length || new Set(order).size !== order.length
+      || order.some(id => !current.includes(id))) throw new Error('DEVICE_ORDER_INVALID');
+    const catalog = loadDeviceCatalog(scope);
+    if (!catalog || catalog.length !== order.length) throw new Error('DEVICE_ORDER_STORAGE_UNAVAILABLE');
+    const byId = new Map(catalog.map(item => [item.device.logicalDeviceId, item]));
+    if (order.some(id => !byId.has(id))) throw new Error('DEVICE_ORDER_STORAGE_UNAVAILABLE');
+    saveDeviceCatalog(scope, order.map(id => byId.get(id)!));
+    const saved = loadDeviceCatalog(scope);
+    if (!saved || saved.length !== order.length
+      || saved.some((item, i) => item.device.logicalDeviceId !== order[i])) throw new Error('DEVICE_ORDER_STORAGE_UNAVAILABLE');
+    this.device.list = [...order];
   }
 
   private applyDeviceInventory(inventory: (DeviceCatalogItem & { device: DeviceCatalogItem['device'] & DeviceV2PresenceMetadata })[]): void {
@@ -463,6 +490,7 @@ export class DataService {
     ];
 
     this.device = { dict: deviceDict, list: deviceList };
+    this.syncRegistrationDirectory();
 
     this.deviceDataLoader.next(true);
 
@@ -489,6 +517,52 @@ export class DataService {
     };
 
     device.subject?.next({ cloudReachable, cloudLastSeenAt });
+  }
+
+  registrationDeviceScope(): RegistrationDeviceScope | undefined {
+    const scope = deviceV2AccountCacheScope(this, API.BASE_URL);
+    return scope ? { ...scope, sessionEpoch: this.sessionEpoch, region: getServiceRegion() } : undefined;
+  }
+
+  private syncRegistrationDirectory(): RegistrationDeviceScope | undefined {
+    const scope = this.registrationDeviceScope();
+    this.registrationGroups.syncInventory((this.device?.list ?? []).flatMap(id => {
+      const device = this.device.dict[id] as BlinkerDevice | undefined;
+      return device ? [{ id, tenantId: device.tenantId, cloudEnabled: device.cloudEnabled,
+        gatewayRouted: device.gatewayRouted, deviceType: device.deviceType, config: device.config }] : [];
+    }), scope);
+    return scope;
+  }
+
+  registrationDisplayIds(ids: readonly string[]): string[] {
+    return this.registrationGroups.project(ids, this.syncRegistrationDirectory());
+  }
+
+  registrationDeviceMembers(id: string): string[] {
+    return this.registrationGroups.members(id, this.syncRegistrationDirectory());
+  }
+
+  beginRegistrationDirectoryRead(id: string): RegistrationDeviceReadTicket | undefined {
+    const scope = this.syncRegistrationDirectory();
+    return scope && this.registrationGroups.beginRead(id, scope);
+  }
+
+  acceptRegistrationDirectoryBinding(binding: RegistrationBindingRead, ticket: RegistrationDeviceReadTicket): void {
+    const scope = this.syncRegistrationDirectory();
+    if (scope && this.registrationGroups.accept(binding, ticket, scope)) this.deviceDirectoryChanged.next();
+  }
+
+  rejectRegistrationDirectoryRead(ticket: RegistrationDeviceReadTicket): void {
+    const scope = this.syncRegistrationDirectory();
+    if (scope && this.registrationGroups.rejectRead(ticket, scope)) this.deviceDirectoryChanged.next();
+  }
+
+  invalidateRegistrationDirectory(id?: string): void {
+    if (this.registrationGroups.invalidate(id)) this.deviceDirectoryChanged.next();
+  }
+
+  cancelRegistrationDirectoryReads(): void {
+    this.registrationGroups.cancelReads();
   }
 
   updateDeviceV2DisplayMetadata(candidate: DeviceDisplayMetadata): void {

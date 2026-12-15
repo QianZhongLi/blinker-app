@@ -1,5 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
+import { UnoCompletion, snapshotUnoCompletion } from './uno-completion';
 
 import { API } from '../../../configs/api.config';
 import { base64UrlDecode, base64UrlEncode } from './wire';
@@ -57,6 +58,7 @@ export interface BleEnrollmentApi {
     intentId: Uint8Array,
     commitId: Uint8Array,
     receipt: Uint8Array,
+    completion?: Readonly<UnoCompletion>,
   ): Promise<BleEnrollmentCommit>;
   cancel(intentId: Uint8Array): Promise<BleEnrollmentCancellation>;
 }
@@ -150,13 +152,14 @@ export class HttpBleEnrollmentApi implements BleEnrollmentApi {
     intentId: Uint8Array,
     commitId: Uint8Array,
     receipt: Uint8Array,
+    completion?:Readonly<UnoCompletion>,
   ): Promise<BleEnrollmentCommit> {
     const response = await firstValueFrom(this.http.post<Envelope<CommitJson>>(
       API.DEVICE_V2.BLE_ENROLLMENT_COMMIT(base64UrlEncode(intentId)),
       {
         commitId: base64UrlEncode(commitId),
         receipt: base64UrlEncode(receipt),
-        method2Confirmed: true,
+        ...(completion !== undefined ? {completion:snapshotUnoCompletion(completion)} : {method2Confirmed:true}),
       },
     ));
     const value = response?.data;

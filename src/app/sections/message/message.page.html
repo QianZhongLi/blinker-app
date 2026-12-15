@@ -54,6 +54,23 @@
 <ion-content fullscreen="true">
   <div class="message-content">
 
+    @if (showNotificationPermission) {
+    <div class="status-banner" data-testid="notification-permission" [attr.aria-busy]="notificationPermissionBusy">
+      <i class="fa-light fa-bell" aria-hidden="true"></i>
+      <span role="status" aria-live="polite">{{ notificationPermissionLabel }}</span>
+      @if (notificationPermission !== 'granted' && notificationPermission !== 'unsupported') {
+      <button type="button" style="width: 44px; height: 44px; padding: 0; flex: none"
+        [disabled]="notificationPermissionBusy" [attr.aria-label]="notificationPermissionActionLabel"
+        [title]="notificationPermissionActionLabel" (click)="onNotificationPermissionClick()">
+        <span class="fa-light" aria-hidden="true"
+          [class.fa-gear]="notificationPermission === 'denied'"
+          [class.fa-bell]="notificationPermission === 'prompt'"
+          [class.fa-rotate-right]="notificationPermission === 'unknown'"></span>
+      </button>
+      }
+    </div>
+    }
+
     @if (actionError && !detailItem) {
     <div class="status-banner" role="status">
       <i class="fa-light fa-circle-info"></i>

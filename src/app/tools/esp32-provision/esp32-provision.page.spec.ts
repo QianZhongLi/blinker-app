@@ -1,8 +1,20 @@
 import '@angular/compiler';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Capacitor } from '@capacitor/core';
+import { Network } from '@capacitor/network';
+import { BleClient } from '@capacitor-community/bluetooth-le';
+import { WiFiProv } from 'capacitor-wifiprov';
 
+import { BLINKER_BLE_SERVICE_UUID } from '../../core/device-v2/ble-direct/wire';
 import { BlinkerConfigOperation } from '../../core/device-v2/provisioning/esp32-wifiprov';
 import { Esp32ProvisionPage } from './esp32-provision.page';
+
+vi.mock('@capacitor/network', () => ({ Network: { getStatus: vi.fn() } }));
+vi.mock('capacitor-wifiprov', () => ({ WiFiProv: {
+  getDeviceInfo: vi.fn(), createDevice: vi.fn(), connect: vi.fn(), disconnect: vi.fn(), clearState: vi.fn(),
+  provision: vi.fn(), stopBleScan: vi.fn(), addListener: vi.fn(), selectDevice: vi.fn(),
+  startBleScan: vi.fn(), scanWifiNetworks: vi.fn(), sendCustomData: vi.fn(),
+} }));
 
 describe('Esp32ProvisionPage existing-device flow', () => {
   const logicalDeviceId = 'device_11111111-1111-4111-8111-111111111111';
@@ -120,6 +132,334 @@ describe('Esp32ProvisionPage existing-device flow', () => {
   const newDeviceResponse = () => ({ status: 201, data: { replayed: false, device: {
     logicalDeviceId, credentialVersion: 1, locator: 'AQEBAQEBAQEBAQEBAQEBAQ', state: 'active', deviceType: 'diy',
   } } });
+
+  describe('Direct control service selection', () => {
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it.each(['android', 'ios'])('rejects through normal select on %s without provisioning or scan cancellation error', async platform => {
+      vi.clearAllMocks();
+      vi.spyOn(Capacitor, 'getPlatform').mockReturnValue(platform);
+      const h = harness(false);
+      Object.defineProperty(h.page, 'nativeSupported', { value: true });
+      h.page.selectedDevice = undefined;
+      h.page.phase = 'scanning';
+      vi.spyOn(h.page as any, 'acquireDiscovery').mockResolvedValue(undefined);
+      const listeners = new Map<string, (event: any) => void>();
+      vi.mocked(WiFiProv.addListener).mockImplementation(async (event: any, callback: any) => {
+        listeners.set(event, callback);
+        return { remove: vi.fn(async () => {}) };
+      });
+      await (h.page as any).bindPluginEvents();
+      vi.mocked(WiFiProv.stopBleScan).mockImplementation(async () => {
+        listeners.get('bleScanState')?.({ state: 'failed', message: 'BLE_SCAN_CANCELLED' });
+        listeners.get('error')?.({ operation: 'startBleScan', message: 'BLE_SCAN_CANCELLED' });
+      });
+      const device = { id: 'android:02:00:00:00:00:21', name: 'BLINKER_TEST', rssi: -50,
+        transport: 'ble' as const, serviceUuid: BLINKER_BLE_SERVICE_UUID };
+      const descriptor = { ...device, transport: 'ble' as const, security: 1 as const,
+        connected: true, capabilities: [] };
+      vi.mocked(WiFiProv.selectDevice).mockResolvedValue(descriptor);
+      vi.mocked(WiFiProv.connect).mockResolvedValue(descriptor);
+      vi.mocked(WiFiProv.scanWifiNetworks).mockResolvedValue({ networks: [] });
+      const native = [
+        vi.spyOn(BleClient, 'initialize').mockResolvedValue(undefined),
+        vi.spyOn(BleClient, 'connect').mockResolvedValue(undefined),
+        vi.spyOn(BleClient, 'getServices').mockResolvedValue([{ uuid: BLINKER_BLE_SERVICE_UUID, characteristics: [] }]),
+        vi.spyOn(BleClient, 'discoverServices').mockResolvedValue(undefined),
+        vi.spyOn(BleClient, 'disconnect').mockResolvedValue(undefined),
+      ];
+
+      await h.page.selectBleDevice(device);
+
+      expect(h.page.phase).toBe('error');
+      expect(h.page.statusMessage).toBe('当前为蓝牙直连控制服务，请按设备说明进入配网模式');
+      expect(h.page.statusMessage).not.toMatch(/取消|cancel/i);
+      expect(WiFiProv.stopBleScan).toHaveBeenCalledOnce();
+      for (const method of [...native, WiFiProv.selectDevice, WiFiProv.connect,
+        WiFiProv.startBleScan, WiFiProv.scanWifiNetworks, WiFiProv.provision, WiFiProv.sendCustomData]) {
+        expect(method).not.toHaveBeenCalled();
+      }
+      expect((h.page as any).provisioningTransport.request).not.toHaveBeenCalled();
+      expect(h.page.selectedDevice).toBeUndefined();
+      expect(h.requests).toEqual([]);
+    });
+  });
+
+  describe('Android SoftAP network routing with the existing identity coordinators', () => {
+    const pages: Esp32ProvisionPage[] = [];
+    afterEach(async () => {
+      for (const page of pages.splice(0)) await (page as any).closeSoftApSession();
+      vi.restoreAllMocks(); vi.unstubAllGlobals();
+    });
+
+    async function softAp(h: ReturnType<typeof harness>, open = false, duringPermissions?: () => void) {
+      pages.push(h.page);
+      vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+      Object.defineProperty(h.page, 'nativeSupported', { value: true });
+      const state = { connected: false, alive: false, generation: 0, cleared: false,
+        flags: 2, epoch: 0, events: [] as string[] };
+      const descriptor = () => ({ id: 'softap:BLINKER_TEST', name: 'BLINKER_TEST',
+        transport: 'softap' as const, security: 1 as const, connected: state.connected, capabilities: [] });
+      h.page.transport = 'softap'; h.page.selectedDevice = undefined;
+      h.page.deviceName = 'BLINKER_TEST'; h.page.softApPassword = 'synthetic-ap-password';
+      h.page.phase = 'idle'; h.page.ssid = 'test-router';
+      vi.spyOn(h.page as any, 'ensurePermissions').mockImplementation(async () => { duringPermissions?.(); });
+      vi.spyOn(h.page as any, 'acquireDiscovery').mockResolvedValue(undefined);
+      vi.spyOn(h.page, 'scanWifiNetworks').mockResolvedValue(undefined);
+      vi.spyOn(h.page as any, 'persistNetwork').mockImplementation(() => {});
+      if (!open) vi.spyOn(h.page, 'openProvisionedDevice').mockResolvedValue(undefined);
+      vi.mocked(WiFiProv.getDeviceInfo).mockImplementation(async () => {
+        if (!state.alive || state.cleared) throw Error('WIFIPROV_SESSION_QUARANTINED');
+        return descriptor();
+      });
+      vi.mocked(WiFiProv.disconnect).mockImplementation(async () => {
+        state.events.push('disconnect'); state.connected = false; state.alive = false;
+      });
+      vi.mocked(WiFiProv.createDevice).mockImplementation(async options => {
+        if (state.alive) throw Error('WIFIPROV_BUSY');
+        expect(options).toEqual({ name: 'BLINKER_TEST', transport: 'softap', security: 1,
+          softApPassword: 'synthetic-ap-password' });
+        state.events.push('create'); state.alive = true; state.cleared = false; state.generation++;
+        return descriptor();
+      });
+      vi.mocked(WiFiProv.connect).mockImplementation(async () => {
+        if (!state.alive) throw Error('WIFIPROV_SESSION_QUARANTINED');
+        state.events.push('reconnect'); state.connected = true; return descriptor();
+      });
+      vi.mocked(WiFiProv.clearState).mockImplementation(async () => {
+        state.events.push('clear'); state.connected = false; state.cleared = true; state.alive = false;
+      });
+      vi.mocked(WiFiProv.stopBleScan).mockResolvedValue(undefined);
+      vi.mocked(WiFiProv.provision).mockImplementation(async () => {
+        expect(state.connected).toBe(true); state.events.push('wifi'); return { success: true };
+      });
+      vi.mocked(Network.getStatus).mockResolvedValue({ connected: true, connectionType: 'wifi' });
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        expect(state.connected).toBe(false); state.events.push('gateway');
+        return { status: 200, url, json: async () => ({ status: 'ok', database: { healthy: true } }) };
+      }));
+      (h.page as any).provisioningTransport.request = vi.fn(async (_endpoint: string, payload: Uint8Array) => {
+        expect(state.connected).toBe(true); h.requests.push(payload.slice());
+        if (payload[1] === BlinkerConfigOperation.GetInfo) {
+          state.events.push('info'); return info(state.flags, state.epoch);
+        }
+        state.events.push('bootstrap'); state.flags = 7; state.epoch = 1;
+        return Uint8Array.of(2, payload[1], 0);
+      });
+      for (const [name, method] of Object.entries(h.management)) {
+        const previous = method.getMockImplementation() as ((...args: any[]) => any) | undefined;
+        method.mockImplementation((async (...args: any[]) => {
+          expect(state.connected).toBe(false); state.events.push(name);
+          return previous?.(...args);
+        }) as any);
+      }
+      // Exercise the real page capture/connect path; only the native ports are synthetic.
+      await h.page.connectSoftAp();
+      expect(h.page.phase, h.page.statusMessage).toBe('ready');
+      expect(state.events).toEqual(['create', 'reconnect']);
+      state.events.length = 0;
+      return state;
+    }
+
+    it('worker recreation routes allocation off the hotspot and writes identity only after revalidation', async () => {
+      const h = harness(false); h.management.createDeviceKeyV2.mockResolvedValue(newDeviceResponse());
+      const state = await softAp(h);
+      await h.page.provision();
+      expect(h.page.phase).toBe('success');
+      expect(state.events).toEqual(['info', 'disconnect', 'gateway', 'resolveDeviceInstanceV2',
+        'createDeviceKeyV2', 'revealDeviceKeyV2', 'registerDirectAdminV2', 'create', 'reconnect', 'info', 'bootstrap', 'wifi', 'clear']);
+      expect(state.generation).toBe(2);
+      expect(h.allocations.prepare).toHaveBeenCalledOnce();
+      expect(h.management.createDeviceKeyV2).toHaveBeenCalledOnce();
+      expect(h.management.rotateDeviceKeyV2).not.toHaveBeenCalled();
+      expect(h.credentials.save).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'active' }));
+      expect(h.page.selectedDevice).toBeUndefined();
+    });
+
+    it('keeps initial creation and connection parameters despite edits during permissions and cloud work', async () => {
+      const h = harness(false); h.management.createDeviceKeyV2.mockResolvedValue(newDeviceResponse());
+      vi.mocked(WiFiProv.createDevice).mockClear(); vi.mocked(WiFiProv.connect).mockClear();
+      const state = await softAp(h, false, () => {
+        h.page.deviceName = 'CHANGED_DURING_PERMISSION'; h.page.softApPassword = 'changed';
+      });
+      expect(WiFiProv.connect).toHaveBeenCalledExactlyOnceWith({ softApPassword: 'synthetic-ap-password' });
+      h.page.deviceName = 'CHANGED_AFTER_CONNECT'; h.page.softApPassword = 'also-changed';
+      await h.page.provision();
+      expect(h.page.phase, h.page.statusMessage).toBe('success'); expect(state.generation).toBe(2);
+      expect(WiFiProv.createDevice).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(WiFiProv.createDevice).mock.calls[0][0]).toEqual(vi.mocked(WiFiProv.createDevice).mock.calls[1][0]);
+      expect(WiFiProv.connect).toHaveBeenLastCalledWith({});
+    });
+
+    it.each(['leave', 'account'] as const)('drains late worker creation after %s without connecting or writing', async reason => {
+      const h = harness(false); h.management.createDeviceKeyV2.mockResolvedValue(newDeviceResponse());
+      const state = await softAp(h);
+      const create = vi.mocked(WiFiProv.createDevice).getMockImplementation()!;
+      let finish!: () => void;
+      const waiting = new Promise<void>(resolve => { finish = resolve; });
+      vi.mocked(WiFiProv.createDevice).mockClear().mockImplementation(async options => {
+        await waiting; return create(options);
+      });
+      vi.mocked(WiFiProv.connect).mockClear(); vi.mocked(WiFiProv.clearState).mockClear();
+      const pending = h.page.provision();
+      try {
+        await vi.waitFor(() => expect(WiFiProv.createDevice).toHaveBeenCalledOnce());
+        if (reason === 'leave') h.page.ionViewWillLeave();
+        else h.data.sessionEpoch++;
+        await Promise.resolve();
+        expect(WiFiProv.clearState).not.toHaveBeenCalled();
+      } finally { finish(); }
+      await pending;
+      if (reason === 'leave') await (h.page as any).releasePlugin();
+      expect(state.generation).toBe(2); expect(state.alive).toBe(false);
+      expect(WiFiProv.connect).not.toHaveBeenCalled();
+      expect(h.requests.every(bytes => bytes[1] === BlinkerConfigOperation.GetInfo)).toBe(true);
+      expect(state.events).not.toContain('wifi');
+      expect(h.management.createDeviceKeyV2).toHaveBeenCalledOnce();
+    });
+
+    it('does not invent creation parameters when the initial capture is missing', async () => {
+      const h = harness(false); await softAp(h);
+      (h.page as any).softApCreation = undefined;
+      vi.mocked(WiFiProv.createDevice).mockClear(); vi.mocked(WiFiProv.disconnect).mockClear();
+      await h.page.provision();
+      expect(h.page.statusMessage).toContain('SOFTAP_TARGET_INVALID');
+      expect(WiFiProv.createDevice).not.toHaveBeenCalled(); expect(WiFiProv.disconnect).not.toHaveBeenCalled();
+      expect(h.management.createDeviceKeyV2).not.toHaveBeenCalled(); expect(h.requests).toEqual([]);
+    });
+
+    it('restores an original pending allocation on another page without allocating again', async () => {
+      const first = harness(false); first.management.createDeviceKeyV2.mockResolvedValue(newDeviceResponse());
+      first.credentials.save.mockRejectedValueOnce(Error('storage interrupted'));
+      await softAp(first); await first.page.provision();
+      expect(first.page.phase).toBe('error');
+      const second = harness(false);
+      (second.page as any).allocationStore = first.allocations;
+      (second.page as any).deviceManagement = first.management;
+      await softAp(second); await second.page.provision();
+      expect(second.page.phase).toBe('success');
+      expect(first.management.createDeviceKeyV2).toHaveBeenCalledOnce();
+      expect(second.requests.filter(bytes => bytes[1] === BlinkerConfigOperation.Bootstrap)).toHaveLength(1);
+    });
+
+    it('retains the same create request ID after a lost server response', async () => {
+      const h = harness(false); h.management.createDeviceKeyV2.mockResolvedValue(newDeviceResponse());
+      const state = await softAp(h);
+      h.management.createDeviceKeyV2.mockRejectedValueOnce(Error('response lost'));
+      await h.page.provision();
+      expect(h.page.phase).toBe('error'); expect(state.cleared).toBe(true);
+      expect(h.requests.every(bytes => bytes[1] === BlinkerConfigOperation.GetInfo)).toBe(true);
+      await h.page.connectSoftAp();
+      expect(h.page.phase).toBe('ready');
+      await h.page.provision();
+      expect(h.page.phase, h.page.statusMessage).toBe('success');
+      expect(h.management.createDeviceKeyV2).toHaveBeenCalledTimes(2);
+      expect(h.management.createDeviceKeyV2.mock.calls[0]).toEqual(h.management.createDeviceKeyV2.mock.calls[1]);
+      expect(h.management.rotateDeviceKeyV2).not.toHaveBeenCalled();
+    });
+
+    it('checks the same physical root on return and stops before Bootstrap if it changed', async () => {
+      const h = harness(false); h.management.createDeviceKeyV2.mockResolvedValue(newDeviceResponse());
+      const state = await softAp(h);
+      const connect = vi.mocked(WiFiProv.connect).getMockImplementation()!;
+      vi.mocked(WiFiProv.connect).mockImplementation(async options => {
+        const result = await connect(options); state.flags = 7; state.epoch = 2; return result;
+      });
+      await h.page.provision();
+      expect(h.page.phase).toBe('error'); expect(h.page.statusMessage).toContain('SOFTAP_ROOT_CHANGED');
+      expect(state.events).not.toContain('bootstrap'); expect(state.events).not.toContain('wifi');
+      expect(state.cleared).toBe(true);
+      expect(await h.allocations.load(info().slice(4, 20))).toBeDefined();
+    });
+
+    it('releases the hotspot and confirms the Gateway before fetching the list or navigating', async () => {
+      const h = harness(false); h.management.createDeviceKeyV2.mockResolvedValue(newDeviceResponse());
+      const state = await softAp(h, true);
+      (h.page as any).userService.getAllInfo.mockImplementation(async () => {
+        expect(state.connected).toBe(false);
+        expect(state.events.at(-1)).toBe('gateway'); state.events.push('list'); return true;
+      });
+      await h.page.provision();
+      expect(h.page.phase).toBe('success'); expect(h.nav.navigateRoot).toHaveBeenCalledOnce();
+      expect(state.events.filter(value => value === 'gateway')).toHaveLength(2);
+      expect((h.page as any).provisioningWork).toBeUndefined();
+    });
+
+    it('retries WiFi after a negative result without another identity allocation or write', async () => {
+      const h = harness(false); h.management.createDeviceKeyV2.mockResolvedValue(newDeviceResponse());
+      const state = await softAp(h);
+      vi.mocked(WiFiProv.provision).mockResolvedValueOnce({ success: false });
+      await h.page.provision();
+      expect(h.page.statusMessage).toContain('SOFTAP_CONFIGURE_FAILED');
+      expect(h.credentials.save).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'active' }));
+      await h.page.connectSoftAp();
+      expect(h.page.phase).toBe('ready');
+      await h.page.provision();
+      expect(h.page.phase, h.page.statusMessage).toBe('success');
+      expect(h.management.createDeviceKeyV2).toHaveBeenCalledOnce();
+      expect(h.management.registerDirectAdminV2).toHaveBeenCalledOnce();
+      expect(h.management.rotateDeviceKeyV2).not.toHaveBeenCalled();
+      expect(h.requests.filter(bytes => bytes[1] === BlinkerConfigOperation.Bootstrap)).toHaveLength(1);
+    });
+
+    it('preserves confirmed WiFi after Gateway recovery fails and retries only opening the device', async () => {
+      const h = harness(false); h.management.createDeviceKeyV2.mockResolvedValue(newDeviceResponse());
+      const state = await softAp(h, true);
+      vi.mocked(Network.getStatus).mockImplementation(async () => {
+        if (state.cleared) throw Error('Gateway not restored');
+        return { connected: true, connectionType: 'wifi' };
+      });
+      await h.page.provision();
+      expect(h.page.phase).toBe('success'); expect(h.page.result?.success).toBe(true);
+      expect(h.page.statusMessage).toContain('请重试进入设备');
+      expect(h.nav.navigateRoot).not.toHaveBeenCalled();
+      vi.mocked(Network.getStatus).mockResolvedValue({ connected: true, connectionType: 'wifi' });
+      await h.page.openProvisionedDevice();
+      expect(h.nav.navigateRoot).toHaveBeenCalledOnce();
+      expect(h.management.createDeviceKeyV2).toHaveBeenCalledOnce();
+      expect(h.requests.filter(bytes => bytes[1] === BlinkerConfigOperation.Bootstrap)).toHaveLength(1);
+      expect(state.events.filter(value => value === 'wifi')).toHaveLength(1);
+      expect(h.page.openingDevice).toBe(false);
+    });
+
+    it('retains confirmed WiFi through native cleanup failures and retries cleanup without provisioning again', async () => {
+      const h = harness(false); h.management.createDeviceKeyV2.mockResolvedValue(newDeviceResponse());
+      const state = await softAp(h, true);
+      const clear = vi.mocked(WiFiProv.clearState).getMockImplementation()!;
+      vi.mocked(WiFiProv.clearState).mockRejectedValue(Error('native cleanup uncertain'));
+      await h.page.provision();
+      expect(h.page.phase).toBe('success'); expect(h.page.result?.success).toBe(true);
+      expect(h.page.statusMessage).toContain('SOFTAP_RELEASE_UNCONFIRMED');
+      expect(state.cleared).toBe(false); expect(h.nav.navigateRoot).not.toHaveBeenCalled();
+      vi.mocked(WiFiProv.clearState).mockImplementation(clear);
+      await h.page.openProvisionedDevice();
+      expect(state.cleared).toBe(true); expect(h.nav.navigateRoot).toHaveBeenCalledOnce();
+      expect(h.requests.filter(bytes => bytes[1] === BlinkerConfigOperation.Bootstrap)).toHaveLength(1);
+      expect(state.events.filter(value => value === 'wifi')).toHaveLength(1);
+    });
+
+    it('drains a server request on page close without starting device writes or releasing early', async () => {
+      const h = harness(false); h.management.createDeviceKeyV2.mockResolvedValue(newDeviceResponse());
+      const state = await softAp(h);
+      let finish!: () => void;
+      const server = new Promise<void>(resolve => { finish = resolve; });
+      h.management.resolveDeviceInstanceV2.mockImplementation(async () => {
+        await server; return { status: 200, data: { device: null } };
+      });
+      const running = h.page.provision();
+      try {
+        await vi.waitFor(() => expect(h.management.resolveDeviceInstanceV2).toHaveBeenCalledOnce());
+        h.page.ngOnDestroy();
+        for (let index = 0; index < 20; index++) await Promise.resolve();
+        expect(state.cleared).toBe(false);
+      } finally { finish(); }
+      await running; await (h.page as any).releasePlugin();
+      expect(state.cleared).toBe(true);
+      expect(h.management.createDeviceKeyV2).not.toHaveBeenCalled();
+      expect(h.requests.every(bytes => bytes[1] === BlinkerConfigOperation.GetInfo)).toBe(true);
+      expect(state.events).not.toContain('wifi');
+    });
+  });
 
   it('re-enters after explicit removal with an empty root, retires only old recovery and creates a new device', async () => {
     const first = harness(false); first.management.createDeviceKeyV2.mockResolvedValue(newDeviceResponse());

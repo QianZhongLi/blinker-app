@@ -3,13 +3,13 @@
     <ion-buttons slot="start">
       <ion-back-button defaultHref="/home/tools" text=""></ion-back-button>
     </ion-buttons>
-    <ion-title>{{ reconfiguring ? '设备重新配网' : 'ESP32 配网' }}</ion-title>
+    <ion-title>{{ unoMode ? 'UNO 网络配置' : reconfiguring ? '设备重新配网' : '设备配网' }}</ion-title>
   </ion-toolbar>
 </ion-header>
 
 <ion-content class="tool-page-content" [fullscreen]="true">
   <main class="tool-page-shell">
-    @if (reconfiguring && phase !== 'success') {
+    @if (reconfiguring && !unoMode && phase !== 'success') {
       <div class="notice warning">
         <i class="fa-light fa-rotate"></i>
         <div>
@@ -33,19 +33,43 @@
       <section class="form-card">
         <div class="section-title">
           <div><span>步骤 1</span><h2>连接配网设备</h2></div>
-          <span class="protocol-chip">Security {{ security }}</span>
+          <span class="protocol-chip">{{ unoMode ? '管理员校验' : 'Security ' + security }}</span>
         </div>
 
         <div class="transport-switch" role="group" aria-label="配网传输方式">
-          <button type="button" [class.active]="transport === 'ble'" (click)="setTransport('ble')">
-            <i class="fa-brands fa-bluetooth-b"></i>BLE
+          <button type="button" [class.active]="transport === 'ble' && !unoMode" (click)="setTransport('ble')">
+            <i class="fa-brands fa-bluetooth-b"></i>ESP32 BLE
           </button>
           <button type="button" [class.active]="transport === 'softap'" (click)="setTransport('softap')">
             <i class="fa-light fa-router"></i>SoftAP
           </button>
+          <button type="button" [class.active]="unoMode" (click)="setUnoMode()">UNO Wi-Fi</button>
         </div>
 
-        @if (transport === 'ble') {
+        @if (unoMode) {
+          <div class="field-group">
+            <label for="uno-owned-device">当前账号的设备</label>
+            <div class="input-shell">
+              <select id="uno-owned-device" [(ngModel)]="unoLogicalDeviceId" [disabled]="isScanning || isConnecting">
+                <option value="">请选择已有设备</option>
+                @for (device of unoOwnedDevices; track device.id) { <option [value]="device.id">{{ device.name }}</option> }
+              </select>
+            </div>
+          </div>
+          <p>请先在 UNO 上开启配网。此入口使用本机已安装的管理员授权，不创建或重新授权设备。</p>
+          <button type="button" class="primary-button compact" [disabled]="isConnecting || !nativeSupported || !unoLogicalDeviceId" (click)="toggleBleScan()">
+            {{ isScanning ? '停止扫描' : '扫描 UNO' }}
+          </button>
+          <div class="device-list">
+            @for (target of unoTargets; track target.device.deviceId) {
+              <button type="button" class="device-row" [disabled]="isScanning || isConnecting" (click)="selectUnoDevice(target)">
+                <span class="device-icon"><i class="fa-light fa-microchip"></i></span>
+                <span class="device-copy"><strong>{{ target.device.name || 'UNO Wi-Fi' }}</strong><span>选择设备后核对管理员身份</span></span>
+                <i class="fa-light fa-chevron-right"></i>
+              </button>
+            }
+          </div>
+        } @else if (transport === 'ble') {
           <div class="scan-options">
             <div class="field-group">
               <label for="device-prefix">设备名称前缀</label>
@@ -54,19 +78,25 @@
                 <input id="device-prefix" type="text" placeholder="默认 BLINKER_" [(ngModel)]="devicePrefix" [disabled]="isConnecting || isScanning" />
               </div>
             </div>
-            <button type="button" class="primary-button compact" [disabled]="isConnecting || !nativeSupported" (click)="toggleBleScan()">
+            <button type="button" class="primary-button compact" [disabled]="isConnecting || !nativeSupported || (!isScanning && scanRetrySeconds !== 0)" (click)="toggleBleScan()">
               <i [class]="isScanning ? 'fa-light fa-stop' : 'fa-light fa-radar'"></i>
               {{ isScanning ? '停止扫描' : '扫描 ESP32' }}
             </button>
           </div>
 
+          @if (scanRetrySeconds !== 0) {
+            <p role="status">{{ scanRetrySeconds === null ? '扫描节流时钟尚未确认，请稍候重试' : '扫描过于频繁，请等待 ' + scanRetrySeconds + ' 秒' }}</p>
+          }
           <div class="device-list">
             @for (device of devices; track device.id) {
               <button type="button" class="device-row" [disabled]="isConnecting" (click)="selectBleDevice(device)">
                 <span class="device-icon"><i [class]="signalBars(device.rssi)"></i></span>
                 <span class="device-copy">
                   <strong>{{ device.name || '未命名 ESP32' }}</strong>
-                  <span>{{ device.serviceUuid || device.id }}</span>
+                  <span class="device-id">设备 ID：{{ device.id }}</span>
+                  @if (device.serviceUuid) {
+                    <span class="device-service">服务 UUID：{{ device.serviceUuid }}</span>
+                  }
                 </span>
                 @if (device.rssi !== undefined) { <span class="rssi">{{ device.rssi }} dBm</span> }
                 <i class="fa-light fa-chevron-right"></i>
@@ -106,32 +136,51 @@
       <section class="connected-card">
         <span class="connected-icon"><i class="fa-solid fa-check"></i></span>
         <div>
-          <strong>{{ selectedDevice?.name }}</strong>
-          <span>{{ selectedDevice?.transport === 'ble' ? 'BLE' : 'SoftAP' }} · Security {{ selectedDevice?.security }} · 安全会话已连接</span>
+          <strong>{{ unoMode ? selectedUnoTarget?.device?.name || 'UNO Wi-Fi' : selectedDevice?.name }}</strong>
+          @if (unoMode) { <span>已选择设备；发送前核对管理员身份</span> }
+          @else { <span>{{ selectedDevice?.transport === 'ble' ? 'BLE' : 'SoftAP' }} · Security {{ selectedDevice?.security }} · 安全会话已连接</span> }
         </div>
-        <button type="button" (click)="startOver()">更换</button>
+        <button type="button" [disabled]="isProvisioning || isConnecting || scanningNetworks || openingDevice" (click)="startOver()">更换</button>
       </section>
 
       <section class="form-card wifi-card">
         <div class="section-title">
           <div><span>步骤 2</span><h2>选择目标 Wi-Fi</h2></div>
-          <button type="button" class="refresh-button" [disabled]="scanningNetworks" (click)="scanWifiNetworks()">
+          @if (!unoMode) { <button type="button" class="refresh-button" [disabled]="!canScanWifiNetworks" (click)="scanWifiNetworks()">
             <i class="fa-light fa-rotate" [class.fa-spin]="scanningNetworks"></i>刷新
-          </button>
+          </button> }
         </div>
 
-        <div class="field-group">
+        @if (!unoMode) { <div class="field-group">
           <label for="blinker-device-name">Blinker 设备名称</label>
           <div class="input-shell">
             <i class="fa-light fa-microchip"></i>
             <input id="blinker-device-name" type="text" maxlength="128" placeholder="例如 ESP32 WiFiBLE" [(ngModel)]="blinkerDeviceName" [disabled]="isProvisioning || reconfiguring" />
           </div>
-        </div>
+        </div> }
 
-        @if (networks.length) {
+        @if (unoMode) {
+          <div class="field-group">
+            <label for="uno-purpose">本次操作</label>
+            <div class="input-shell"><select id="uno-purpose" [(ngModel)]="unoPurpose" [disabled]="isProvisioning">
+              <option [ngValue]="undefined">请选择网络操作</option>
+              <option [ngValue]="1">首次写入（设备尚未保存网络）</option>
+              <option [ngValue]="2">替换设备已保存的网络</option>
+            </select></div>
+          </div>
+          <div class="field-group">
+            <label for="uno-auth">网络安全方式</label>
+            <div class="input-shell"><select id="uno-auth" [(ngModel)]="unoAuth" [disabled]="isProvisioning">
+              <option [ngValue]="0">开放网络</option><option [ngValue]="1">WPA2</option>
+            </select></div>
+          </div>
+          <label class="remember-row"><input type="checkbox" [(ngModel)]="unoHidden" [disabled]="isProvisioning" />隐藏网络</label>
+        }
+
+        @if (!unoMode && networks.length) {
           <div class="network-list">
             @for (network of networks; track network.ssid + network.bssid) {
-              <button type="button" class="network-row" [class.selected]="ssid === network.ssid" (click)="selectNetwork(network)">
+              <button type="button" class="network-row" [disabled]="!canScanWifiNetworks" [class.selected]="ssid === network.ssid" (click)="selectNetwork(network)">
                 <i class="fa-light fa-wifi"></i>
                 <span><strong>{{ network.ssid || '隐藏网络' }}</strong><small>信道 {{ network.channel || '—' }} · {{ wifiSecurityLabel(network.security) }}</small></span>
                 <b>{{ network.rssi }} dBm</b>
@@ -160,10 +209,10 @@
           </div>
         </div>
 
-        <button type="button" class="remember-row" [class.selected]="rememberNetwork" (click)="toggleRemember()">
+        @if (!unoMode) { <button type="button" class="remember-row" [class.selected]="rememberNetwork" (click)="toggleRemember()">
           <span class="checkbox"><i class="fa-solid fa-check"></i></span>
           <span>记住此 Wi-Fi</span>
-        </button>
+        </button> }
 
         <button type="button" class="primary-button provision-button" [disabled]="!canProvision" (click)="provision()">
           <i [class]="isProvisioning ? 'fa-light fa-spinner-third fa-spin' : 'fa-light fa-paper-plane-top'"></i>
@@ -192,19 +241,35 @@
         @if (isProvisioning || phase === 'success') {
           <div class="progress-track"><span [style.width.%]="progress"></span></div>
         }
-        @if (phase === 'success' || phase === 'error') {
-          <button type="button" class="retry-button" (click)="phase === 'success' ? openProvisionedDevice() : startOver()">
+        @if ((phase === 'success' || phase === 'error') && !unoMode) {
+          <button type="button" class="retry-button" [disabled]="isProvisioning || isConnecting || scanningNetworks || openingDevice" (click)="phase === 'success' ? openProvisionedDevice() : startOver()">
             <i [class]="phase === 'success' ? 'fa-light fa-arrow-right' : 'fa-light fa-rotate-right'"></i>{{ phase === 'success' ? '进入设备' : '重新开始' }}
           </button>
         }
       </section>
     }
 
-    <ol class="tips">
+    @if (phaseDiagnosticsEnabled) {
+      <details>
+        <summary>BLE 阶段诊断（仅内存）</summary>
+        @for (row of nativePhaseObservations; track $index) {
+          <p>Native connect 总耗时：{{ row.nativeElapsedMs === null ? '用时不可用' : row.nativeElapsedMs + ' ms' }} / {{ row.outcome }} / {{ row.code }}</p>
+        }
+        @for (row of jsPhaseObservations; track $index) {
+          <p>JS {{ row.phase }}：{{ row.elapsedMs === null ? '用时不可用' : row.elapsedMs + ' ms' }} / {{ row.outcome }} / {{ row.code }}</p>
+        }
+        @for (row of scanPhaseObservations; track $index) {
+          <p>扫描 {{ row.phase }}：{{ row.elapsedMs === null ? '用时不可用' : row.elapsedMs + ' ms' }} / {{ row.outcome }} / {{ row.code }}</p>
+        }
+      </details>
+    }
+    @if (unoMode) {
+      <p>配置保存后不代表已连接 Wi-Fi。请返回设备页另行查看联网状态；结果未确认时不要重复发送。</p>
+    } @else { <ol class="tips">
       <li>ESP32 固件需使用 Espressif network_provisioning 或 Arduino WiFiProv。</li>
       <li>Blinker 教育设备固定使用 Security 1；当前物理配网窗口不要求 PoP。</li>
       <li>{{ reconfiguring ? '重新配网只替换 Wi-Fi；刷新 Key 是设备设置中的独立操作。' : 'App 会先创建 DeviceKey 并完成 Blinker access bootstrap，再发送 Wi-Fi 凭据。' }}</li>
       <li>大多数 ESP32 仅支持连接 2.4 GHz Wi-Fi。</li>
-    </ol>
+    </ol> }
   </main>
 </ion-content>

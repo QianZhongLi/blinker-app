@@ -22,12 +22,71 @@ import {
   CapacitorBleControllerCredentialStore,
 } from './credential-store';
 import { base64UrlEncode } from './wire';
+import {UnoCompletion} from './uno-completion';
+import {BleDirectClient} from './client';
 
 describe('BLE controller credential storage', () => {
+  const unoFixture=():BleControllerCredential=>{
+    const b=(n:number,v=1)=>new Uint8Array(n).fill(v),enc=(n:number,v=1)=>base64UrlEncode(b(n,v));
+    return {source:'enrollment',state:'pending',unoFirstSetup:true,logicalDeviceId:'ble_'+enc(16),deviceInstanceId:b(16),controllerId:b(16,5),accessEpoch:7,credentialVersion:1,permissions:15,controllerSecret:b(32,9),intentId:b(16,10),commitId:b(16,11),receipt:b(32,12),unoCompletion:{type:'uno-wifi-admin-device-proof-v1',deviceProofVerified:true,deviceInstanceId:enc(16),setupSessionId:enc(16,2),setupSessionLocator:enc(8,3),noiseTranscriptHash:enc(32,4),controllerId:enc(16,5),accessEpoch:7,credentialVersion:1,permissions:15,clientNonce:enc(16,6),deviceNonce:enc(16,7),purpose:1,deviceProof:enc(32,8)}};
+  };
+  it.each([false,true])('native active write retires late; queued replacement=%s survives conditional pending cleanup',async replacement=>{
+    const value=unoFixture(),store=new CapacitorBleControllerCredentialStore(()=>accountA);await store.save(value);
+    const native=await import('@aparajita/capacitor-secure-storage');let finish!:()=>void;
+    vi.mocked(native.SecureStorage.setItem).mockImplementationOnce(async(k,v)=>{await new Promise<void>(r=>finish=r);secureValues.set(k,v as string);});
+    let retired=false;const activation=store.activateUno(value,()=>{if(retired)throw Error('retired');});
+    const rejection=expect(activation).rejects.toThrow();await vi.waitFor(()=>expect(finish).toBeTypeOf('function'));
+    let replacementWrite:Promise<void>|undefined;const newer={...value,controllerId:new Uint8Array(16).fill(33),unoFirstSetup:undefined,unoCompletion:undefined,controllerSecret:new Uint8Array(32).fill(33)};
+    const blockedRead=store.load(value.logicalDeviceId);const blocked=expect(blockedRead).rejects.toThrow();
+    if(replacement)replacementWrite=store.save(newer);else retired=true;
+    finish();await rejection;await blocked;await replacementWrite;
+    const loaded=await store.load(value.logicalDeviceId);expect(loaded!.state).toBe('pending');expect(loaded!.controllerId[0]).toBe(replacement?33:5);
+    expect(loaded!.controllerSecret[0]).toBe(replacement?33:9);
+  });
+  it('read of A cannot borrow revision of replacement B while native get is pending',async()=>{
+    const value=unoFixture(),store=new CapacitorBleControllerCredentialStore(()=>accountA);await store.save(value);
+    const native=await import('@aparajita/capacitor-secure-storage');const old=[...secureValues.values()][0]!;let finish!:(s:string)=>void;
+    vi.mocked(native.SecureStorage.getItem).mockImplementationOnce(async()=>await new Promise<string>(r=>finish=r));
+    const reading=store.load(value.logicalDeviceId);const rejected=expect(reading).rejects.toThrow('BLE_DIRECT_CREDENTIAL_SCOPE_CHANGED');await vi.waitFor(()=>expect(finish).toBeTypeOf('function'));
+    await store.save({...value,controllerId:new Uint8Array(16).fill(44),unoFirstSetup:undefined,unoCompletion:undefined,controllerSecret:new Uint8Array(32).fill(44)});finish(old);await rejected;
+    expect((await store.load(value.logicalDeviceId))!.controllerSecret[0]).toBe(44);
+  });
+  it.each(['abort','deadline'])('real client + serializer late native activation after %s stays pending after settlement',async mode=>{
+    const value=unoFixture(),store=new CapacitorBleControllerCredentialStore(()=>accountA);await store.save(value);
+    const native=await import('@aparajita/capacitor-secure-storage');let finish!:()=>void;
+    vi.mocked(native.SecureStorage.setItem).mockImplementationOnce(async(k,v)=>{await new Promise<void>(r=>finish=r);secureValues.set(k,v as string);});
+    const api={commit:vi.fn(async()=>({logicalDeviceId:value.logicalDeviceId,accessEpoch:7,controllerId:value.controllerId.slice(),state:'active',replayed:true,presenceKeyVersion:1}))};
+    const client=new BleDirectClient({} as any,api as any,store),abort=new AbortController();
+    if(mode==='deadline')vi.useFakeTimers();
+    try{
+      const result=client.coordinateUno(value.logicalDeviceId,()=>{},abort.signal);const rejected=expect(result).rejects.toThrow('UNO_COORDINATION_UNKNOWN');
+      for(let i=0;i<40;i++)await Promise.resolve();expect(finish).toBeTypeOf('function');
+      if(mode==='abort')abort.abort();else await vi.advanceTimersByTimeAsync(15001);await rejected;
+      const reading=store.load(value.logicalDeviceId);const uncertain=expect(reading).rejects.toThrow();finish();await uncertain;
+      const loaded=await store.load(value.logicalDeviceId);expect(loaded!.state).toBe('pending');expect(loaded!.receipt).toEqual(value.receipt);expect(loaded!.unoCompletion).toEqual(value.unoCompletion);expect(api.commit).toHaveBeenCalledOnce();
+    }finally{vi.useRealTimers();}
+  });
+  it('failed native pending restoration quarantines reads rather than exposing active',async()=>{
+    const value=unoFixture(),store=new CapacitorBleControllerCredentialStore(()=>accountA);await store.save(value);
+    const native=await import('@aparajita/capacitor-secure-storage');let retired=false;
+    vi.mocked(native.SecureStorage.setItem).mockImplementationOnce(async(k,v)=>{secureValues.set(k,v as string);retired=true;}).mockRejectedValueOnce(Error('unconfirmed-restore'));
+    await expect(store.activateUno(value,()=>{if(retired)throw Error('retired');})).rejects.toThrow('UNO_STORAGE_OWNER_REQUIRED');
+    await expect(store.load(value.logicalDeviceId)).rejects.toThrow('UNO_STORAGE_OWNER_REQUIRED');
+  });
   const accountA = { authority: 'https://gateway.test', accountId: 'account-a' };
   const accountB = { authority: 'https://gateway.test', accountId: 'account-b' };
 
   beforeEach(() => secureValues.clear());
+  it('roundtrips exact UNO completion with original commit/receipt and rejects cross-root storage',async()=>{
+    const b=(n:number,v=1)=>new Uint8Array(n).fill(v),enc=(n:number,v=1)=>base64UrlEncode(b(n,v));
+    const completion:UnoCompletion={type:'uno-wifi-admin-device-proof-v1',deviceProofVerified:true,deviceInstanceId:enc(16),setupSessionId:enc(16,2),setupSessionLocator:enc(8,3),noiseTranscriptHash:enc(32,4),controllerId:enc(16,5),accessEpoch:7,credentialVersion:1,permissions:15,clientNonce:enc(16,6),deviceNonce:enc(16,7),purpose:1,deviceProof:enc(32,8)};
+    const value:BleControllerCredential={source:'enrollment',state:'pending',logicalDeviceId:'ble_'+enc(16),deviceInstanceId:b(16),accessEpoch:7,controllerId:b(16,5),controllerSecret:b(32,9),credentialVersion:1,permissions:15,intentId:b(16,10),commitId:b(16,11),receipt:b(32,12),unoCompletion:completion};
+    const store=new CapacitorBleControllerCredentialStore(()=>accountA);await store.save(value);
+    const loaded=await new CapacitorBleControllerCredentialStore(()=>accountA).load(value.logicalDeviceId);
+    expect(loaded!.unoCompletion).toEqual(completion);expect(Object.isFrozen(loaded!.unoCompletion)).toBe(true);expect(loaded!.commitId).toEqual(value.commitId);expect(loaded!.receipt).toEqual(value.receipt);expect(loaded!.state).toBe('pending');
+    await expect(store.save({...value,accessEpoch:8})).rejects.toThrow('UNO_COMPLETION_ROOT_MISMATCH');
+    expect(await new CapacitorBleControllerCredentialStore(()=>accountB).load(value.logicalDeviceId)).toBeUndefined();
+  });
 
   const wifiPending = (logicalDeviceId = 'device_11111111-1111-4111-8111-111111111111'): BleControllerCredential => ({
     source: 'wifiprov', state: 'pending', logicalDeviceId,

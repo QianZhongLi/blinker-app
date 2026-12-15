@@ -1,4 +1,5 @@
 import '@angular/compiler';
+import { TaskCatalogCandidateSource } from './catalog-candidate';
 import { of, Subject } from 'rxjs';
 import { API } from '../../../configs/api.config';
 import { base64UrlEncode } from '../base64url';
@@ -8,6 +9,93 @@ import { TaskRequest, TaskResponse, taskRequest, taskResponse } from './contract
 const id = 'device_a', requestId = base64UrlEncode(new Uint8Array(16).fill(1));
 const start = { operation: 'start' as const, taskId: 1, expectedRevision: 2 };
 const catalogHash = base64UrlEncode(new Uint8Array(32).fill(8));
+const realCrypto = globalThis.crypto;
+
+describe('fresh catalog candidate integration', () => {
+  const targets = [{ key: 'power', valueType: 'boolean' as const }];
+  // Independently encoded CBOR for [domain,4,[[power,0]]], SHA checked below by real WebCrypto.
+  async function fixture(source: TaskCatalogCandidateSource) {
+    vi.stubGlobal('crypto', realCrypto);
+    const fingerprint = base64UrlEncode(new Uint8Array(await realCrypto.subtle.digest('SHA-256', Uint8Array.from(
+      '8377626c696e6b65722e7461736b2d746172676574732e763104818265706f77657200'.match(/../g)!, h => parseInt(h, 16)))));
+    const f = setup();
+    f.execute.mockImplementation(async (deviceId, request) => {
+      if (request.operation === 'initialize') return { ...response(request), logicalDeviceId: deviceId };
+      const common = { tableRevision: 9, count: 1 };
+      return { ...response(request), result: request.operation === 'catalog'
+        ? { ...common, capacity: 4, total: 1, fingerprint, ...(request.index === null
+          ? { kind: 'catalog' as const } : { kind: 'target' as const, index: 0, ...targets[0] }) }
+        : { ...common, kind: 'record' as const, index: 0, record: { taskId: 1, definitionRevision: 9,
+          consumedUtcMillis: 0, startSequence: 0, progress: 0, definition: { key: 'power', valueType: 'boolean' as const,
+            value: true, enabled: true, schedule: { kind: 'countdown' as const, durationMillis: 1000 } } } } };
+    });
+    const client = new DeviceTaskClient({ execute: f.execute }, f.storage, () => f.account,
+      () => new Uint8Array(16).fill(1), source);
+    return { ...f, client };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+  it('uses fresh header and record revision while omitting exactly one target round trip', async () => {
+    const source = vi.fn(() => [targets]), f = await fixture(source);
+    const result = await f.client.snapshot(id);
+    expect(result.catalog.targets).toEqual(targets); expect(result.table.revision).toBe(9);
+    expect(result.table.records).toHaveLength(1);
+    expect(f.execute.mock.calls.map(c => c[1])).toMatchObject([
+      { operation: 'catalog', index: null }, { operation: 'read', expectedRevision: 9, index: 0 },
+    ]);
+    await f.client.catalog(id); expect(source).toHaveBeenCalledTimes(1); // Original RAM hit still needs fresh metadata.
+  });
+  it('falls back to the original pages on wrong candidate, provider error and crypto failure', async () => {
+    for (const source of [() => [], () => [[{ key: 'wrong', valueType: 'boolean' as const }]],
+      () => [[{ key: 'power', valueType: 'uint' as const }]], () => { throw Error('candidate unavailable'); }]) {
+      const f = await fixture(source); await f.client.snapshot(id);
+      expect(f.execute.mock.calls.map(c => c[1].operation)).toEqual(['catalog', 'catalog', 'read']);
+    }
+    const f = await fixture(() => [targets]); vi.stubGlobal('crypto', undefined);
+    await f.client.snapshot(id); expect(f.execute).toHaveBeenCalledTimes(3);
+  });
+  it('rejects account/cancellation/authority drift after an asynchronous candidate without publishing it', async () => {
+    for (const drift of ['account', 'cancel', 'authority']) {
+      let release!: (value: readonly (typeof targets)[]) => void;
+      const source = vi.fn(() => new Promise<readonly (typeof targets)[]>(resolve => { release = resolve; }));
+      const f = await fixture(source), aborter = new AbortController();
+      const work = f.client.catalog(id, aborter.signal);
+      const rejected = expect(work).rejects.toThrow();
+      await vi.waitFor(() => expect(source).toHaveBeenCalledTimes(1));
+      if (drift === 'account') ++f.account.sessionEpoch;
+      if (drift === 'cancel') aborter.abort();
+      if (drift === 'authority') await f.client.submit('another_device', { operation: 'initialize' });
+      release([targets]); await rejected;
+      expect(f.execute.mock.calls.filter(c => c[1].operation === 'catalog')).toHaveLength(1);
+      source.mockImplementation(() => Promise.resolve([])); f.execute.mockClear();
+      await f.client.catalog(id); expect(f.execute).toHaveBeenCalledTimes(2);
+    }
+  });
+  it('settles cancellation even when an optional provider never settles', async () => {
+    const f = await fixture(() => new Promise(() => {})), aborter = new AbortController();
+    const work = f.client.catalog(id, aborter.signal); const rejected = expect(work).rejects.toThrow();
+    await vi.waitFor(() => expect(f.execute).toHaveBeenCalledTimes(1)); aborter.abort(); await rejected;
+    expect(f.execute).toHaveBeenCalledTimes(1);
+  });
+  it('rechecks account and authority after real digest completion as well as after the provider', async () => {
+    for (const drift of ['account', 'authority']) {
+      const f = await fixture(() => [targets]);
+      let release!: () => void;
+      const digest = realCrypto.subtle.digest.bind(realCrypto.subtle);
+      const spy = vi.spyOn(realCrypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
+        const hash = await digest(...args);
+        await new Promise<void>(resolve => { release = resolve; }); return hash;
+      });
+      try {
+        const work = f.client.catalog(id), rejected = expect(work).rejects.toThrow();
+        await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+        if (drift === 'account') ++f.account.sessionEpoch;
+        else await f.client.submit('another_device', { operation: 'initialize' });
+        release(); await rejected;
+        expect(f.execute.mock.calls.filter(c => c[1].operation === 'catalog')).toHaveLength(1);
+      } finally { spy.mockRestore(); }
+    }
+  });
+});
 function response(request: TaskRequest, historical = false): TaskResponse {
   return { contract: 'device-tasks/1', logicalDeviceId: id, requestId: request.requestId, state: 'verified',
     evidence: historical ? 'historical' : 'fresh', result: historical ? null
@@ -356,12 +444,51 @@ describe('HttpTaskApi', () => {
       const post = vi.fn(() => of({ status: 200, headers: { get: () => 'no-store' }, body: { status: 200, data: response(request) } }));
       const api = new HttpTaskApi({ post } as any);
       await api.execute(id, request, new AbortController().signal);
+      await api.execute(id, request, new AbortController().signal);
       const observed = vi.fn(), aborter = new AbortController(), waiting = api.execute(id, request, aborter.signal, observed);
       const rejected = expect(waiting).rejects.toThrow();
-      aborter.abort(); await rejected; expect(post).toHaveBeenCalledTimes(1); expect(observed).not.toHaveBeenCalled();
+      aborter.abort(); await rejected; expect(post).toHaveBeenCalledTimes(2); expect(observed).not.toHaveBeenCalled();
       const next = api.execute(id, request, new AbortController().signal, observed);
-      await vi.advanceTimersByTimeAsync(549); expect(post).toHaveBeenCalledTimes(1); expect(observed).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(1); await next; expect(post).toHaveBeenCalledTimes(2); expect(observed).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1099); expect(post).toHaveBeenCalledTimes(2); expect(observed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1); await next; expect(post).toHaveBeenCalledTimes(3); expect(observed).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+  it('counts network time toward the exchange window and rejects overlapping callers', async () => {
+    vi.useFakeTimers();
+    try {
+      const request = taskRequest({ contract: 'device-tasks/1', requestId, ...start });
+      const subject = new Subject<any>(), post = vi.fn(() => subject);
+      const api = new HttpTaskApi({ post } as any);
+      const finish = () => subject.next({ status: 200, headers: { get: () => 'no-store' },
+        body: { status: 200, data: response(request) } });
+      const first = api.execute(id, request, new AbortController().signal);
+      await expect(api.execute(id, request, new AbortController().signal)).rejects.toThrow('TASK_BUSY');
+      await vi.advanceTimersByTimeAsync(1200); finish(); await first;
+      const second = api.execute(id, request, new AbortController().signal);
+      expect(post).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1200); finish(); await second;
+      const third = api.execute(id, request, new AbortController().signal);
+      expect(post).toHaveBeenCalledTimes(3); finish(); await third;
+    } finally { vi.useRealTimers(); }
+  });
+  it('cools down an unverified response, reports bounded timing and never exports header descriptions', async () => {
+    vi.useFakeTimers();
+    try {
+      const request = taskRequest({ contract: 'device-tasks/1', requestId, ...start });
+      const header = 'total;dur=12.3, prepare-exchange;dur=4, secret;dur=1, total;dur=3;desc="private", total;dur=30000';
+      const post = vi.fn(() => of({ status: 200,
+        headers: { get: (name: string) => name === 'Server-Timing' ? header : '' },
+        body: { status: 200, data: response(request) } }));
+      const api = new HttpTaskApi({ post } as any), events: any[] = [];
+      await expect(api.execute(id, request, new AbortController().signal, undefined, e => events.push(e)))
+        .rejects.toThrow('TASK_RESPONSE_INVALID');
+      expect(events.filter(e => e.phase === 'server').map(e => e.detail)).toEqual(['total', 'prepare-exchange']);
+      expect(events.at(-1)).toMatchObject({ phase: 'validate', status: 'error' });
+      const later = api.execute(id, request, new AbortController().signal, undefined, () => { throw new Error('diagnostics'); });
+      const rejected = expect(later).rejects.toThrow('TASK_RESPONSE_INVALID');
+      await vi.advanceTimersByTimeAsync(1099); expect(post).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1); await rejected; expect(post).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(events)).not.toContain('private');
     } finally { vi.useRealTimers(); }
   });
   it('uses existing authenticated Gateway resource, validates no-store and correlation, no raw device secret', async () => {

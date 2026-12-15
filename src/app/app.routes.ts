@@ -95,6 +95,10 @@ export const routes: Routes = [
     loadComponent: () => import('./sections/device/device-settings/device-settings').then(m => m.DeviceSettingsPage),
   },
   {
+    path: 'device/:id/provision-mode',
+    loadComponent: () => import('./sections/device/provision-mode/provision-mode.page').then(m => m.ProvisionModePage),
+  },
+  {
     path: 'device/:id/gateway-enrollment',
     loadComponent: () => import('./sections/device/edge-gateway-enrollment/edge-gateway-enrollment.page')
       .then(m => m.EdgeGatewayEnrollmentPage),

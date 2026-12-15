@@ -1,5 +1,5 @@
 import { TaskCatalog, TaskDefinition, TaskIntent, TaskRecord } from '../../../core/device-v2/tasks/contract';
-import { DeviceV2Manifest, DeviceV2ManifestConstraints } from '../../../core/protocol/device-v2/types';
+import { DeviceV2EndpointAccess, DeviceV2EndpointKind, DeviceV2Manifest, DeviceV2ManifestConstraints } from '../../../core/protocol/device-v2/types';
 
 export type TaskTarget = TaskCatalog['targets'][number] & { constraints?: DeviceV2ManifestConstraints };
 const types: readonly string[] = ['boolean', 'int', 'uint', 'float32', 'float64'];
@@ -16,7 +16,8 @@ type TaskEntryDevice = {
 
 // Availability grants access to a read-only query, not task support or authority.
 // Only the fresh authenticated catalog/table can confirm capacity and targets.
-export function taskEntryState(device?: TaskEntryDevice | null): { available: boolean; description: string } {
+export function taskEntryState(device?: TaskEntryDevice | null,
+  carrierFor?: () => 'cloud-v1' | 'ble-typed-v3'): { available: boolean; description: string } {
   let description: string;
   if (!device) description = '尚未找到设备，暂不能查询定时任务。';
   else if (device.config?.isPreview) description = '预览设备不能管理定时任务，请先完成认领。';
@@ -25,7 +26,15 @@ export function taskEntryState(device?: TaskEntryDevice | null): { available: bo
   else if (device.config?.mode !== 'bbp2') description = '此设备未使用 BBP/2，暂不能查询定时任务。';
   else if (device.deviceType === 'edge-hub') description = '网关设备的定时管理暂未开放。';
   else if (device.gatewayRouted) description = '网关子设备的定时管理暂未开放。';
-  else if (device.deviceType === 'ble') description = 'BLE 设备的定时管理暂未开放。';
+  else if (device.deviceType === 'ble') {
+    // Query the normal client's current scoped carrier only after every common
+    // restriction passes. Missing/changed account context fails closed.
+    try {
+      if (carrierFor?.() === 'ble-typed-v3') return { available: true,
+        description: '任务由设备本地执行，通过蓝牙管理；手机需联网。' };
+    } catch { /* No current scoped admission. */ }
+    description = 'BLE 设备的定时管理暂未开放。';
+  }
   else return { available: true, description: '设备本地执行，通过云端查询和管理；容量以设备查询结果为准。' };
   return { available: false, description };
 }
@@ -38,6 +47,30 @@ export function taskTargets(catalog: TaskCatalog, manifest?: DeviceV2Manifest): 
       && (f.access & 2) !== 0 && types[f.type] === target.valueType);
     return { ...target, constraints: field?.constraints };
   });
+}
+
+// These are untrusted directory candidates, not scheduling permissions. Only a
+// complete hash match against fresh authenticated task metadata can admit one.
+export function taskDirectoryCandidates(manifest?: DeviceV2Manifest): readonly TaskCatalog['targets'][] {
+  if (!manifest || !Array.isArray(manifest.fields) || manifest.fields.length > 256) return [];
+  const targets: Array<TaskCatalog['targets'][number]> = [], keys = new Set<string>();
+  for (const field of manifest.fields) {
+    if (!field || field.kind !== DeviceV2EndpointKind.Property || !Number.isSafeInteger(field.access)
+      || (field.access & DeviceV2EndpointAccess.Write) === 0 || !Number.isInteger(field.type)
+      || field.type < 0 || field.type >= types.length) continue;
+    const key = field.key;
+    if (typeof key !== 'string' || !key || key.includes('\0') || keys.has(key)) return [];
+    const encoded = new TextEncoder().encode(key);
+    if (encoded.length > 64 || new TextDecoder().decode(encoded) !== key) return [];
+    keys.add(key);
+    targets.push(Object.freeze({ key, valueType: types[field.type] as TaskDefinition['valueType'] }));
+    if (targets.length > 64) return [];
+  }
+  if (!targets.length) return [];
+  const candidates: Array<TaskCatalog['targets']> = [];
+  if (targets.length <= 32) candidates.push(Object.freeze([...targets]));
+  if (targets.length > 1) for (const target of targets) candidates.push(Object.freeze([target]));
+  return Object.freeze(candidates);
 }
 export function taskScheduleText(record: TaskRecord): string {
   const schedule = record.definition.schedule;

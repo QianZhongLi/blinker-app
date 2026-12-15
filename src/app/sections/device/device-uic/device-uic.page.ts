@@ -320,6 +320,10 @@ export class DeviceUicPage implements OnInit, OnDestroy {
     if (this.selected === 'custom' && !cloudConsole(this.device)) { this.layoutReady = true; this.render(); return; }
 
     const version = ++this.refreshVersion;
+    const device = this.device;
+    const accountEpoch = this.data.sessionEpoch;
+    const current = () => version === this.refreshVersion && accountEpoch === this.data.sessionEpoch
+      && device === this.device && !this.destroyed;
 
     this.loading = true;
     this.layoutReady = false;
@@ -328,21 +332,19 @@ export class DeviceUicPage implements OnInit, OnDestroy {
     this.render();
 
     try {
-      const device = this.device;
-      const epoch = this.data.sessionEpoch;
       const source = cloudConsole(device) ? await this.consoles.get(device.deviceName) : undefined;
 
-      if (version !== this.refreshVersion || epoch !== this.data.sessionEpoch) return;
+      if (!current()) return;
       if (source) installConsole(device, source);
 
       const record = source ? consoleLayout(source) : await this.pageLayouts.get(device.deviceName);
 
-      if (version !== this.refreshVersion) return;
+      if (!current()) return;
 
       this.revision = record?.revision || 0;
       this.layoutReady = true;
     } catch {
-      if (version === this.refreshVersion) this.error = '设备能力或已保存布局暂不可用，请确认设备连接后重试。';
+      if (current()) this.error = '设备能力或已保存布局暂不可用，请确认设备连接后重试。';
     } finally {
       if (version === this.refreshVersion) { this.loading = false; this.render(); }
     }

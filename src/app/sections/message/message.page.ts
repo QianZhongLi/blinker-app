@@ -19,7 +19,11 @@ import {
   RefresherCustomEvent,
 } from '@ionic/angular/standalone';
 import { Subscription } from 'rxjs';
+import { Capacitor } from '@capacitor/core';
+import { Ntfy, type NtfyPermissionState } from 'capacitor-ntfy';
 
+import { NTFY_CONFIG } from 'src/app/configs/ntfy.config';
+import { AppVisibilityService } from 'src/app/core/services/app-visibility.service';
 import { normalizeMessageId } from 'src/app/core/services/message-deep-link';
 import { DeviceV2ShareInvitationService } from 'src/app/core/services/device-v2-share-invitation.service';
 import { MessageItem } from './message.model';
@@ -70,12 +74,21 @@ export class MessagePage implements OnInit, OnDestroy {
   private detailRequestId = 0;
   private routeMessageId: string | null = null;
   private routeSubscription: Subscription | null = null;
+  notificationPermission: NtfyPermissionState | 'unknown' = 'unknown';
+  notificationPermissionBusy = false;
+  notificationPermissionError = '';
+  private permissionVisit = 0;
+  private permissionViewActive = false;
+  private permissionVisibilitySubscription: Subscription | null = null;
+  private permissionFlight: Promise<void> | null = null;
+  private permissionRefreshPending = false;
 
   constructor(
     public readonly messageService: MessageService,
     private readonly route: ActivatedRoute,
     private readonly router: Router,
     private readonly invitationFlow: DeviceV2ShareInvitationService,
+    private readonly appVisibility: AppVisibilityService,
   ) {}
 
   get messages(): readonly MessageItem[] {
@@ -99,6 +112,7 @@ export class MessagePage implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
+    this.ionViewWillEnter();
     const initialization = this.initialize();
     this.routeSubscription = this.route.queryParamMap.subscribe(params => {
       const messageId = normalizeMessageId(params.get('messageId'));
@@ -116,8 +130,103 @@ export class MessagePage implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.destroyed = true;
+    this.ionViewWillLeave();
     this.resetDetail();
     this.routeSubscription?.unsubscribe();
+  }
+
+  get showNotificationPermission(): boolean {
+    return NTFY_CONFIG.enabled && Capacitor.getPlatform() === 'android';
+  }
+
+  get notificationPermissionLabel(): string {
+    if (this.notificationPermissionError) return this.notificationPermissionError;
+    return {
+      unknown: '正在读取通知权限', prompt: '系统通知权限未申请',
+      denied: '系统通知权限未允许', granted: '系统通知权限已允许',
+      unsupported: '此平台不支持通知权限',
+    }[this.notificationPermission];
+  }
+
+  get notificationPermissionActionLabel(): string {
+    return this.notificationPermission === 'denied' ? '打开系统通知设置'
+      : this.notificationPermission === 'prompt' ? '申请通知权限' : '重试读取通知权限';
+  }
+
+  ionViewWillEnter(): void {
+    if (this.destroyed || this.permissionViewActive || !this.showNotificationPermission) return;
+    this.permissionViewActive = true;
+    this.permissionVisit += 1;
+    this.notificationPermission = 'unknown';
+    this.notificationPermissionError = '';
+    this.notificationPermissionBusy = this.permissionFlight !== null;
+    this.permissionVisibilitySubscription = this.appVisibility.active.subscribe(active => {
+      if (active) void this.checkNotificationPermission(false);
+    });
+  }
+
+  ionViewWillLeave(): void {
+    this.permissionViewActive = false;
+    this.permissionVisit += 1;
+    this.permissionVisibilitySubscription?.unsubscribe();
+    this.permissionVisibilitySubscription = null;
+    this.permissionRefreshPending = false;
+    this.notificationPermissionBusy = false;
+  }
+
+  onNotificationPermissionClick(): Promise<void> {
+    return this.checkNotificationPermission(this.notificationPermission !== 'unknown');
+  }
+
+  private checkNotificationPermission(userAction: boolean): Promise<void> {
+    if (this.destroyed || !this.permissionViewActive || !this.showNotificationPermission) return Promise.resolve();
+    if (this.permissionFlight) {
+      if (!userAction) this.permissionRefreshPending = true;
+      return this.permissionFlight;
+    }
+    const visit = this.permissionVisit;
+    const current = () => !this.destroyed && this.permissionViewActive && visit === this.permissionVisit;
+    this.notificationPermissionBusy = true;
+    this.notificationPermissionError = '';
+    const task = (async () => {
+      try {
+        const permission = await Ntfy.getNotificationPermission();
+        if (!current()) return;
+        this.notificationPermission = this.checkedPermissionState(permission.state);
+        if (!userAction) return;
+        if (permission.state === 'prompt') {
+          const result = await Ntfy.requestNotificationPermission();
+          if (!current()) return;
+          this.notificationPermission = this.checkedPermissionState(result.state);
+        } else if (permission.state === 'denied') {
+          // This resolves when settings opens. Foreground return triggers a separate read.
+          await Ntfy.openAppSettings();
+        }
+      } catch {
+        if (current()) {
+          if (!userAction) this.notificationPermission = 'unknown';
+          this.notificationPermissionError = userAction
+            ? '通知权限操作失败，请重试' : '通知权限读取失败，请重试';
+        }
+      }
+    })();
+    const tracked = task.finally(() => {
+      if (this.permissionFlight !== tracked) return;
+      this.permissionFlight = null;
+      if (current()) this.notificationPermissionBusy = false;
+      // A resumed/re-entered view must read afresh, never apply the retired result.
+      if (!this.destroyed && this.permissionViewActive && this.permissionRefreshPending) {
+        this.permissionRefreshPending = false;
+        void this.checkNotificationPermission(false);
+      }
+    });
+    this.permissionFlight = tracked;
+    return tracked;
+  }
+
+  private checkedPermissionState(state: unknown): NtfyPermissionState {
+    if (state === 'prompt' || state === 'granted' || state === 'denied' || state === 'unsupported') return state;
+    throw new Error('Invalid notification permission state');
   }
 
   private async initialize(): Promise<void> {

@@ -1,4 +1,5 @@
 import { environment } from '../../environments/environment';
+import { isLogicalDeviceReferenceId } from '../core/protocol/device-v2/logical-device-reference';
 
 const GATEWAY_BASE_URL = environment.gatewayBaseUrl.replace(/\/$/, '');
 const API_V1_URL = GATEWAY_BASE_URL + '/api/v1';
@@ -9,6 +10,10 @@ const deviceKeyV2Url = (logicalDeviceId: string) =>
 
 export const API = {
   BASE_URL: GATEWAY_BASE_URL,
+  MAPS: {
+    CONFIG: API_V2_URL + '/maps/config',
+    TILES: API_V2_URL + '/maps/tiles',
+  },
   CONSOLE_LINK_RESOLVE: API_V2_URL + '/console-links:resolve',
   CONSOLE_VIEW_SESSIONS: API_V2_URL + "/console-view-sessions",
   DEVICE_PANEL: (panelId: string) => API_V2_URL + '/device-panels/' + encodeURIComponent(panelId),
@@ -48,6 +53,12 @@ export const API = {
     RULE: (ruleId: string) => API_V2_URL + '/automations/' + encodeURIComponent(ruleId),
   },
   DEVICE_V2: {
+    ACCESS_REGISTRATION_INTENTS: API_V2_URL + '/access-registrations/intents',
+    ACCESS_REGISTRATION_INTENT: (id: string) => API_V2_URL + '/access-registrations/intents/' + encodeURIComponent(id),
+    ACCESS_REGISTRATION_COMMIT: (id: string) => API_V2_URL + '/access-registrations/intents/' + encodeURIComponent(id) + '/commit',
+    ACCESS_REGISTRATION_CANCEL: (id: string) => API_V2_URL + '/access-registrations/intents/' + encodeURIComponent(id) + '/cancel',
+    ACCESS_REGISTRATION_PRESENCE: (id: string) => API_V2_URL + '/access-registrations/presence/' + encodeURIComponent(id),
+    REGISTRATION_BINDING: (logicalDeviceId: string) => API_V2_URL + '/devices/' + encodeURIComponent(logicalDeviceId) + '/registration-binding',
     LIST: API_V2_URL + '/devices',
     CREATE: API_V2_URL + '/devices',
     RESOLVE_INSTANCE: API_V2_URL + '/devices:resolve-instance',
@@ -56,6 +67,8 @@ export const API = {
     DISPLAY_METADATA: (logicalDeviceId: string) => deviceKeyV2Url(logicalDeviceId) + '/display-metadata',
     STATE_HISTORY: (logicalDeviceId: string) => deviceKeyV2Url(logicalDeviceId) + '/state-history',
     TASKS: (logicalDeviceId: string) => deviceKeyV2Url(logicalDeviceId) + '/tasks:execute',
+    TASK_SNAPSHOT: (logicalDeviceId: string) => deviceKeyV2Url(logicalDeviceId) + '/tasks:snapshot',
+    TASK_BOOTSTRAP_STATUS: (logicalDeviceId: string) => deviceKeyV2Url(logicalDeviceId) + '/tasks:admin-ble-bootstrap-status',
     MANIFEST: (id: string) => deviceKeyV2Url(id) + '/manifest',
     CONSOLE: (id: string) => deviceKeyV2Url(id) + "/console",
     CONSOLE_LINK: (id: string) => deviceKeyV2Url(id) + "/console-link",
@@ -148,7 +161,9 @@ export const API = {
 } as const;
 
 export function isGatewayUrl(url: string): boolean {
-  return url === API.CONSOLE_LINK_RESOLVE
+  return isGatewayMapsUrl(url)
+    || isAccessRegistrationUrl(url)
+    || url === API.CONSOLE_LINK_RESOLVE
     || url === API.CONSOLE_VIEW_SESSIONS
     || url.startsWith(API.CONSOLE_VIEW_SESSIONS + "/")
     || url === API.INTERFACE_REFINE
@@ -182,6 +197,25 @@ export function isGatewayUrl(url: string): boolean {
     || isDeviceKeyManagementUrl(url);
 }
 
+function isAccessRegistrationUrl(url: string): boolean {
+  const presence = API_V2_URL + '/access-registrations/presence/';
+  if (url.startsWith(presence)) return isLogicalDeviceReferenceId(url.slice(presence.length));
+  const collection = API.DEVICE_V2.ACCESS_REGISTRATION_INTENTS;
+  if (url === collection) return true;
+  if (!url.startsWith(collection + '/')) return false;
+  return /^(?!A{22}(?:\/|$))[A-Za-z0-9_-]{21}[AQgw](?:\/(?:commit|cancel))?$/.test(url.slice(collection.length + 1));
+}
+
+export function isGatewayMapsUrl(url: string): boolean {
+  if (url === API.MAPS.CONFIG) return true;
+  const prefix = API.MAPS.TILES + '/';
+  if (!url.startsWith(prefix)) return false;
+  const suffix = url.slice(prefix.length);
+  const match = /^(base|annotation)\/([1-9]|1[0-8])\/(0|[1-9]\d{0,5})\/(0|[1-9]\d{0,5})$/.exec(suffix);
+  return !!match && match[0] === suffix && Number(match[3]) < 2 ** Number(match[2])
+    && Number(match[4]) < 2 ** Number(match[2]);
+}
+
 function isAutomationManagementUrl(url: string): boolean {
   const path = url.split(/[?#]/, 1)[0];
   if (path === API.AUTOMATION.LIST) return true;
@@ -191,6 +225,7 @@ function isAutomationManagementUrl(url: string): boolean {
 }
 
 function isDeviceKeyManagementUrl(url: string): boolean {
+  const originalUrl = url;
   // Range/cursor query parameters must not bypass the account Bearer chain.
   url = url.split(/[?#]/, 1)[0];
   if (url === API_V2_URL + '/devices') return true;
@@ -207,9 +242,15 @@ function isDeviceKeyManagementUrl(url: string): boolean {
   if (parts.length === 1) return true;
 
   if (parts.length === 2) {
+    if (parts[1] === 'registration-binding') {
+      return originalUrl === url && isLogicalDeviceReferenceId(parts[0]);
+    }
     return parts[1] === 'manifest'
       || parts[1] === 'device-key:reveal'
       || parts[1] === 'tasks:execute'
+      || parts[1] === 'tasks:snapshot'
+      || parts[1] === 'tasks:admin-ble-digest'
+      || parts[1] === 'tasks:admin-ble-bootstrap-status'
       || parts[1] === 'local-access'
       || parts[1] === 'device-key:rotate'
       || parts[1] === 'presence-key'

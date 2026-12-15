@@ -1,4 +1,5 @@
-import { taskEntryState, taskErrorText, taskOperationText } from './device-timer.models';
+import { taskDirectoryCandidates, taskEntryState, taskErrorText, taskOperationText } from './device-timer.models';
+import { DeviceV2Manifest } from '../../../core/protocol/device-v2/types';
 
 describe('task entry describes query eligibility, not cached permission or capacity', () => {
   it.each([
@@ -36,5 +37,33 @@ describe('task entry describes query eligibility, not cached permission or capac
       expect(taskErrorText(new Error(code))).toContain('容量和可用属性尚未确认');
     expect(taskErrorText(new Error('TASK_TABLE_UNAVAILABLE'))).toContain('不能据此判断任务为空或已停止');
     expect(taskErrorText(new Error('TASK_TABLE_CHANGED'))).toContain('手动刷新');
+  });
+});
+
+describe('manifest task directory candidates', () => {
+  const manifest = (fields: DeviceV2Manifest['fields']): DeviceV2Manifest => ({ revision: 1, fingerprint: 'f'.repeat(64), fields });
+  const field = (key: string, type = 0, access = 3, kind = 0) => ({ id: 1, key, type, access, kind });
+  it('offers only bounded full-order and single writable scalar candidates without using the manifest hash', () => {
+    const input = manifest([field('power'), field('level', 1), field('temperature', 3, 1), field('name', 5), field('action', 0, 3, 1)]);
+    const candidates = taskDirectoryCandidates(input);
+    expect(candidates).toEqual([
+      [{ key: 'power', valueType: 'boolean' }, { key: 'level', valueType: 'int' }],
+      [{ key: 'power', valueType: 'boolean' }], [{ key: 'level', valueType: 'int' }],
+    ]);
+    expect(Object.isFrozen(candidates)).toBe(true);
+    expect(Object.isFrozen(candidates[0])).toBe(true);
+    input.fields[0].key = 'changed';
+    expect(candidates[0][0].key).toBe('power');
+  });
+  it('does not invent subsets, ordering, permissions, or a cache for absent or malformed sources', () => {
+    expect(taskDirectoryCandidates()).toEqual([]);
+    expect(taskDirectoryCandidates(manifest([field('power')]))).toEqual([[{ key: 'power', valueType: 'boolean' }]]);
+    for (const fields of [[field('same'), field('same')], [field('bad\0key')], [field('\ud800')], [field('x'.repeat(65))]])
+      expect(taskDirectoryCandidates(manifest(fields))).toEqual([]);
+    const many = Array.from({ length: 64 }, (_, i) => field('key' + i));
+    expect(taskDirectoryCandidates(manifest(many))).toHaveLength(64);
+    expect(taskDirectoryCandidates(manifest([...many, field('overflow')]))).toEqual([]);
+    expect(taskDirectoryCandidates(manifest(Array.from({ length: 257 }, () => field('x'))))).toEqual([]);
+    expect(taskDirectoryCandidates(manifest([field('string-number', '0' as unknown as number)]))).toEqual([]);
   });
 });

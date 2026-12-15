@@ -31,6 +31,7 @@ export enum BleModeCapability {
   DirectBbp2 = 1 << 4,
   NoiseNnPsk0 = 1 << 5,
   AuthorizedPresenceV1 = 1 << 6,
+  UnoWifiAdminV1 = 1 << 7,
 }
 
 export interface BleModeProfile {
@@ -51,9 +52,12 @@ export function decodeBleModeProfile(value: DataView | Uint8Array): BleModeProfi
     capabilities: bytes[3]! | (bytes[4]! << 8),
     modeLocator: bytes.slice(5),
   };
-  const known = 0x7f;
+  const known = 0xff;
   if ((profile.capabilities & ~known) !== 0) throw new Error('BLE_DIRECT_MODE_UNSUPPORTED');
   const locatorIsZero = !profile.modeLocator.some(byte => byte !== 0);
+  if (profile.capabilities === 139 && profile.mode === BleApplicationMode.Provisioning
+    && profile.wireVersion === 1 && !locatorIsZero) return profile;
+  if ((profile.capabilities & BleModeCapability.UnoWifiAdminV1) !== 0) throw new Error('BLE_DIRECT_MODE_UNSUPPORTED');
   if (profile.mode === BleApplicationMode.Provisioning) {
     const noise = profile.capabilities & (
       BleModeCapability.NoiseNn | BleModeCapability.NoiseNnPsk0
@@ -83,6 +87,7 @@ export function decodeBleModeProfile(value: DataView | Uint8Array): BleModeProfi
 }
 
 export function provisioningNoisePattern(profile: BleModeProfile): NoisePattern {
+  if ((profile.capabilities & BleModeCapability.UnoWifiAdminV1) !== 0) throw new Error('BLE_DIRECT_ENROLLMENT_MODE_REQUIRED');
   if (profile.mode !== BleApplicationMode.Provisioning) {
     throw new Error('BLE_DIRECT_PROVISIONING_MODE_REQUIRED');
   }

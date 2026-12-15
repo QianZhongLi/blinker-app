@@ -10,6 +10,11 @@ const FEATURE_STATE_REVISION = 1 << 7;
 const FEATURE_CONTROLLER_CONTROL = 1 << 9;
 const FEATURE_PRESENCE_KEY_CONTROL = 1 << 13;
 export const DIRECT_FEATURE_TELEMETRY = 1 << 11;
+export const DIRECT_FEATURE_ADMIN_TASKS = 1 << 25;
+export const DIRECT_FEATURE_ADMIN_TASK_DEVICE_PROOF = 1 << 27;
+export const DIRECT_FEATURE_ADMIN_TASK_TYPED_GRANT = 1 << 28;
+export const DIRECT_FEATURE_NETWORK_MAINTENANCE = 1 << 29;
+export const DIRECT_ADMIN_TASK_FEATURES = DIRECT_FEATURE_ADMIN_TASKS | DIRECT_FEATURE_ADMIN_TASK_DEVICE_PROOF | DIRECT_FEATURE_ADMIN_TASK_TYPED_GRANT;
 const REQUIRED_FEATURES = FEATURE_MANIFEST | FEATURE_ENDPOINT_IDS | FEATURE_RELIABLE | FEATURE_STATE_REVISION;
 const CONTROLLER_FEATURES = REQUIRED_FEATURES | FEATURE_AUTHENTICATION
   | FEATURE_CONTROLLER_CONTROL | FEATURE_PRESENCE_KEY_CONTROL;
@@ -30,7 +35,7 @@ export interface DeviceDirectHello {
 }
 
 export function encodeDirectAppHelloBody(security: DirectHelloSecurity, maxFrameSize = 512, timeResponder = false,
-  blePacketSize?: number, telemetryRequested = true): Uint8Array {
+  blePacketSize?: number, telemetryRequested = true, typedAdminTasksRequested = false, networkMaintenanceRequested = false): Uint8Array {
   if (!Number.isInteger(maxFrameSize) || maxFrameSize < 10 || maxFrameSize > 0xffff)
     throw new Error('DIRECT_APP_HELLO_LIMIT_INVALID');
   const fields: Array<[number, Uint8Array]> = [
@@ -38,7 +43,9 @@ export function encodeDirectAppHelloBody(security: DirectHelloSecurity, maxFrame
     [1, encodeCanonicalArray([encodeCanonicalUnsigned(2)])],
     [2, encodeCanonicalUnsigned((security === 'controller' ? CONTROLLER_FEATURES : REQUIRED_FEATURES)
       | (telemetryRequested ? DIRECT_FEATURE_TELEMETRY : 0)
-      | (timeResponder && maxFrameSize >= DIRECT_TIME_MAX_FRAME_BYTES ? BBP2_FEATURE_TIME_SYNC : 0))],
+      | (timeResponder && maxFrameSize >= DIRECT_TIME_MAX_FRAME_BYTES ? BBP2_FEATURE_TIME_SYNC : 0)
+      | (security === 'controller' && typedAdminTasksRequested === true && maxFrameSize >= 212 ? DIRECT_ADMIN_TASK_FEATURES : 0)
+      | (security === 'controller' && networkMaintenanceRequested === true && maxFrameSize >= 127 ? DIRECT_FEATURE_NETWORK_MAINTENANCE : 0))],
     [3, encodeCanonicalUnsigned(maxFrameSize)],
     [4, encodeCanonicalUnsigned(maxFrameSize)],
   ];
@@ -52,7 +59,7 @@ export function encodeDirectAppHelloBody(security: DirectHelloSecurity, maxFrame
   return encodeCanonicalMap(fields);
 }
 
-export function decodeDirectDeviceHelloBody(body: Uint8Array, security: DirectHelloSecurity): DeviceDirectHello {
+export function decodeDirectDeviceHelloBody(body: Uint8Array, security: DirectHelloSecurity, typedAdminTasksRequested = false, networkMaintenanceRequested = false): DeviceDirectHello {
   const reader = new CborReader(body);
   const count = reader.readMapSize(10);
   let role: number | undefined;
@@ -83,7 +90,9 @@ export function decodeDirectDeviceHelloBody(body: Uint8Array, security: DirectHe
     else throw new Error('DIRECT_HELLO_FIELD_UNSUPPORTED');
   }
   reader.finish();
-  const knownFeatures = 0x2eff | BBP2_FEATURE_TIME_SYNC;
+  const knownFeatures = 0x2eff | BBP2_FEATURE_TIME_SYNC
+    | (security === 'controller' && networkMaintenanceRequested === true ? DIRECT_FEATURE_NETWORK_MAINTENANCE : 0)
+    | (security === 'controller' && typedAdminTasksRequested === true ? DIRECT_ADMIN_TASK_FEATURES : 0);
   if (role !== 0 || !versions?.includes(2) || features === undefined
     || (features & ~knownFeatures) !== 0 || maxFrameSize === undefined
     || maxFrameSize < 10 || maxReassemblySize === undefined
@@ -96,6 +105,8 @@ export function decodeDirectDeviceHelloBody(body: Uint8Array, security: DirectHe
     throw new Error('DIRECT_DEVICE_HELLO_INVALID');
   }
   if (blePacketSize !== undefined && blePacketSize < 20) throw new Error('DIRECT_DEVICE_HELLO_INVALID');
+  if (typedAdminTasksRequested && (security !== 'controller' || (features & DIRECT_ADMIN_TASK_FEATURES) !== DIRECT_ADMIN_TASK_FEATURES
+    || maxFrameSize < 212 || maxReassemblySize < 212)) throw Error('ADMIN_TASK_TYPED_NEGOTIATION_REQUIRED');
   return { features, maxFrameSize, maxReassemblySize, reliableWindow,
     ...(blePacketSize === undefined ? {} : { blePacketSize }),
     ...(manifestRevision === undefined ? {} : {

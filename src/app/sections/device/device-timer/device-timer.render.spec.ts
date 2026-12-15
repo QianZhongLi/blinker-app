@@ -14,7 +14,7 @@ const record: TaskRecord = { taskId: 7, definitionRevision: 2, consumedUtcMillis
 function timerState() {
   return { ready: true, busy: false, capacity: 6 as number | null, revision: 2, generation: 1,
     records: structuredClone([record]), targets: [{ key: 'power', valueType: 'boolean' }],
-    deviceName: '客厅灯', error: '', notice: '', statusText: '', timingText: '', pending: undefined as any, journal: { held: false } as any,
+    deviceName: '客厅灯', error: '', notice: '', statusText: '', timingText: '', timingDetailLines: [] as string[], pending: undefined as any, journal: { held: false } as any,
     canInitialize: false, canRetry: false, canReviewPending: false,
     get canWrite() { return this.ready && !this.busy && !this.pending; },
     get canCreate() { return this.canWrite && this.capacity !== null && this.targets.length > 0 && this.records.length < this.capacity; },

@@ -45,17 +45,17 @@
           <i class="fa-light fa-cloud-arrow-up"></i>
           立即更新到 {{ latestVersion }}
         </button>
-        } @else if (updateState < 0) {
+        } @else if (canRetry) {
         <button type="button" class="primary-action" (click)="updateDevice()">
           <i class="fa-light fa-rotate-right"></i>
           重新尝试
         </button>
-        } @else if (updateState === 100) {
+        } @else if (statusAvailable && updateState === 100) {
         <button type="button" class="primary-action success-action" (click)="finish()">
           <i class="fa-light fa-check"></i>
           完成
         </button>
-        } @else if (updateState === 0 && !hasNewVersion && deviceEnable) {
+        } @else if (!usingTestData && !isWorking) {
         <button type="button" class="secondary-action" [disabled]="checking" (click)="refreshStatus()">
           <i class="fa-light fa-rotate-right" [class.fa-spin]="checking"></i>
           {{ checking ? '检查中' : '再次检查' }}
@@ -75,7 +75,7 @@
     <section class="surface-card version-card">
       <div class="version-row">
         <span><i class="fa-light fa-microchip"></i>当前版本</span>
-        <strong>{{ updateState === 100 ? latestVersion : currentVersion }}</strong>
+        <strong>{{ statusAvailable && updateState === 100 && device?.data?.newVersion ? latestVersion : currentVersion }}</strong>
       </div>
       <div class="version-row">
         <span><i class="fa-light fa-sparkles"></i>最新版本</span>

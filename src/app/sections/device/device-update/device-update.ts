@@ -28,6 +28,13 @@ interface UpdateStateMeta {
   tone: UpdateTone;
 }
 
+interface UpdateOwner {
+  device: BlinkerDevice;
+  version: unknown;
+  preview: boolean;
+  epoch: number;
+}
+
 @Component({
   selector: 'app-device-update',
   templateUrl: 'device-update.html',
@@ -56,32 +63,49 @@ export class DeviceUpdatePage implements OnInit, OnDestroy {
   device?: BlinkerDevice;
   loaded = false;
   checking = false;
-  usingTestData = false;
   updateState: UpdateState = 0;
   progress = 0;
 
   private subscription?: Subscription;
   private pollTimer?: ReturnType<typeof setInterval>;
   private simulationTimer?: ReturnType<typeof setInterval>;
-  private initializedDeviceId = '';
+  private deviceSubscription?: Subscription;
+  private owner?: UpdateOwner;
+  private destroyed = false;
+  private statusConfirmed = false;
+
+  get usingTestData(): boolean {
+    return this.isCurrent(this.owner) && this.owner.preview;
+  }
+
+  get metadataAvailable(): boolean {
+    return this.isCurrent(this.owner) && (this.owner.preview || Boolean(this.versionText(this.owner.version)));
+  }
+
+  get statusAvailable(): boolean {
+    return this.metadataAvailable && (this.usingTestData || this.statusConfirmed);
+  }
 
   get defaultBackHref(): string {
     return `/device-manager/${this.id}`;
   }
 
   get currentVersion(): string {
-    return String(this.device?.data?.version || '1.4.2');
+    if (!this.metadataAvailable) return '未获取';
+    return this.versionText(this.device?.data?.version) || (this.usingTestData ? '1.4.2' : '未获取');
   }
 
   get latestVersion(): string {
-    return String(this.device?.data?.newVersion || '1.6.0');
+    if (!this.statusAvailable) return '未获取';
+    return this.versionText(this.device?.data?.newVersion) ||
+      (this.usingTestData ? '1.6.0' : '暂无可用版本');
   }
 
   get releaseDescription(): string {
-    return String(
-      this.device?.data?.newVersionDescription ||
-        '优化设备连接稳定性，降低待机功耗，并修复少量已知问题。',
-    );
+    if (!this.statusAvailable) return '暂未获取更新说明。';
+    const description = this.device?.data?.newVersionDescription;
+    return typeof description === 'string' && description.trim() ? description :
+      this.usingTestData ? '优化设备连接稳定性，降低待机功耗，并修复少量已知问题。' : '暂无更新说明。';
   }
 
   get deviceEnable(): boolean {
@@ -89,24 +113,42 @@ export class DeviceUpdatePage implements OnInit, OnDestroy {
   }
 
   get hasNewVersion(): boolean {
+    if (!this.statusAvailable) return false;
     if (this.updateState === 100) return false;
+    if (!this.usingTestData && !this.versionText(this.device?.data?.newVersion)) return false;
     const value = this.device?.data?.hasNewVersion;
     return typeof value === 'boolean' ? value : this.usingTestData;
   }
 
   get isWorking(): boolean {
-    return this.updateState === 1 || this.updateState === 99;
+    return this.statusAvailable && (this.updateState === 1 || this.updateState === 99);
   }
 
   get canUpdate(): boolean {
     return (
       this.updateState === 0 &&
+      !this.checking &&
       this.hasNewVersion &&
       (this.deviceEnable || this.usingTestData)
     );
   }
 
+  get canRetry(): boolean {
+    return this.statusAvailable && !this.checking && this.updateState < 0 &&
+      (this.usingTestData || (this.deviceEnable && Boolean(this.versionText(this.device?.data?.newVersion))));
+  }
+
   get stateMeta(): UpdateStateMeta {
+    if (!this.metadataAvailable) {
+      return { title: this.device ? '固件版本未获取' : '设备已不可用',
+        description: '尚未取得当前设备的有效固件版本，暂不能更新。',
+        icon: 'fa-circle-info', tone: 'offline' };
+    }
+    if (!this.statusAvailable) {
+      return { title: this.checking ? '正在检查更新' : '更新状态未确认',
+        description: '尚未取得有效的更新信息，请稍后重新检查。',
+        icon: 'fa-circle-info', tone: 'offline' };
+    }
     if (!this.deviceEnable && !this.usingTestData && this.updateState === 0) {
       return {
         title: '设备当前离线',
@@ -135,7 +177,8 @@ export class DeviceUpdatePage implements OnInit, OnDestroy {
     if (this.updateState === 100) {
       return {
         title: '固件更新完成',
-        description: `设备已升级到 ${this.latestVersion}，现在可以正常使用。`,
+        description: this.versionText(this.device?.data?.newVersion) || this.usingTestData
+          ? `设备已升级到 ${this.latestVersion}，现在可以正常使用。` : '设备已完成固件更新。',
         icon: 'fa-circle-check',
         tone: 'success',
       };
@@ -183,34 +226,60 @@ export class DeviceUpdatePage implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.id = this.activatedRoute.snapshot.paramMap.get('id') || '';
     this.bindDevice();
-    this.subscription = this.dataService.userDataLoader.subscribe((loaded) => {
-      if (loaded) this.bindDevice();
-    });
+    this.subscription = new Subscription();
+    this.subscription.add(this.dataService.userDataLoader.subscribe(() => this.bindDevice()));
+    this.subscription.add(this.dataService.deviceDataLoader.subscribe(() => this.bindDevice()));
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
+    this.owner = undefined;
     this.subscription?.unsubscribe();
+    this.deviceSubscription?.unsubscribe();
     this.stopTimers();
   }
 
   async refreshStatus(): Promise<void> {
-    if (!this.device || this.checking || this.usingTestData) return;
+    this.bindDevice();
+    const owner = this.owner;
+    if (!this.isCurrent(owner) || this.checking || owner.preview) return;
 
     this.checking = true;
+    this.statusConfirmed = false;
     try {
-      this.deviceService.queryDevice(this.device);
-      const [state] = await Promise.all([
-        this.deviceService.checkDeviceUpdate(this.device),
-        this.deviceService.checkDeviceNewVersion(this.device),
+      this.deviceService.queryDevice(owner.device);
+      if (!this.isCurrent(owner) || !this.metadataAvailable) return;
+      // This legacy method mutates its argument before resolving. Isolate those
+      // writes until the original device/version owner has been checked again.
+      const versionDevice = { ...owner.device, data: { ...owner.device.data } };
+      delete versionDevice.data.newVersion;
+      delete versionDevice.data.newVersionDescription;
+      delete versionDevice.data.hasNewVersion;
+      const [state, newer] = await Promise.all([
+        this.deviceService.checkDeviceUpdate(owner.device),
+        this.deviceService.checkDeviceNewVersion(versionDevice),
       ]);
-      if (typeof state === 'number') this.applyState(state);
+      if (!this.isCurrent(owner)) return;
+      // The legacy service uses false for both failure and "not newer". Require
+      // its acknowledged metadata as well as a valid status; undefined is not current.
+      const latest = versionDevice.data.newVersion;
+      if (!this.isUpdateState(state) || !(this.versionText(latest) || latest === null)) return;
+      owner.device.data.newVersion = latest;
+      owner.device.data.newVersionDescription = versionDevice.data.newVersionDescription;
+      owner.device.data.hasNewVersion = typeof newer === 'boolean' ? newer : versionDevice.data.hasNewVersion;
+      this.statusConfirmed = true;
+      this.applyState(state);
+    } catch {
+      // Click, lifecycle and timer callers must not leak a rejected promise.
     } finally {
-      this.checking = false;
+      if (this.isCurrent(owner)) this.checking = false;
+      else this.bindDevice();
     }
   }
 
   updateDevice(): void {
-    if (!this.device || (!this.canUpdate && this.updateState >= 0)) return;
+    this.bindDevice();
+    if (!this.device || (!this.canUpdate && !this.canRetry)) return;
 
     if (this.usingTestData) {
       this.startSimulation();
@@ -223,6 +292,7 @@ export class DeviceUpdatePage implements OnInit, OnDestroy {
   }
 
   setDebugState(state: UpdateState): void {
+    this.bindDevice();
     if (!this.usingTestData) return;
     this.stopTimers();
     if (this.device) this.device.data.hasNewVersion = state !== 100;
@@ -235,67 +305,86 @@ export class DeviceUpdatePage implements OnInit, OnDestroy {
   }
 
   private bindDevice(): void {
+    if (this.destroyed || this.isCurrent(this.owner)) return;
+    this.stopTimers();
+    this.deviceSubscription?.unsubscribe();
     this.device = this.dataService.device?.dict?.[this.id];
     this.loaded = Boolean(this.device);
+    this.owner = undefined;
+    this.checking = false;
+    this.statusConfirmed = false;
+    this.updateState = 0;
+    this.progress = 0;
     if (!this.device) return;
 
     this.device.data ||= {};
-    this.usingTestData = Boolean(this.device.config?.isPreview || !this.device.data.version);
-
-    const storedState = Number(this.device.data?.upgradeData?.step);
-    if (this.initializedDeviceId !== this.id) {
-      this.updateState = this.isUpdateState(storedState) ? storedState : 0;
-      this.progress = this.updateState === 100 ? 100 : 0;
-      this.initializedDeviceId = this.id;
-      if (!this.usingTestData) void this.refreshStatus();
+    this.owner = { device: this.device, version: this.device.data.version,
+      preview: this.device.config?.isPreview === true, epoch: this.dataService.sessionEpoch };
+    this.deviceSubscription = this.device.subject?.subscribe(() => this.bindDevice());
+    const storedState = Number(this.device.data.upgradeData?.step);
+    if (this.usingTestData && this.isUpdateState(storedState)) {
+      this.updateState = storedState;
+      this.progress = storedState === 100 ? 100 : 0;
     }
+    if (!this.usingTestData && this.metadataAvailable) void this.refreshStatus();
   }
 
   private startSimulation(): void {
+    const owner = this.owner;
+    if (!this.isCurrent(owner) || !owner.preview) return;
     this.stopTimers();
     this.progress = 5;
     this.applyState(1);
-    this.simulationTimer = setInterval(() => {
+    const timer = this.simulationTimer = setInterval(() => {
+      if (this.simulationTimer !== timer) return;
+      if (!this.isCurrent(owner)) { this.bindDevice(); return; }
       this.progress = Math.min(100, this.progress + 5);
       if (this.progress >= 60 && this.progress < 100) this.applyState(99);
       if (this.progress >= 100) {
+        owner.device.data.version = this.latestVersion;
+        owner.version = owner.device.data.version;
         this.applyState(100);
-        if (this.device) {
-          this.device.data.version = this.latestVersion;
-          this.device.data.hasNewVersion = false;
-        }
-        if (this.simulationTimer) clearInterval(this.simulationTimer);
+        clearInterval(timer);
         this.simulationTimer = undefined;
       }
     }, 350);
   }
 
   private startPolling(): void {
-    if (!this.device) return;
+    const owner = this.owner;
+    if (!this.isCurrent(owner)) return;
     if (this.pollTimer) clearInterval(this.pollTimer);
 
     let attempts = 0;
-    this.pollTimer = setInterval(async () => {
-      if (!this.device) return;
-      const state = await this.deviceService.checkDeviceUpdate(this.device);
+    let pending = false;
+    const timer = this.pollTimer = setInterval(async () => {
+      if (this.pollTimer !== timer || pending) return;
+      if (!this.isCurrent(owner)) { this.bindDevice(); return; }
+      pending = true;
+      let state: unknown;
+      try { state = await this.deviceService.checkDeviceUpdate(owner.device); }
+      catch { state = undefined; }
+      finally { pending = false; }
+      if (this.pollTimer !== timer) return;
+      if (!this.isCurrent(owner)) { this.bindDevice(); return; }
       attempts += 1;
-      if (typeof state === 'number' && this.isUpdateState(state)) {
+      this.statusConfirmed = this.isUpdateState(state);
+      if (this.isUpdateState(state)) {
         this.applyState(state);
         if (state === 100 || state < 0) {
-          if (this.pollTimer) clearInterval(this.pollTimer);
+          clearInterval(timer);
           this.pollTimer = undefined;
         }
       } else if (attempts >= 12) {
-        if (this.pollTimer) clearInterval(this.pollTimer);
+        clearInterval(timer);
         this.pollTimer = undefined;
-        this.applyState(-1);
-        void this.noticeService.showToast('更新状态查询超时，请稍后重试');
+        void this.noticeService.showToast('更新状态查询超时，请稍后重试').catch(() => {});
       }
     }, 9000);
   }
 
   private applyState(state: number): void {
-    if (!this.isUpdateState(state)) return;
+    if (!this.metadataAvailable || !this.isUpdateState(state)) return;
     this.updateState = state;
     if (this.device) {
       this.device.data.upgradeData ||= {};
@@ -304,8 +393,20 @@ export class DeviceUpdatePage implements OnInit, OnDestroy {
     }
   }
 
-  private isUpdateState(state: number): state is UpdateState {
-    return [-2, -1, 0, 1, 99, 100].includes(state);
+  private isUpdateState(state: unknown): state is UpdateState {
+    return typeof state === 'number' && [-2, -1, 0, 1, 99, 100].includes(state);
+  }
+
+  private versionText(value: unknown): string {
+    return typeof value === 'string' && value.trim() !== '0.0.0' ? value.trim() : '';
+  }
+
+  private isCurrent(owner: UpdateOwner | undefined): owner is UpdateOwner {
+    return !!owner && !this.destroyed && this.owner === owner && this.device === owner.device &&
+      this.dataService.device?.dict?.[this.id] === owner.device &&
+      owner.device.data?.version === owner.version &&
+      (owner.device.config?.isPreview === true) === owner.preview &&
+      this.dataService.sessionEpoch === owner.epoch;
   }
 
   private stopTimers(): void {

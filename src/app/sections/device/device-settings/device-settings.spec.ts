@@ -3,12 +3,17 @@ import { BehaviorSubject } from 'rxjs';
 import { DeviceSettingsPage } from './device-settings';
 import { GatewayHttpError } from '../../../core/model/response.model';
 import { CapacitorWiFiProvAllocationStore } from '../../../core/device-v2/provisioning/wifiprov-allocation-store';
+import { DeviceTaskClient } from '../../../core/device-v2/tasks/client';
+import { TypedBleTaskApi } from '../../../core/device-v2/tasks/typed-ble-task-api';
+import { readTaskCarrierProfile } from '../../../core/device-v2/tasks/task-carrier-context';
+import { API } from '../../../configs/api.config';
+import { TimerService } from '../device-timer/timer.service';
 
 describe('DeviceSettingsPage V2 access flow', () => {
   const logicalDeviceId = 'device_11111111-1111-4111-8111-111111111111';
   const deviceKey = 'A'.repeat(43);
 
-  function harness(confirmRole = 'confirm') {
+  function harness(confirmRole = 'confirm', taskClient?: DeviceTaskClient) {
     const device: any = {
       logicalDeviceId,
       credentialVersion: 1,
@@ -71,10 +76,90 @@ describe('DeviceSettingsPage V2 access flow', () => {
       notice as any,
       cd as any,
       { load: () => ({ fields: [{ key: 'power', kind: 0, type: 0, id: 1, access: 7 }] }) } as any,
+      undefined, undefined, taskClient,
     );
     page.ngOnInit();
     return { page, device, data, management, users, alerts, nav, notice, route };
   }
+
+  function typedTimerEntryFixture(bindingPatch: Record<string, unknown> = {}, enabled = true) {
+    let current: ReturnType<typeof harness>['data'] | undefined;
+    const account = () => ({ authority: API.BASE_URL, accountId: current?.auth.uuid ?? 'owner', sessionEpoch: current?.sessionEpoch ?? 1 });
+    const profile = readTaskCarrierProfile(enabled ? { value: { contract: 'admin-ble-tasks/3', sealed: true,
+      bindings: [{ authority: API.BASE_URL, accountId: 'owner', deviceId: logicalDeviceId, authorityOperation: 1, ...bindingPatch }] } } : undefined);
+    const capture = vi.fn(() => undefined), cloud = vi.fn(), issuer = vi.fn();
+    // Actual carrier selection, task client and TimerService. No authenticated
+    // BLE connection is supplied: reaching its required-connection error proves
+    // entry admission only, never task authority or device support.
+    const api = new TypedBleTaskApi({ execute: cloud }, { request: issuer }, {
+      captureAdminTaskPrivateContext: capture, captureAdminTaskPrivateLease: vi.fn(), prepareAdminTaskConnection: vi.fn(),
+    }, profile, account);
+    const client = new DeviceTaskClient(api, { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() }, account);
+    const f = harness('confirm', client); current = f.data; f.device.deviceType = 'ble';
+    const timer = new TimerService(client, { ...f.data, device: { dict: { [logicalDeviceId]: f.device } } } as any,
+      { load: () => undefined } as any, null);
+    return { ...f, timer, capture, cloud, issuer };
+  }
+
+  it('row13 scoped BLE entry reaches the existing normal Timer query without granting a connection', async () => {
+    const f = typedTimerEntryFixture();
+    try {
+      await f.timer.open(logicalDeviceId);
+      expect(f.capture).toHaveBeenCalledExactlyOnceWith(logicalDeviceId);
+      expect(f.timer.ready).toBe(false); expect(f.timer.error).not.toBe('');
+      const entry = f.page.deviceMenuItems.find(item => item.id === 'timer')!;
+      expect(entry.disabled).toBe(false); expect(entry.showChevron).toBe(true);
+      expect(entry.description).toContain('蓝牙'); expect(entry.description).toContain('手机需联网');
+      f.page.selectMenuItem(entry);
+      expect(f.nav.navigateForward).toHaveBeenCalledExactlyOnceWith(`/device-manager/${logicalDeviceId}/timer`);
+      expect(f.cloud).not.toHaveBeenCalled(); expect(f.issuer).not.toHaveBeenCalled();
+    } finally { f.timer.ngOnDestroy(); f.page.ngOnDestroy(); }
+  });
+
+  it.each([
+    ['default-off', {}, false], ['other account', { accountId: 'other' }, true],
+    ['other authority', { authority: 'https://other.invalid' }, true], ['other target', { deviceId: 'device_other' }, true],
+  ])('row13 scoped BLE entry rejects %s in settings and Timer', async (_name, patch, enabled) => {
+    const f = typedTimerEntryFixture(patch as Record<string, unknown>, enabled as boolean);
+    try {
+      const entry = f.page.deviceMenuItems.find(item => item.id === 'timer')!;
+      expect(entry.disabled).toBe(true); expect(entry.route).toBeUndefined();
+      f.page.selectMenuItem({ ...entry, disabled: false, route: `/device-manager/${logicalDeviceId}/timer` });
+      await f.timer.open(logicalDeviceId);
+      expect(f.nav.navigateForward).not.toHaveBeenCalled(); expect(f.capture).not.toHaveBeenCalled();
+      expect(f.cloud).not.toHaveBeenCalled(); expect(f.issuer).not.toHaveBeenCalled();
+    } finally { f.timer.ngOnDestroy(); f.page.ngOnDestroy(); }
+  });
+
+  it.each([
+    ['preview', { config: { isPreview: true } }], ['shared', { config: { isShared: true } }],
+    ['disabled', { config: { disabled: true } }], ['legacy', { config: { mode: 'legacy' } }],
+    ['gateway', { deviceType: 'edge-hub' }], ['routed child', { gatewayRouted: true }],
+  ])('row13 scoped BLE entry retains %s restrictions despite the exact profile', async (_name, patch: any) => {
+    const f = typedTimerEntryFixture();
+    try {
+      Object.assign(f.device, { ...patch, config: { ...f.device.config, ...patch.config } });
+      const entry = f.page.deviceMenuItems.find(item => item.id === 'timer')!;
+      expect(entry.disabled).toBe(true);
+      f.page.selectMenuItem({ ...entry, disabled: false, route: `/device-manager/${logicalDeviceId}/timer` });
+      await f.timer.open(logicalDeviceId);
+      expect(f.nav.navigateForward).not.toHaveBeenCalled(); expect(f.capture).not.toHaveBeenCalled();
+      expect(f.cloud).not.toHaveBeenCalled(); expect(f.issuer).not.toHaveBeenCalled();
+    } finally { f.timer.ngOnDestroy(); f.page.ngOnDestroy(); }
+  });
+
+  it('row13 scoped BLE entry rechecks a previously enabled item after account replacement', async () => {
+    const f = typedTimerEntryFixture();
+    try {
+      const entry = f.page.deviceMenuItems.find(item => item.id === 'timer')!;
+      expect(entry.disabled).toBe(false);
+      f.data.auth.uuid = 'other'; f.data.sessionEpoch++;
+      expect(f.page.deviceMenuItems.find(item => item.id === 'timer')!.disabled).toBe(true);
+      f.page.selectMenuItem(entry); await f.timer.open(logicalDeviceId);
+      expect(f.nav.navigateForward).not.toHaveBeenCalled(); expect(f.capture).not.toHaveBeenCalled();
+      expect(f.cloud).not.toHaveBeenCalled(); expect(f.issuer).not.toHaveBeenCalled();
+    } finally { f.timer.ngOnDestroy(); f.page.ngOnDestroy(); }
+  });
 
   it('keeps one task entry for ordinary WiFi candidates without promising firmware support or a fixed capacity', () => {
     const f = harness(); f.device.deviceType = 'wifi';

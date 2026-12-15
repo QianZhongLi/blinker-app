@@ -54,6 +54,8 @@ export class ShareManagerPage implements OnInit, OnDestroy {
 
   tab: 'sharing' | 'received' = 'sharing';
   busyDeviceId = '';
+  private leaveOwner?: { epoch: number };
+  private destroyed = false;
   loadError = '';
   private loadGeneration = 0;
   pendingInvitations: DeviceV2PendingInvitation[] = [];
@@ -102,6 +104,10 @@ export class ShareManagerPage implements OnInit, OnDestroy {
     if (!this.authenticated) this.tab = 'received';
 
     this.authSubscription = this.dataService.authDataChanged.subscribe(() => {
+      if (this.leaveOwner && this.leaveOwner.epoch !== this.dataService.sessionEpoch) {
+        this.leaveOwner = undefined;
+        this.busyDeviceId = '';
+      }
       this.clearInbox();
       this.loadGeneration++;
 
@@ -117,6 +123,9 @@ export class ShareManagerPage implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
+    this.leaveOwner = undefined;
+    this.busyDeviceId = '';
     this.loadGeneration++;
     this.clearInbox();
     this.deviceSubscription?.unsubscribe();
@@ -234,24 +243,37 @@ export class ShareManagerPage implements OnInit, OnDestroy {
   }
 
   async leaveShare(logicalDeviceId: string): Promise<void> {
-    if (this.busyDeviceId) return;
+    if (this.destroyed || !this.authenticated || this.busyDeviceId) return;
 
+    const owner = this.leaveOwner = { epoch: this.dataService.sessionEpoch };
+    const isCurrent = () => !this.destroyed && this.leaveOwner === owner &&
+      owner.epoch === this.dataService.sessionEpoch && this.authenticated;
     this.busyDeviceId = logicalDeviceId;
 
     try {
       const result = await this.sharing.leaveShare(logicalDeviceId);
+      if (!isCurrent()) return;
 
       await this.userService.getAllInfo();
+      if (!isCurrent()) return;
 
       await this.notices.showToast(result.realtimeRefreshPending
         ? '已退出分享，通信权限同步中' : '已退出分享');
+      if (!isCurrent()) return;
     } catch (error) {
+      if (!isCurrent()) return;
       console.error('Failed to leave Device V2 share', error);
-      await this.notices.showToast('退出设备共享失败，请稍后重试');
+      await this.notices.showToast('退出设备共享失败，请稍后重试').catch(toastError => {
+        if (isCurrent()) throw toastError;
+      });
+      if (!isCurrent()) return;
     } finally {
-      this.busyDeviceId = '';
-
-      this.cd.markForCheck();
+      const current = isCurrent();
+      if (this.leaveOwner === owner) {
+        this.leaveOwner = undefined;
+        this.busyDeviceId = '';
+        if (current) this.cd.markForCheck();
+      }
     }
   }
 

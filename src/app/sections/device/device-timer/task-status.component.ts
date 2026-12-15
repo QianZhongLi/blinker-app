@@ -14,9 +14,10 @@ import { taskOperationText } from './device-timer.models';
     @if (timer.error) { <p role="alert">{{ timer.error }}</p> }
     @if (error) { <p role="alert">{{ error }}</p> }
     @if (timer.notice) { <p role="status">{{ timer.notice }}</p> }
-    @if (timer.timingText) {
+    @if (timer.timingText || timer.timingDetailLines.length) {
       <details class="task-timing-details"><summary>客户端操作耗时</summary>
         <p>{{ timer.timingText }}</p>
+        @for (line of timer.timingDetailLines; track $index) { <p class="task-timing-line">{{ line }}</p> }
         <p>提交准备包含本地请求记录和发送节拍；确认段包含响应校验和请求记录整理。HTTP开始不是设备收到指令的时刻，确认也不代表到期动作已执行。</p>
       </details>
     }

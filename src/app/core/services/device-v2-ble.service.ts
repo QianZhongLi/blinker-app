@@ -1,8 +1,26 @@
 import { HttpClient } from '@angular/common/http';
+import { matchAuthorizedBlePresenceRegistrations } from '../device-v2/ble-direct/registration-presence-match';
+import { BleDirectCrypto } from '../device-v2/ble-direct/crypto';
+import { NETWORK_MAINTENANCE_ENABLED } from '../device-v2/ble-direct/network-maintenance-profile';
+import { exchangeNetworkMaintenance, MaintenanceResult, MaintenanceWindow, ProvisioningMode, maintenanceServiceName } from '../device-v2/ble-direct/network-maintenance';
+import { HttpAccessRegistrationApi } from '../device-v2/ble-direct/access-registration-api';
+import { SecureAccessRegistrationCheckpoints, AccessRegistrationCheckpoint } from '../device-v2/ble-direct/access-registration-checkpoints';
+import { AccessRegistrationCoordinator, AccessRegistrationOutcome } from '../device-v2/ble-direct/access-registration-coordinator';
+import { AccessRegistrationIntent, AccessRegistrationRootContext, accessRegistrationRootTuple } from '../device-v2/ble-direct/access-registration-contract';
+import { HttpRegistrationPresenceApi } from '../device-v2/ble-direct/registration-presence-api';
+import { RegistrationPresenceBinding } from '../device-v2/ble-direct/registration-presence-contract';
+import { base64UrlEncode } from '../device-v2/ble-direct/wire';
 import { isGatewayRoutedDevice } from '../device-v2/device-routing';
-import { Injectable } from '@angular/core';
+import { Inject, Injectable, InjectionToken, Optional, inject } from '@angular/core';
 import { BleClient } from '@capacitor-community/bluetooth-le';
-import { BehaviorSubject, Observable } from 'rxjs';
+import { BehaviorSubject, Observable, Subject, Subscription } from 'rxjs';
+import { bleControllerCredentialChanges } from '../device-v2/ble-direct/credential-store';
+import { invalidateKnownCredentialRoot } from '../device-v2/ble-direct/credential-root-lifecycle';
+import type { AdminTaskPrivateLease, AdminTaskNonceReservation, AdminTaskDeadline } from '../device-v2/ble-direct/admin-task-private-holder';
+import {TASK_BLE_CARRIER_PROFILE,TaskCarrierProfile,taskCarrierBinding} from '../device-v2/tasks/task-carrier-context';
+
+export function admittedTypedBleTasksFactory(){const p=inject(TASK_BLE_CARRIER_PROFILE);return p.sealed===true&&p.bindings.length>0;}
+export const ADMITTED_ADMIN_BLE_TYPED_TASKS = new InjectionToken<boolean>('admitted typed BLE task channel', {providedIn:'root',factory:admittedTypedBleTasksFactory});
 
 import { API } from '../../configs/api.config';
 import {
@@ -77,6 +95,7 @@ interface ActiveBleSession {
 }
 
 export type DeviceV2BleConnectionState = DeviceV2AccountState | 'nearby' | 'scanning';
+export interface DeviceV2AccessRegistrationSource { logicalDeviceId: string; displayName: string; }
 
 export function unambiguousBlePresenceCandidate(
   logicalDeviceIds: readonly string[],
@@ -86,6 +105,7 @@ export function unambiguousBlePresenceCandidate(
 }
 
 export interface AuthorizedBlePresenceCandidate {
+  registrationBinding?: { rootBindingId: string; bindingRevision: number; materialOwnerLogicalDeviceId: string };
   logicalDeviceId: string;
   deviceInstanceId: Uint8Array;
   accessEpoch: number;
@@ -155,6 +175,7 @@ function newPresenceOperationId(): string {
 
 @Injectable({ providedIn: 'root' })
 export class DeviceV2BleService implements EdgeGatewayChildControl {
+  private readonly taskClients = new WeakMap<BleDirectSession, BleDirectClient>();
   private readonly api: HttpBleEnrollmentApi;
   private readonly presenceApi: HttpBlePresenceKeyApi;
   private readonly snapshots = new Map<string, DeviceV2TargetSnapshot>();
@@ -172,6 +193,8 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
   private readonly accountSessions = new Set<BleDirectSession>();
   private active?: ActiveBleSession;
   private closing?: Promise<void>;
+  private taskPreparing = false;
+  private taskRenewalUnknown = false;
   private opening?: {
     context: DeviceV2AccountContext;
     logicalDeviceId: string;
@@ -191,14 +214,35 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
   private adapterNotificationsActive = false;
   private accountSessionEpoch: number;
   private appActive = true;
+  private readonly registrationSubscriptions = new Subscription();
+  private readonly credentialChanges = new Subject<string>();
+  private readonly accessRegistrationApi: HttpAccessRegistrationApi;
+  private readonly registrationPresenceApi: HttpRegistrationPresenceApi;
+  private accessRegistration?: { abort: AbortController; context: DeviceV2AccountContext };
+  private accessRegistrationEpoch = 0;
+  private accessRegistrationTargets = new WeakMap<BleDirectTarget, { context: DeviceV2AccountContext; epoch: number; signal: AbortSignal }>();
+  private readonly registrationPresenceReads = new Map<string, { abort: AbortController; promise: Promise<RegistrationPresenceBinding>; waiters: number }>();
 
   constructor(
     http: HttpClient,
     private readonly manifestCache: DeviceV2ManifestCache,
     private readonly data: DataService,
     appVisibility: AppVisibilityService,
+    @Optional() @Inject(ADMITTED_ADMIN_BLE_TYPED_TASKS) private readonly admittedTypedTasks: boolean = false,
+    @Optional() @Inject(TASK_BLE_CARRIER_PROFILE) private readonly taskCarrierProfile:TaskCarrierProfile={contract:'admin-ble-tasks/3',sealed:false,bindings:[]},
+    @Optional() @Inject(NETWORK_MAINTENANCE_ENABLED) private readonly maintenanceEnabled = false,
   ) {
     this.api = new HttpBleEnrollmentApi(http);
+    this.accessRegistrationApi = new HttpAccessRegistrationApi(http);
+    this.registrationPresenceApi = new HttpRegistrationPresenceApi(http);
+    this.registrationSubscriptions.add(bleControllerCredentialChanges.subscribe(change => {
+      let context: DeviceV2AccountContext;
+      try { context = this.accountContext(); } catch { return; }
+      if (change.authority !== context.authority || change.accountId !== context.accountId) return;
+      this.clearNearby([change.logicalDeviceId]);
+      this.credentialChanges.next(change.logicalDeviceId);
+      if (change.reason === 'root_invalidated') this.retireInvalidatedConnection(change.logicalDeviceId, context);
+    }));
     this.presenceApi = new HttpBlePresenceKeyApi(http);
     this.accountSessionEpoch = data.sessionEpoch;
     data.authDataChanged.subscribe(() => {
@@ -230,8 +274,359 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
     });
   }
 
+  async accessRegistrationSources(): Promise<DeviceV2AccessRegistrationSource[]> {
+    const context = this.accountContext(), result: DeviceV2AccessRegistrationSource[] = [];
+    for (const id of [...new Set<string>(this.data.device?.list ?? [])]) {
+      const device = this.data.getDevice(id);
+      if (!device?.cloudEnabled || device.gatewayRouted || device.config?.isShared || device.config?.disabled) continue;
+      const credential = await this.credentialStore(context).load(id);
+      if (!credential) continue;
+      try {
+        this.assertAccount(context);
+        if (this.isAccessRegistrationSource(credential)) result.push({ logicalDeviceId: id,
+          displayName: device.name || device.config?.customName || device.deviceName || id });
+      } finally { clearBleControllerCredentialSecrets(credential); }
+    }
+    this.assertAccount(context); return result;
+  }
+
+  accessRegistrationCheckpoints(): Promise<AccessRegistrationCheckpoint[]> {
+    const context = this.accountContext();
+    return this.accountResult(context, this.registrationCheckpoints(context).list());
+  }
+
+  discoverAccessRegistrationTargets(signal: AbortSignal): Promise<BleDirectTarget[]> {
+    return this.registrationOperation(signal, true, async (context, check, currentSignal) => {
+      const targets = await discoverBlinkerDevices(BleApplicationMode.Direct, 2_500, currentSignal); check();
+      for (const target of targets) this.accessRegistrationTargets.set(target,
+        { context, epoch: this.accessRegistrationEpoch, signal });
+      return targets;
+    });
+  }
+
+beginAccessRegistration(sourceLogicalDeviceId: string, name: string, signal: AbortSignal,
+    selectedTarget?: BleDirectTarget): Promise<AccessRegistrationOutcome> {
+    return this.registrationOperation(signal, true, async (context, check, currentSignal) => {
+      if (selectedTarget) this.assertRegistrationTarget(selectedTarget, context);
+      const pending = await this.registrationCheckpoints(context).list(); check();
+      if (pending.some(value => value.request.sourceLogicalDeviceId === sourceLogicalDeviceId
+        && !['closed', 'committed', 'rejected'].includes(value.phase))) throw Error('ACCESS_REGISTRATION_RECOVERY_REQUIRED');
+      const credential = await this.requireAccessRegistrationSource(sourceLogicalDeviceId, context);
+      try {
+        check();
+        const target = selectedTarget ?? await this.registrationTarget(sourceLogicalDeviceId, credential, currentSignal, check);
+        check();
+        if (selectedTarget) {
+          await this.confirmInitialSourcePresence(credential, selectedTarget, context, check, currentSignal); check();
+        }
+        const crypto = new BleDirectCrypto(), fingerprint = await crypto.adminFingerprint(
+          credential.controllerId, credential.controllerSecret);
+        let expectedRoot: AccessRegistrationRootContext;
+        try { check(); expectedRoot = { deviceInstanceId: base64UrlEncode(credential.deviceInstanceId),
+          accessEpoch: credential.accessEpoch, controllerId: base64UrlEncode(credential.controllerId), credentialVersion: 1,
+          adminFingerprint: base64UrlEncode(fingerprint), cloudCredentialVersion: credential.cloudContext!.credentialVersion }; }
+        finally { fingerprint.fill(0); }
+        return await this.registrationCoordinator(context, check, currentSignal).begin({
+          requestId: base64UrlEncode(crypto.random(16)), sourceLogicalDeviceId, targetProduct: 'ble_direct', name, expectedRoot,
+        }, target, currentSignal);
+      } finally { clearBleControllerCredentialSecrets(credential); }
+    });
+  }
+
+private async confirmInitialSourcePresence(credential: BleControllerCredential, target: BleDirectTarget,
+    context: DeviceV2AccountContext, assertCurrent: () => void, signal: AbortSignal): Promise<void> {
+    const check = () => { signal.throwIfAborted(); this.assertAccount(context); assertCurrent();
+      if (!this.appActive) throw Error('BLE_DIRECT_APP_INACTIVE'); };
+    check();
+    if (credential.rootCredentialRef || target.profile.wireVersion !== 2) return;
+    if (credential.source !== 'wifiprov' || credential.state !== 'active' || credential.keyRotation
+      || !credential.cloudContext || credential.presenceWriteCandidate || credential.presenceBinding)
+      throw Error('ACCESS_REGISTRATION_ROOT_OPERATION_PENDING');
+    let bundle: Awaited<ReturnType<HttpBlePresenceKeyApi['reveal']>>;
+    try { bundle = await this.presenceApi.reveal(credential.logicalDeviceId); }
+    catch (error) {
+      check();
+      if (error instanceof GatewayHttpError && error.httpStatus === 404 && error.code === 'DEVICE_V2_PRESENCE_NOT_FOUND') return;
+      throw error;
+    }
+    try {
+      check();
+      if (bundle.logicalDeviceId !== credential.logicalDeviceId || bundle.current.accessEpoch !== credential.accessEpoch)
+        throw Error('ACCESS_REGISTRATION_ROOT_OPERATION_PENDING');
+      if (bundle.current.deviceConfirmed) return;
+      const local = credential.presenceKeys;
+      if (bundle.current.version !== 1 || bundle.previous !== null || local?.length !== 1
+        || local[0].state !== 'current' || local[0].version !== 1 || local[0].accessEpoch !== credential.accessEpoch
+        || !sameBytes(local[0].key, bundle.current.key)) throw Error('ACCESS_REGISTRATION_ROOT_OPERATION_PENDING');
+      check();
+      const link = this.trackLink(new CapacitorBleDirectRecordLink({ signal, assertAcquire: check, assertActive: check }));
+      let session: BleDirectSession | undefined;
+      try {
+        session = await this.client(link, context).connect(credential.logicalDeviceId, target);
+        this.trackSession(session, link); check();
+        if (session.logicalDeviceId !== credential.logicalDeviceId || session.state !== 'ready')
+          throw Error('ACCESS_REGISTRATION_ROOT_OPERATION_PENDING');
+        await this.installPresenceBundle(bundle, context, this.accountPresenceApi(context, check), false, { session, check }); check();
+        const confirmed = await this.presenceApi.reveal(credential.logicalDeviceId);
+        try {
+          check();
+          if (confirmed.logicalDeviceId !== credential.logicalDeviceId || !confirmed.current.deviceConfirmed
+            || confirmed.current.accessEpoch !== credential.accessEpoch || confirmed.current.version !== 1 || confirmed.previous !== null
+            || !sameBytes(confirmed.current.key, bundle.current.key) || !sameBytes(confirmed.current.keyDigest, bundle.current.keyDigest))
+            throw Error('ACCESS_REGISTRATION_ROOT_OPERATION_PENDING');
+        } finally { clearBlePresenceKeyBundleSecrets(confirmed); }
+      } finally {
+        // A failed close is not permission to start the second nonce-bound
+        // registration connection. Propagate it instead of using a ready hint.
+        if (session) await session.close(); else await link.disconnect();
+        this.accountLinks.delete(link);
+      }
+      check();
+    } finally { clearBlePresenceKeyBundleSecrets(bundle); }
+  }
+
+continueAccessRegistration(requestId: string, signal: AbortSignal,
+    selectedTarget?: BleDirectTarget): Promise<AccessRegistrationOutcome> {
+    return this.registrationOperation(signal, true, async (context, check, currentSignal) => {
+      const checkpoint = await this.registrationCheckpoints(context).load(requestId); check();
+      if (!checkpoint?.intent || checkpoint.phase !== 'prepared' || checkpoint.intent.state !== 'prepared')
+        throw Error('ACCESS_REGISTRATION_RECOVERY_REQUIRED');
+      if (selectedTarget) this.assertRegistrationTarget(selectedTarget, context);
+      const credential = await this.requireAccessRegistrationSource(checkpoint.request.sourceLogicalDeviceId, context);
+      try {
+        check();
+        const target = selectedTarget ?? await this.registrationTarget(checkpoint.request.sourceLogicalDeviceId, credential, currentSignal, check);
+        check(); return this.registrationCoordinator(context, check, currentSignal).resumePrepared(requestId, target, currentSignal);
+      } finally { clearBleControllerCredentialSecrets(credential); }
+    });
+  }
+
+  recoverAccessRegistration(requestId: string, signal: AbortSignal): Promise<AccessRegistrationOutcome> {
+    return this.registrationOperation(signal, false, (context, check, currentSignal) =>
+      this.registrationCoordinator(context, check, currentSignal).recover(requestId, currentSignal));
+  }
+
+  cancelAccessRegistration(requestId: string, signal: AbortSignal): Promise<AccessRegistrationOutcome> {
+    return this.registrationOperation(signal, false, (context, check, currentSignal) =>
+      this.registrationCoordinator(context, check, currentSignal).cancelPrepared(requestId, currentSignal));
+  }
+
+  clearAccessRegistration(requestId: string, signal: AbortSignal): Promise<void> {
+    return this.registrationOperation(signal, false, (context, check, currentSignal) =>
+      this.registrationCoordinator(context, check, currentSignal).clearResolved(requestId, currentSignal));
+  }
+
+  async retireDeletedRegistration(logicalDeviceId: string): Promise<{ cleanupPending: boolean }> {
+    const context = this.accountContext();
+    const check = () => this.assertAccount(context);
+    await this.disconnect(logicalDeviceId); check();
+    const store = new CapacitorBleControllerCredentialStore(() => { check(); return context; });
+    const result = await store.removeDeletedRegistration(logicalDeviceId); check();
+    return result;
+  }
+
+  private registrationCheckpoints(context: DeviceV2AccountContext): SecureAccessRegistrationCheckpoints {
+    return new SecureAccessRegistrationCheckpoints(() => { this.assertAccount(context); return context; });
+  }
+
+  private registrationCoordinator(context: DeviceV2AccountContext, check: () => void, signal: AbortSignal): AccessRegistrationCoordinator {
+    const store = new CapacitorBleControllerCredentialStore(() => { this.assertAccount(context); return context; });
+    // The HTTP-only recovery path never acquires this lazy native link.
+    const client = { authenticateAccessRegistration: async (...args: Parameters<BleDirectClient['authenticateAccessRegistration']>) => {
+      check(); const link = this.trackLink(new CapacitorBleDirectRecordLink({ signal, assertAcquire: check, assertActive: check }));
+      try {
+        const authenticated = await this.client(link, context).authenticateAccessRegistration(...args);
+        this.trackSession(authenticated.session, link);
+        return authenticated;
+      } catch (error) { await link.disconnect(); this.accountLinks.delete(link); throw error; }
+    } };
+    return new AccessRegistrationCoordinator(this.accessRegistrationApi, store, client, this.registrationCheckpoints(context), check,
+      undefined, (intent, session, currentSignal) => this.initializeRegistrationPresence(intent, session, context, check, currentSignal));
+  }
+
+private async initializeRegistrationPresence(intent: AccessRegistrationIntent, session: BleDirectSession,
+    context: DeviceV2AccountContext, assertCurrent: () => void, signal: AbortSignal): Promise<void> {
+    const check = () => {
+      signal.throwIfAborted(); this.assertAccount(context); assertCurrent();
+      if (!this.appActive || session.state !== 'ready') throw Error('ACCESS_REGISTRATION_CANCELLED');
+    };
+    check();
+    if (intent.state !== 'committed' || intent.device?.state !== 'active'
+      || session.logicalDeviceId !== intent.targetLogicalDeviceId
+      || intent.sourceLogicalDeviceId === intent.targetLogicalDeviceId)
+      throw Error('ACCESS_REGISTRATION_PRESENCE_CONTEXT_CHANGED');
+    const match = (binding: RegistrationPresenceBinding, id: string, writer: boolean) => {
+      check();
+      if (binding.logicalDeviceId !== id || binding.rootBindingId !== intent.rootBindingId
+        || binding.bindingRevision !== intent.bindingRevision || binding.canWritePresence !== writer
+        || binding.materialOwnerLogicalDeviceId !== intent.sourceLogicalDeviceId
+        || JSON.stringify(accessRegistrationRootTuple(binding.expectedRoot)) !== JSON.stringify(accessRegistrationRootTuple(intent.expectedRoot)))
+        throw Error('ACCESS_REGISTRATION_PRESENCE_CONTEXT_CHANGED');
+    };
+    let owner = await this.readRegistrationPresence(intent.sourceLogicalDeviceId, context, signal);
+    match(owner, intent.sourceLogicalDeviceId, true);
+    if (!owner.keys.length) {
+      const api = this.accountPresenceApi(context, check);
+      // One logical initialization only. A lost install/confirm stays pending;
+      // neither this operation nor HTTP-only recovery retries another write.
+      const bundle = await syncOrAllocateBlePresenceKey(api, intent.sourceLogicalDeviceId, newPresenceOperationId());
+      try {
+        check();
+        if (bundle.logicalDeviceId !== intent.sourceLogicalDeviceId
+          || bundle.current.accessEpoch !== intent.expectedRoot.accessEpoch
+          || (bundle.previous && bundle.previous.accessEpoch !== intent.expectedRoot.accessEpoch))
+          throw Error('ACCESS_REGISTRATION_PRESENCE_CONTEXT_CHANGED');
+        await this.installPresenceBundle(bundle, context, api, false, { session, check }); check();
+        owner = await this.readRegistrationPresence(intent.sourceLogicalDeviceId, context, signal);
+        match(owner, intent.sourceLogicalDeviceId, true);
+        if (!owner.keys.some(key => key.version === bundle.current.version
+          && key.key === base64UrlEncode(bundle.current.key) && key.keyDigest === base64UrlEncode(bundle.current.keyDigest)))
+          throw Error('ACCESS_REGISTRATION_PRESENCE_SETUP_REQUIRED');
+      } finally { clearBlePresenceKeyBundleSecrets(bundle); }
+    }
+    if (!owner.keys.length) throw Error('ACCESS_REGISTRATION_PRESENCE_SETUP_REQUIRED');
+    const target = await this.readRegistrationPresence(intent.targetLogicalDeviceId, context, signal);
+    match(target, intent.targetLogicalDeviceId, false);
+    if (!owner.keys.some(key => target.keys.some(other => key.version === other.version
+      && key.accessEpoch === other.accessEpoch && key.keyDigest === other.keyDigest && key.key === other.key)))
+      throw Error('ACCESS_REGISTRATION_PRESENCE_SETUP_REQUIRED');
+  }
+
+  private isAccessRegistrationSource(value: BleControllerCredential): boolean {
+    return value.source === 'wifiprov' && value.state === 'active' && !!value.cloudContext && !value.keyRotation
+      && (value.permissions & 0x08) !== 0;
+  }
+
+  private async requireAccessRegistrationSource(id: string, context: DeviceV2AccountContext): Promise<BleControllerCredential> {
+    const device = this.data.getDevice(id), value = await this.credentialStore(context).load(id);
+    try { this.assertAccount(context); }
+    catch (error) { if (value) clearBleControllerCredentialSecrets(value); throw error; }
+    if (!value || !this.isAccessRegistrationSource(value) || !device?.cloudEnabled || device.gatewayRouted
+      || device.config?.isShared || device.config?.disabled) {
+      if (value) clearBleControllerCredentialSecrets(value);
+      throw Error('LOCAL_ADMIN_CREDENTIAL_REQUIRED');
+    }
+    return value;
+  }
+
+  private registrationTarget(id: string, credential: BleControllerCredential, signal: AbortSignal,
+    check: () => void): Promise<BleDirectTarget> {
+    const candidates = authorizedPresenceCandidates(id, credential);
+    if (!candidates.length) throw Error('BLE_DIRECT_PRESENCE_CREDENTIAL_NOT_FOUND');
+    return this.discoverDirect(15_000, undefined, signal, async target => {
+      const matched = await matchAuthorizedBlePresence(target.profile, candidates); check(); return matched === id;
+    });
+  }
+
+  private assertRegistrationTarget(target: BleDirectTarget, context: DeviceV2AccountContext): void {
+    const observed = this.accessRegistrationTargets.get(target);
+    if (!observed || observed.signal.aborted || observed.epoch !== this.accessRegistrationEpoch || !sameAccountContext(observed.context, context)
+      || target.profile.mode !== BleApplicationMode.Direct) throw Error('ACCESS_REGISTRATION_TARGET_REQUIRED');
+  }
+
+  private async readRegistrationPresence(id: string, context: DeviceV2AccountContext,
+    signal?: AbortSignal): Promise<RegistrationPresenceBinding> {
+    const check = () => {
+      this.assertAccount(context); signal?.throwIfAborted();
+      if (!this.appActive) throw Error('BLE_DIRECT_APP_INACTIVE');
+    };
+    check();
+    const key = accountOperationKey(context, id);
+    let reading = this.registrationPresenceReads.get(key);
+    if (!reading) {
+      const abort = new AbortController();
+      const current = () => { this.assertAccount(context); abort.signal.throwIfAborted();
+        if (!this.appActive) throw Error('BLE_DIRECT_APP_INACTIVE'); };
+      const store = this.credentialStore(context);
+      const work = async () => {
+        const binding = await this.registrationPresenceApi.read(id, abort.signal); current();
+        await store.applyRegistrationPresence(binding); current();
+        // This is one exact named material owner, not all cards with the same
+        // instance/root. Its own endpoint independently authorizes that card.
+        if (binding.materialOwnerLogicalDeviceId !== id) {
+          const ownerId = binding.materialOwnerLogicalDeviceId;
+          const device = this.data.getDevice(ownerId);
+          const owner = device && !device.config?.disabled && !device.config?.isShared
+            ? await store.load(ownerId) : undefined;
+          try {
+            current();
+            if (owner?.state === 'active' && owner.rootCredentialRef === binding.rootBindingId
+              && owner.presenceBinding?.bindingRevision !== binding.bindingRevision) {
+              const ownerBinding = await this.registrationPresenceApi.read(ownerId, abort.signal); current();
+              if (ownerBinding.rootBindingId !== binding.rootBindingId
+                || ownerBinding.bindingRevision !== binding.bindingRevision)
+                throw Error('ACCESS_REGISTRATION_PRESENCE_CONTEXT_CHANGED');
+              await store.applyRegistrationPresence(ownerBinding); current();
+            }
+          } finally { if (owner) clearBleControllerCredentialSecrets(owner); }
+        }
+        return binding;
+      };
+      const record = { abort, waiters: 0, promise: undefined as unknown as Promise<RegistrationPresenceBinding> };
+      record.promise = work().finally(() => {
+        if (this.registrationPresenceReads.get(key) === record) this.registrationPresenceReads.delete(key);
+      });
+      reading = record; this.registrationPresenceReads.set(key, record);
+    }
+    reading.waiters++;
+    let cancelled: (() => void) | undefined;
+    try {
+      const value = signal ? await Promise.race([reading.promise, new Promise<never>((_resolve, reject) => {
+        cancelled = () => reject(signal.reason ?? Error('BLE_DIRECT_CONNECT_CANCELLED'));
+        signal.addEventListener('abort', cancelled, { once: true });
+        if (signal.aborted) cancelled();
+      })]) : await reading.promise;
+      check(); return value;
+    } finally {
+      if (cancelled) signal?.removeEventListener('abort', cancelled);
+      if (--reading.waiters === 0 && this.registrationPresenceReads.get(key) === reading) reading.abort.abort();
+    }
+  }
+
+private async registrationOperation<T>(signal: AbortSignal, radio: boolean,
+    work: (context: DeviceV2AccountContext, check: () => void, signal: AbortSignal, checkContext: () => void) => Promise<T>): Promise<T> {
+    const context = this.accountContext(); signal.throwIfAborted();
+    if (!this.appActive) throw Error('BLE_DIRECT_APP_INACTIVE');
+    if (this.accessRegistration) throw Error('ACCESS_REGISTRATION_BUSY');
+    const operation = this.accessRegistration = { context, abort: new AbortController() };
+    const cancel = () => operation.abort.abort(signal.reason);
+    signal.addEventListener('abort', cancel, { once: true });
+    const checkContext = () => {
+      operation.abort.signal.throwIfAborted(); this.assertAccount(context);
+      if (this.accessRegistration !== operation) throw Error('ACCESS_REGISTRATION_CANCELLED');
+    };
+    const check = () => { checkContext(); if (!this.appActive) throw Error('ACCESS_REGISTRATION_CANCELLED'); };
+    try {
+      check();
+      if (radio) {
+        const presence = this.presence; presence?.abort.abort(); await presence?.promise.catch(() => undefined); check();
+        const opening = this.opening;
+        if (opening) { opening.abort.abort(); await opening.promise.catch(error => {
+          if (error instanceof Error && error.message === 'BLE_DIRECT_NATIVE_RELEASE_FAILED') throw error;
+        }); check(); }
+        await this.closeActive(); check(); if (this.closing) await this.closing; check();
+      }
+      const result = await work(context, check, operation.abort.signal, checkContext); check(); return result;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      if (this.accessRegistration === operation) this.accessRegistration = undefined;
+    }
+  }
+
   discoverProvisioningDevices(timeoutMs?: number): Promise<BleDirectTarget[]> {
     return discoverBlinkerDevices(BleApplicationMode.Provisioning, timeoutMs);
+  }
+
+  ngOnDestroy(): void {
+    this.registrationSubscriptions.unsubscribe();
+    this.credentialChanges.complete();
+    void this.disconnectAll().catch(() => undefined);
+  }
+
+  async knownRootChanged(logicalDeviceId: string): Promise<void> {
+    const context = this.accountContext(), check = () => this.assertAccount(context);
+    await this.disconnect(logicalDeviceId); check();
+    await invalidateKnownCredentialRoot(this.credentialStore(context), logicalDeviceId, check); check();
   }
 
   discoverDirect(
@@ -273,6 +668,13 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
       this.accountLinks.delete(trackedLink);
       throw error;
     }
+  }
+
+  async enrollUno(target:BleDirectTarget,options:BleDirectEnrollmentOptions,assertPage:()=>void,signal:AbortSignal):Promise<{logicalDeviceId:string;next:'uno-wifi'}>{
+    const context=this.accountContext(),generation=this.generation;const check=()=>{this.assertAccount(context);assertPage();signal.throwIfAborted();if(!this.appActive||this.generation!==generation)throw Error('UNO_OWNER_RETIRED');};
+    check();const link=this.trackLink(new CapacitorBleDirectRecordLink());
+    try {const result=await this.client(link,context).enrollUno(target,options,check,signal);check();return result;}
+    finally {this.accountLinks.delete(link);}
   }
 
   async credentialDeviceInstanceId(logicalDeviceId: string): Promise<Uint8Array> {
@@ -321,6 +723,17 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
   }
 
   // A fresh phone GATT link has no previous target for waitForMode(). Discover
+  async enrollmentRecoveryKind(logicalDeviceId:string):Promise<'uno'|'direct'>{
+    const context=this.accountContext(),credential=await this.credentialStore(context).load(logicalDeviceId);
+    try{this.assertAccount(context);if(!credential||credential.state!=='pending')throw Error('BLE_DIRECT_ENROLLMENT_PENDING_NOT_FOUND');return credential.unoFirstSetup||credential.unoCompletion?'uno':'direct';}
+    finally{if(credential)clearBleControllerCredentialSecrets(credential);}
+  }
+  async coordinateUnoEnrollment(logicalDeviceId:string,signal:AbortSignal):Promise<{logicalDeviceId:string;next:'uno-wifi'}>{
+    const context=this.accountContext(),generation=this.generation;
+    const check=()=>{this.assertAccount(context);signal.throwIfAborted();if(!this.appActive||generation!==this.generation)throw Error('UNO_OWNER_RETIRED');};
+    check();const result=await this.client({} as BleDirectRecordLink,context).coordinateUno(logicalDeviceId,check,signal);check();return result;
+  }
+  // Ordinary recovery below retains its existing authorized Direct discovery.
   // only through this account's pending PresenceKey, then use the same resume.
   resume(logicalDeviceId: string, signal: AbortSignal): Promise<BleDirectEnrollmentResult> {
     const context = this.accountContext();
@@ -696,6 +1109,17 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
     logicalDeviceId: string,
     context: DeviceV2AccountContext,
   ): Promise<void> {
+    const credential = await this.credentialStore(context).load(logicalDeviceId);
+    let registered = false;
+    try { this.assertAccount(context); registered = credential?.rootCredentialRef !== undefined; }
+    finally { if (credential) clearBleControllerCredentialSecrets(credential); }
+    if (registered) {
+      const binding = await this.readRegistrationPresence(logicalDeviceId, context);
+      if (!binding.canWritePresence) {
+        if (!binding.keys.length) throw Error('ACCESS_REGISTRATION_PRESENCE_SETUP_REQUIRED');
+        return; // A registered alias never allocates or installs another key.
+      }
+    }
     const api = this.accountPresenceApi(context);
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const bundle = await syncOrAllocateBlePresenceKey(
@@ -718,6 +1142,12 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
     idempotencyKey: string,
   ): Promise<void> {
     const context = this.accountContext();
+    const credential = await this.credentialStore(context).load(logicalDeviceId);
+    let registered = false;
+    try { this.assertAccount(context); registered = credential?.rootCredentialRef !== undefined; }
+    finally { if (credential) clearBleControllerCredentialSecrets(credential); }
+    if (registered && !(await this.readRegistrationPresence(logicalDeviceId, context)).canWritePresence)
+      throw Error('ACCESS_REGISTRATION_SHARED_ROOT_OPERATION_REQUIRED');
     const api = this.accountPresenceApi(context);
     const existing = await api.sync(logicalDeviceId);
     try {
@@ -743,7 +1173,7 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
   refreshPresence(logicalDeviceIds: readonly string[], signal?: AbortSignal): Promise<void> {
     const context = this.accountContext();
     if (signal?.aborted) return Promise.resolve();
-    if (this.active || this.opening) return Promise.resolve();
+    if (this.active || this.opening || this.accessRegistration) return Promise.resolve();
     const ids = [...new Set(logicalDeviceIds.filter(id => id.length > 0))];
     if (!ids.length) return Promise.resolve();
     const scope = accountOperationKey(context, [...ids].sort().join('\0'));
@@ -779,6 +1209,7 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
     context = this.accountContext(),
     admission?: BleDirectConnectionAdmission,
   ): Promise<void> {
+    if (this.accessRegistration) throw Error('ACCESS_REGISTRATION_BUSY');
     if (!this.appActive) throw new Error('BLE_DIRECT_APP_INACTIVE');
 
     void this.ensureAdapterMonitoring();
@@ -836,6 +1267,10 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
   }
 
   private async disconnectAll(): Promise<void> {
+    this.accessRegistrationEpoch++;
+    this.accessRegistration?.abort.abort();
+    for (const reading of this.registrationPresenceReads.values()) reading.abort.abort();
+    this.registrationPresenceReads.clear();
     // Invalidate queued acquisitions before releasing any native resources.
     this.generation += 1;
     this.presence?.abort.abort();
@@ -861,6 +1296,22 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
       if (error instanceof Error && error.message === 'BLE_DIRECT_NATIVE_RELEASE_FAILED') throw error;
     });
     this.setConnection(logicalDeviceId, this.nearbySnapshot(logicalDeviceId) ? 'nearby' : 'stopped');
+  }
+
+  private retireInvalidatedConnection(id: string, context: DeviceV2AccountContext): void {
+    // Capture and retire synchronously. Waiting for another close before looking
+    // up by logical ID could instead retire a newer account/connection owner.
+    const opening = this.opening?.logicalDeviceId === id && sameAccountContext(this.opening.context, context)
+      ? this.opening : undefined;
+    const active = this.active?.logicalDeviceId === id && sameAccountContext(this.active.context, context)
+      ? this.active : undefined;
+    if (!opening && !active) return;
+    this.generation++;
+    opening?.abort.abort();
+    if (active) void this.closeActive().catch(() => undefined);
+    // The existing opening/closing owners retain physical cleanup barriers.
+    // Logical retirement does not claim that native capacity has been released.
+    if (opening) void opening.promise.catch(() => undefined);
   }
 
   snapshot(logicalDeviceId: string): DeviceV2TargetSnapshot {
@@ -936,6 +1387,8 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
   private client(
     link: BleDirectRecordLink = new CapacitorBleDirectRecordLink(),
     context: DeviceV2AccountContext = this.accountContext(),
+    normalActive = false,
+    maintenanceActive = false,
   ): BleDirectClient {
     return new BleDirectClient(
       link, this.accountBoundApi(context), this.credentialStore(context),
@@ -943,7 +1396,202 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
         this.assertAccount(context);
         return this.manifestCache.load(logicalDeviceId);
       },
+      this.admittedTypedTasks === true && normalActive,
+      () => { this.assertAccount(context); if (!this.appActive) throw Error('ADMIN_TASK_PRIVATE_RETIRED'); },
+      this.maintenanceEnabled === true && maintenanceActive,
     );
+  }
+
+  async captureNetworkMaintenance(logicalDeviceId: string, preparing?: {check(): void; signal: AbortSignal}) {
+    if (this.maintenanceEnabled !== true) throw Error('NETWORK_MAINTENANCE_UNSUPPORTED');
+    const checkDevice = () => {
+      const device = this.data.getDevice(logicalDeviceId);
+      if (!device || device.config.isShared || device.config.isPreview || device.config.disabled
+        || device.config.mode !== 'bbp2' || isGatewayRoutedDevice(device)) throw Error('NETWORK_MAINTENANCE_ADMIN_REQUIRED');
+    };
+    checkDevice();
+    const context = this.accountContext(), store = this.credentialStore(context);
+    const guard = store.captureScope(logicalDeviceId);
+    const check = () => { this.assertAccount(context); guard(); checkDevice(); if (!this.appActive) throw Error('NETWORK_MAINTENANCE_RETIRED'); };
+    check(); preparing?.check();
+    const credential = await store.load(logicalDeviceId);
+    if (!credential) throw Error('NETWORK_MAINTENANCE_ADMIN_REQUIRED');
+    let tuple: string, serviceName: string;
+    const identity = (c: BleControllerCredential) => JSON.stringify([base64UrlEncode(c.deviceInstanceId),
+      base64UrlEncode(c.controllerId), c.accessEpoch, c.credentialVersion, c.permissions, c.source,
+      c.rootCredentialRef, c.registrationContext]);
+    try {
+      check(); preparing?.check();
+      if (credential.state !== 'active' || credential.permissions !== 15 || credential.keyRotation)
+        throw Error('NETWORK_MAINTENANCE_ADMIN_REQUIRED');
+      tuple = identity(credential); serviceName = maintenanceServiceName(credential.deviceInstanceId);
+    } finally { clearBleControllerCredentialSecrets(credential); }
+    const run = async (action: 1 | 2, target: ProvisioningMode, operationId: Uint8Array,
+      exchange: (body: Uint8Array, dispatchWindow: MaintenanceWindow) => Promise<Uint8Array>, window: MaintenanceWindow, origin?: Uint8Array): Promise<MaintenanceResult> => {
+      check(); window.check(); const root = await store.load(logicalDeviceId);
+      try {
+        check(); window.check();
+        if (!root || root.state !== 'active' || root.keyRotation || identity(root) !== tuple!) throw Error('NETWORK_MAINTENANCE_ROOT_CHANGED');
+        const dispatchWindow = {check: () => {check(); window.check();}, remaining: () => window.remaining()};
+        return await exchangeNetworkMaintenance(root, action, target, operationId,
+          body => exchange(body, dispatchWindow), dispatchWindow, origin);
+      } finally { if (root) clearBleControllerCredentialSecrets(root); }
+    };
+    // Device capability comes from the real Method2 + encrypted Hello path.
+    const existing = this.active;
+    if (!existing || existing.logicalDeviceId !== logicalDeviceId || !sameAccountContext(existing.context, context)
+      || existing.session.state !== 'ready') {
+      await this.ensureReady(logicalDeviceId, 15000, context, preparing ? {
+        signal: preparing.signal, assertAcquire: () => {check(); preparing.check();},
+        assertActive: () => {check(); preparing.check();},
+      } : undefined);
+    }
+    check(); preparing?.check();
+    const active = this.active;
+    if (!active || active.logicalDeviceId !== logicalDeviceId || !sameAccountContext(active.context, context)
+      || !active.session.networkMaintenanceSupported) throw Error('NETWORK_MAINTENANCE_UNSUPPORTED');
+    return Object.freeze({serviceName: serviceName!, check,
+      direct: (body: Uint8Array, window: MaintenanceWindow) => {
+        const dispatchWindow = {check: () => {
+          check(); window.check();
+          if (this.active !== active || active.session.state !== 'ready') throw Error('NETWORK_MAINTENANCE_RETIRED');
+        }, remaining: () => window.remaining()};
+        dispatchWindow.check();
+        return active.session.networkMaintenance(body, dispatchWindow);
+      },
+      run,
+      // Exact old session's channel owns its acquisition; never look up a newer link by ID.
+      retireConnection: () => active.session.close(),
+    });
+  }
+
+  async prepareAdminTaskConnection(logicalDeviceId:string,limit:number,deadline:AdminTaskDeadline,
+    signal:AbortSignal,assertRenewable:()=>Promise<void>,
+    original?:{readonly peer?:unknown;assertCurrent():void}) {
+    if(this.taskPreparing)throw Error('TASK_BUSY');
+    if(this.taskRenewalUnknown)throw Error('TASK_RETIREMENT_UNKNOWN');
+    if(!Number.isInteger(limit)||limit<1||limit>32)throw Error('TASK_NONCE_BUDGET_EXCEEDED');
+    if(!Number.isSafeInteger(deadline.wall)||!Number.isFinite(deadline.monotonic)
+      ||deadline.wall-Date.now()>15000||deadline.monotonic-performance.now()>15000)throw Error('TASK_DEADLINE_INVALID');
+    const context=this.accountContext();
+    const check=()=>{signal.throwIfAborted();this.assertAccount(context);
+      if(Date.now()>=deadline.wall||performance.now()>=deadline.monotonic)throw Error('TASK_DEADLINE_EXPIRED');};
+    const bounded=<T>(work:Promise<T>,cancel?:()=>void):Promise<T>=>new Promise((resolve,reject)=>{
+      let done=false,timer:ReturnType<typeof setTimeout>|undefined;
+      const clean=()=>{clearTimeout(timer);signal.removeEventListener('abort',unknown);};
+      const unknown=()=>{if(done)return;done=true;clean();this.taskRenewalUnknown=true;cancel?.();reject(Error('TASK_RETIREMENT_UNKNOWN'));};
+      const arm=()=>{const n=Math.min(deadline.wall-Date.now(),deadline.monotonic-performance.now());
+        if(n<=0||signal.aborted){unknown();return;}timer=setTimeout(arm,Math.max(1,n));};
+      signal.addEventListener('abort',unknown,{once:true});arm();
+      void work.then(value=>{if(done)return;try{check();done=true;clean();resolve(value);}catch{unknown();}},
+        error=>{if(done)return;done=true;clean();reject(error);});
+    });
+    check();this.taskPreparing=true;
+    try{
+      const initial=original??this.captureAdminTaskPrivateContext(logicalDeviceId);
+      if(!initial)throw Error('TASK_BLE_CONNECTION_REQUIRED');
+      const checkOriginal=()=>{check();initial.assertCurrent();
+        const current=this.captureAdminTaskPrivateContext(logicalDeviceId);
+        if(!current||JSON.stringify(current.peer)!==JSON.stringify(initial.peer))throw Error('TASK_CONNECTION_CHANGED');};
+      checkOriginal();let renewed=false;
+      let active=this.active;
+      if(!active||active.logicalDeviceId!==logicalDeviceId||!this.typedDeviceAllowed(logicalDeviceId,context))throw Error('TASK_BLE_CONNECTION_REQUIRED');
+      const client=this.taskClients.get(active.session);if(!client)throw Error('TASK_BLE_CONNECTION_REQUIRED');
+      this.assertAccount(active.context);
+      const budget=client.readAdminTaskBudget(active.session);
+      if(budget.remainingNonces<limit){
+        if(!budget.idle||this.opening||this.closing)throw Error('TASK_RENEWAL_BLOCKED');
+        // A caller-owned admission can be irrevocably retired by onClosed.
+        // No fresh owner factory is supplied here: reject before touching it.
+        const externalOwner=Boolean(active.admission);
+        if(externalOwner)throw Error('TASK_RENEWAL_OWNER_REQUIRED');
+        await bounded(assertRenewable());checkOriginal();
+        if(this.active!==active||!client.readAdminTaskBudget(active.session).idle)throw Error('TASK_CONNECTION_CHANGED');
+        const admission=active.admission;
+        const originalGeneration=this.generation;
+        await bounded(this.closeActive());check(); // Rejected/unknown close remains this.closing.
+        if(this.generation!==originalGeneration||this.active||this.opening||this.closing)throw Error('TASK_RETIREMENT_UNKNOWN');
+        await bounded(assertRenewable());check();
+        if(this.generation!==originalGeneration||this.active||this.opening||this.closing)throw Error('TASK_CONNECTION_CHANGED');
+        const generation=++this.generation,abort=new AbortController();
+        let bootstrap=true,timer:ReturnType<typeof setTimeout>|undefined;
+        const cancel=()=>abort.abort();
+        const remaining=()=>Math.min(deadline.wall-Date.now(),deadline.monotonic-performance.now());
+        const arm=()=>{if(remaining()<=0){cancel();return;}timer=setTimeout(arm,Math.max(1,remaining()));};
+        const stop=()=>{bootstrap=false;clearTimeout(timer);signal.removeEventListener('abort',cancel);};
+        signal.addEventListener('abort',cancel,{once:true});if(signal.aborted)cancel();arm();
+        admission?.signal.addEventListener('abort',cancel,{once:true});
+        const guarded:BleDirectConnectionAdmission={signal:abort.signal,
+          assertAcquire:()=>{admission?.assertAcquire();if(bootstrap)check();},
+          assertActive:()=>{admission?.assertActive();if(bootstrap)check();},
+          bootstrapRemaining:()=>bootstrap?remaining():15000,
+          onAcquire:()=>admission?.onAcquire?.(),onClosed:()=>admission?.onClosed?.()};
+        const promise=this.open(logicalDeviceId,generation,abort.signal,Math.max(1,Math.ceil(remaining())),context,
+          admission,{deadline,signal:abort.signal,guarded}).then(()=>{
+            check();stop();
+          },error=>{cancel();throw error;}).finally(()=>{
+            clearTimeout(timer);signal.removeEventListener('abort',cancel);
+            if(this.opening?.promise===promise)this.opening=undefined;
+            const current=this.active;
+            if(current)current.session.subscribeClosed(()=>admission?.signal.removeEventListener('abort',cancel));
+            else admission?.signal.removeEventListener('abort',cancel);
+          });
+        this.opening={context,logicalDeviceId,promise,abort,admission};
+        try{await bounded(promise,cancel);check();}catch(error){
+          cancel();if(this.active?.context===context)void this.closeActive().catch(()=>undefined);throw error;
+        }
+        active=this.active;
+        renewed=true;
+      }
+      check();if(!active||this.active!==active)throw Error('TASK_CONNECTION_CHANGED');
+      const selected=this.taskClients.get(active.session);if(!selected)throw Error('TASK_BLE_CONNECTION_REQUIRED');
+      const reservation=selected.reserveAdminTaskBudget(active.session,limit);
+      try{
+        const current=this.captureAdminTaskPrivateContext(logicalDeviceId);
+        if(!current)throw Error('TASK_BLE_CONNECTION_REQUIRED');
+        if(!renewed)checkOriginal();
+        return Object.freeze({...current,reservation,renewed});
+      }catch(error){reservation.release();throw error;}
+    }finally{this.taskPreparing=false;}
+  }
+
+  captureAdminTaskPrivateLease(logicalDeviceId: string,reservation?:AdminTaskNonceReservation): AdminTaskPrivateLease | undefined {
+    if (this.admittedTypedTasks !== true) return undefined;
+    const active = this.active, generation = this.generation;
+    if (!active || active.logicalDeviceId !== logicalDeviceId) return undefined;
+    if(!this.typedDeviceAllowed(logicalDeviceId,active.context))return undefined;
+    const client = this.taskClients.get(active.session);
+    if (!client) return undefined;
+    const check = () => {
+      if (this.admittedTypedTasks !== true || !this.appActive || this.active !== active || this.generation !== generation
+        || active.session.state !== 'ready' || this.taskClients.get(active.session) !== client)
+        throw Error('ADMIN_TASK_PRIVATE_RETIRED');
+      this.assertAccount(active.context); active.admission?.signal.throwIfAborted(); active.admission?.assertActive();
+    };
+    check(); const lease = client.captureAdminTaskPrivateLease(active.session,reservation); if (!lease) return undefined;
+    return Object.freeze({peer:lease.peer,assertCurrent: () => { check(); lease.assertCurrent(); },
+      retireConnection:deadline=>lease.retireConnection(deadline),
+      restrictDeadline:lease.restrictDeadline?(deadline:Parameters<NonNullable<AdminTaskPrivateLease['restrictDeadline']>>[0])=>{check();lease.restrictDeadline!(deadline);check();}:undefined,
+      prepareTask:lease.prepareTask?async(...args:Parameters<NonNullable<AdminTaskPrivateLease['prepareTask']>>)=>{check();const out=await lease.prepareTask!(...args);check();return out;}:undefined,
+      prepare: async (...args: Parameters<AdminTaskPrivateLease['prepare']>) => { check(); const out = await lease.prepare(...args); check(); return out; },
+      commit: async (...args: Parameters<AdminTaskPrivateLease['commit']>) => { check(); const out = await lease.commit(...args); check(); return out; },
+    });
+  }
+
+  captureAdminTaskPrivateContext(logicalDeviceId:string){
+    if(this.admittedTypedTasks!==true)return undefined;
+    const active=this.active,generation=this.generation;if(!active||active.logicalDeviceId!==logicalDeviceId)return undefined;
+    if(!this.typedDeviceAllowed(logicalDeviceId,active.context))return undefined;
+    const client=this.taskClients.get(active.session);if(!client)return undefined;
+    const captured=client.captureAdminTaskPrivateContext(active.session);if(!captured)return undefined;
+    const check=()=>{if(this.admittedTypedTasks!==true||!this.appActive||this.active!==active||this.generation!==generation
+      ||active.session.state!=='ready'||this.taskClients.get(active.session)!==client)throw Error('TASK_CONNECTION_CHANGED');
+      this.assertAccount(active.context);active.admission?.signal.throwIfAborted();active.admission?.assertActive();captured.assertCurrent();};
+    check();return Object.freeze({peer:captured.peer,assertCurrent:check});
+  }
+
+  private typedDeviceAllowed(id:string,context:DeviceV2AccountContext){
+    return this.admittedTypedTasks===true&&this.taskCarrierProfile?.sealed===true&&!!taskCarrierBinding(this.taskCarrierProfile,context,id);
   }
 
   private accountContext(): DeviceV2AccountContext {
@@ -979,7 +1627,7 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
     context?: DeviceV2AccountContext,
   ): CapacitorBleControllerCredentialStore {
     return new CapacitorBleControllerCredentialStore(
-      context ? () => context : () => this.accountContext(),
+      context ? () => { this.assertAccount(context); return this.accountContext(); } : () => this.accountContext(),
     );
   }
 
@@ -1002,8 +1650,8 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
       issue: request => call(
         () => this.api.issue(request), clearEnrollmentIntent,
       ),
-      commit: (intentId, commitId, receipt) => call(
-        () => this.api.commit(intentId, commitId, receipt),
+      commit: (intentId, commitId, receipt,completion) => call(
+        () => this.api.commit(intentId, commitId, receipt,completion),
         result => result.controllerId.fill(0),
       ),
       cancel: intentId => call(
@@ -1014,14 +1662,17 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
 
   private accountPresenceApi(
     context: DeviceV2AccountContext,
+    assertCurrent: () => void = () => undefined,
   ): Pick<HttpBlePresenceKeyApi, 'sync' | 'allocate' | 'rotate' | 'confirm'> {
     const call = async <T extends Awaited<ReturnType<HttpBlePresenceKeyApi['sync']>>>(
       operation: () => Promise<T>,
     ): Promise<T> => {
       this.assertAccount(context);
+      assertCurrent();
       const result = await operation();
       try {
         this.assertAccount(context);
+        assertCurrent();
         return result;
       } catch (error) {
         clearBlePresenceKeyBundleSecrets(result);
@@ -1062,6 +1713,10 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
   }
 
   private resetAccountSession(): void {
+    this.accessRegistrationEpoch++;
+    this.accessRegistration?.abort.abort();
+    for (const reading of this.registrationPresenceReads.values()) reading.abort.abort();
+    this.registrationPresenceReads.clear();
     this.generation += 1;
     this.opening?.abort.abort();
     this.presence?.abort.abort();
@@ -1135,9 +1790,12 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
     context: DeviceV2AccountContext,
     api: Pick<HttpBlePresenceKeyApi, 'confirm'>,
     acquireConnection = false,
+    fresh?: { session: BleDirectSession; check(): void },
   ): Promise<void> {
     this.assertAccount(context);
+    fresh?.check();
     await this.savePresenceBundle(bundle, context);
+    fresh?.check();
     if (bundle.current.deviceConfirmed) return;
     const expectedVersion = bundle.previous?.version ?? 0;
     if (bundle.current.version !== expectedVersion + 1
@@ -1153,31 +1811,34 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
     // reconnect after its page leaves. Keep pending keys for the next owner.
     const opening = this.opening;
 
-    if (opening?.logicalDeviceId === bundle.logicalDeviceId
+    if (!fresh && opening?.logicalDeviceId === bundle.logicalDeviceId
       && !opening.abort.signal.aborted
       && sameAccountContext(opening.context, context)) await opening.promise;
 
     const active = this.active;
 
-    if (!active || active.logicalDeviceId !== bundle.logicalDeviceId
-      || active.session.state !== 'ready'
-      || !sameAccountContext(active.context, context)) {
+    const session = fresh?.session ?? active?.session;
+    if (!session || session.state !== 'ready' || (!fresh && (!active || active.logicalDeviceId !== bundle.logicalDeviceId
+      || !sameAccountContext(active.context, context)))) {
       throw new Error('BLE_DIRECT_SESSION_NOT_READY');
     }
-    active.admission?.signal.throwIfAborted();
-    active.admission?.assertActive();
-    const receipt = await active.session.replacePresenceKey(
+    if (!fresh) { active?.admission?.signal.throwIfAborted(); active?.admission?.assertActive(); }
+    fresh?.check();
+    const receipt = await session.replacePresenceKey(
       bundle.current.accessEpoch,
       expectedVersion,
       bundle.current.version,
       bundle.current.key,
     );
     try {
+      fresh?.check();
       const confirmed = await api.confirm(
         bundle.logicalDeviceId, receipt.encoded,
       );
       try {
+        fresh?.check();
         await this.savePresenceBundle(confirmed, context);
+        fresh?.check();
       } finally {
         clearBlePresenceKeyBundleSecrets(confirmed);
       }
@@ -1191,24 +1852,34 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
     return isGatewayRoutedDevice(this.data.getDevice(logicalDeviceId));
   }
 
-  private savePresenceBundle(
+  private async savePresenceBundle(
     bundle: Awaited<ReturnType<HttpBlePresenceKeyApi['reveal']>>,
     context: DeviceV2AccountContext,
   ): Promise<void> {
-    return this.credentialStore(context).replacePresenceKeys(bundle.logicalDeviceId, [
-      {
-        state: 'current',
-        accessEpoch: bundle.current.accessEpoch,
-        version: bundle.current.version,
-        key: bundle.current.key,
-      },
-      ...(bundle.previous ? [{
-        state: 'previous' as const,
-        accessEpoch: bundle.previous.accessEpoch,
-        version: bundle.previous.version,
-        key: bundle.previous.key,
-      }] : []),
-    ]);
+    const store = this.credentialStore(context), credential = await store.load(bundle.logicalDeviceId);
+    try {
+      this.assertAccount(context);
+      const keys = [
+        {
+          state: 'current' as const,
+          accessEpoch: bundle.current.accessEpoch,
+          version: bundle.current.version,
+          key: bundle.current.key,
+        },
+        ...(bundle.previous ? [{
+          state: 'previous' as const,
+          accessEpoch: bundle.previous.accessEpoch,
+          version: bundle.previous.version,
+          key: bundle.previous.key,
+        }] : []),
+      ];
+      if (!credential?.rootCredentialRef) return await store.replacePresenceKeys(bundle.logicalDeviceId, keys);
+      if (bundle.current.deviceConfirmed) return await store.replaceRegistrationPresenceKeys(bundle.logicalDeviceId,
+        keys.filter(key => key.state === 'current' || bundle.previous?.deviceConfirmed));
+      // Keep the writer's unresolved install material for explicit recovery,
+      // but never publish it as alias nearby evidence or a confirmed root key.
+      await store.saveRegistrationPresenceCandidate(bundle.logicalDeviceId, keys[0]);
+    } finally { if (credential) clearBleControllerCredentialSecrets(credential); }
   }
 
   private async open(
@@ -1218,8 +1889,10 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
     scanTimeoutMs: number,
     context: DeviceV2AccountContext,
     admission?: BleDirectConnectionAdmission,
+    taskWindow?:{deadline:AdminTaskDeadline;signal:AbortSignal;guarded:BleDirectConnectionAdmission},
   ): Promise<void> {
     this.assertAccount(context);
+    if(taskWindow&&(this.active||generation!==this.generation))throw Error('TASK_CONNECTION_CHANGED');
     // Draining background discovery belongs to this opening too. Otherwise
     // page exit can miss the not-yet-registered attempt and start a late scan.
     const presence = this.presence;
@@ -1267,7 +1940,7 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
         this.assertAccount(context);
         signal.throwIfAborted();
         if (generation !== this.generation) throw new Error('BLE_DIRECT_CONNECT_CANCELLED');
-        const link = this.trackLink(new CapacitorBleDirectRecordLink({
+        const link = this.trackLink(new CapacitorBleDirectRecordLink(taskWindow?.guarded??{
           signal: admission?.signal ?? signal,
           assertAcquire: () => admission?.assertAcquire(), assertActive: () => admission?.assertActive(),
           onAcquire: () => admission?.onAcquire?.(),
@@ -1275,7 +1948,9 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
         const cancelLink = () => { void link.disconnect().catch(() => undefined); };
         signal.addEventListener('abort', cancelLink, { once: true });
         try {
-          session = await this.client(link, context).connect(logicalDeviceId, target);
+          const client = this.client(link, context, this.typedDeviceAllowed(logicalDeviceId,context), this.maintenanceEnabled === true);
+          session = await client.connect(logicalDeviceId, target,taskWindow);
+          if (this.admittedTypedTasks === true) this.taskClients.set(session, client);
           this.trackSession(session, link);
           await this.assertAccountOrClose(context, session);
         } catch (error) {
@@ -1373,10 +2048,11 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
 
   private trackSession(session: BleDirectSession, link: BleDirectRecordLink): void {
     this.accountSessions.add(session);
-    let unsubscribe = () => undefined;
+    let unsubscribe: () => void = () => undefined;
     unsubscribe = session.subscribeClosed(() => {
       unsubscribe();
       this.accountSessions.delete(session);
+      this.taskClients.delete(session);
       this.accountLinks.delete(link);
     });
   }
@@ -1476,6 +2152,7 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
               accessEpoch: presence.accessEpoch,
               version: presence.version,
               key: presence.key.slice(),
+              ...(credential.presenceBinding ? { registrationBinding: { ...credential.presenceBinding } } : {}),
             });
           }
           if (!presenceKeys.length) { this.clearNearby([logicalDeviceId]); continue; }
@@ -1492,9 +2169,9 @@ export class DeviceV2BleService implements EdgeGatewayChildControl {
         matching = matching.then(async () => {
           if (finished || signal.aborted || matchError) return;
           this.assertAccount(context);
-          const logicalDeviceId = await matchAuthorizedBlePresence(target.profile, authorized);
+          const logicalDeviceIds = await matchAuthorizedBlePresenceRegistrations(target.profile, authorized);
           this.assertAccount(context);
-          if (!finished && !signal.aborted && logicalDeviceId) this.markNearby(logicalDeviceId);
+          if (!finished && !signal.aborted) for (const id of logicalDeviceIds) this.markNearby(id);
         }).catch(error => { matchError ??= error; });
       });
       await matching;

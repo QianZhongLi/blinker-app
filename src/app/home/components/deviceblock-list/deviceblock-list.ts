@@ -1,3 +1,4 @@
+import { DeviceRegistrationDirectoryService } from 'src/app/core/services/device-registration-directory.service';
 import {
   AfterViewInit,
   ChangeDetectionStrategy,
@@ -8,6 +9,7 @@ import {
   EventEmitter,
   Input,
   OnDestroy,
+  Optional,
   Output,
   ViewChild,
 } from '@angular/core';
@@ -44,6 +46,8 @@ export class DeviceblockListComponent implements AfterViewInit, OnDestroy {
   private sortable: any;
   private isSorting = false;
   private sortingOrder?: string[];
+  private sortingRawOrder?: string[];
+  private sortingSlots?: Array<{ node: HTMLElement; anchor: Comment }>;
   private suppressNavigationUntil = 0;
 
   private readonly sortableOptions = {
@@ -63,7 +67,9 @@ export class DeviceblockListComponent implements AfterViewInit, OnDestroy {
     preventOnFilter: false,
     dataIdAttr: 'data-id',
     onChoose: () => {
-      this.sortingOrder = this.deviceDataList;
+      this.sortingRawOrder = this.rawDeviceDataList;
+      this.sortingOrder = this.deviceDataList.slice();
+      this.captureSortingSlots();
       this.isSorting = true;
       this.suppressNavigationUntil = Number.POSITIVE_INFINITY;
 
@@ -73,7 +79,9 @@ export class DeviceblockListComponent implements AfterViewInit, OnDestroy {
       // `onChoose` reserves the gesture as soon as the long-press delay ends.
       // Keep this as a fallback in case Sortable changes that event ordering.
       if (!this.isSorting) {
-        this.sortingOrder = this.deviceDataList;
+        this.sortingRawOrder = this.rawDeviceDataList;
+        this.sortingOrder = this.deviceDataList.slice();
+        this.captureSortingSlots();
         this.isSorting = true;
         this.suppressNavigationUntil = Number.POSITIVE_INFINITY;
 
@@ -81,14 +89,20 @@ export class DeviceblockListComponent implements AfterViewInit, OnDestroy {
       }
     },
     onEnd: (event: any) => {
-      if (event.oldIndex !== event.newIndex) {
-        const order = this.sortable.toArray();
-        const container = this.sortbox.nativeElement;
-
-        // Restore Angular's previous DOM order before it applies the sorted list.
-        event.item.remove();
-        container.insertBefore(event.item, container.children[event.oldIndex] ?? null);
-        void this.saveDeviceList(order);
+      const displayed = this.sortingOrder, raw = this.sortingRawOrder;
+      if (displayed && raw && this.sortable) {
+        const order: string[] = this.sortable.toArray();
+        // Pointer indices belong to the folded DOM. Keep that DOM unchanged
+        // throughout the gesture and identify both movement and restoration by ID.
+        const visible = new Set(displayed);
+        const valid = order.length === displayed.length && new Set(order).size === order.length
+          && order.every(id => visible.has(id));
+        const restored = this.restoreSortingSlots();
+        if (valid && restored && order.some((id, i) => id !== displayed[i])) {
+          let i = 0;
+          const merged = raw.map(id => visible.has(id) ? order[i++] : id);
+          void this.saveDeviceList(merged);
+        }
       }
 
       this.finishSorting();
@@ -97,9 +111,35 @@ export class DeviceblockListComponent implements AfterViewInit, OnDestroy {
     onUnchoose: () => queueMicrotask(() => this.finishSorting()),
   };
 
+  private captureSortingSlots(): void {
+    const container = this.sortbox.nativeElement;
+    this.sortingSlots = (this.sortingOrder ?? []).map(id => {
+      const node = Array.from(container.children).find((n: HTMLElement) => n.dataset['id'] === id) as HTMLElement;
+      if (!node) return undefined;
+      const anchor = container.ownerDocument.createComment('device-sort-slot');
+      container.insertBefore(anchor, node);
+      return { node, anchor };
+    }).filter((slot): slot is { node: HTMLElement; anchor: Comment } => !!slot);
+  }
+
+  private restoreSortingSlots(): boolean {
+    const container = this.sortbox.nativeElement, slots = this.sortingSlots;
+    this.sortingSlots = undefined;
+    const valid = !!slots && slots.length === this.sortingOrder?.length
+      && slots.every(s => s.anchor.parentNode === container && s.node.parentNode === container);
+    if (valid) for (const slot of slots) container.insertBefore(slot.node, slot.anchor);
+    for (const slot of slots ?? []) slot.anchor.remove();
+    return valid;
+  }
+
   get deviceDataList(): string[] {
     if (this.sortingOrder) return this.sortingOrder;
 
+    const raw = this.rawDeviceDataList;
+    return this.isSorting ? raw : this.dataService.registrationDisplayIds?.(raw) ?? raw;
+  }
+
+  private get rawDeviceDataList(): string[] {
     const list: string[] = typeof this.roomName === 'undefined'
       ? this.dataService.device?.list || []
       : this.dataService.room?.dict?.[this.roomName] || [];
@@ -133,7 +173,8 @@ export class DeviceblockListComponent implements AfterViewInit, OnDestroy {
     private dataService: DataService,
     private deviceUi: DeviceUiPort,
     private cd: ChangeDetectorRef,
-    destroyRef: DestroyRef
+    destroyRef: DestroyRef,
+    @Optional() private readonly registrationDirectory?: DeviceRegistrationDirectoryService,
   ) {
     this.dataService.userDataLoader
       .pipe(takeUntilDestroyed(destroyRef))
@@ -147,6 +188,9 @@ export class DeviceblockListComponent implements AfterViewInit, OnDestroy {
         this.cd.markForCheck();
         this.refreshCardStates();
       });
+
+    this.dataService.deviceDirectoryChanged?.pipe(takeUntilDestroyed(destroyRef))
+      .subscribe(() => this.cd.markForCheck());
 
     this.deviceUi.appActive
       .pipe(takeUntilDestroyed(destroyRef))
@@ -212,10 +256,15 @@ export class DeviceblockListComponent implements AfterViewInit, OnDestroy {
     if (!this.sortable) return;
 
     if (typeof this.roomName === 'undefined') {
-      this.deviceDataList = order;
-
-      if (this.dataService.auth) void this.userService.saveUserConfig({ deviceList: order });
-
+      try {
+        this.dataService.saveDeviceOrder(order);
+        // Keep the legacy sync path; local durability is acknowledged separately.
+        if (this.dataService.auth) void this.userService.saveUserConfig({ deviceList: order });
+      } catch {
+        const toast = await this.toast.create({ message: '设备顺序未保存，请刷新设备列表后重试。', duration: 3000 });
+        await toast.present();
+      }
+      this.cd.markForCheck();
       return;
     }
 
@@ -242,9 +291,11 @@ export class DeviceblockListComponent implements AfterViewInit, OnDestroy {
 
   private finishSorting() {
     if (!this.isSorting) return;
+    if (this.sortingSlots) this.restoreSortingSlots();
 
     this.isSorting = false;
     this.sortingOrder = undefined;
+    this.sortingRawOrder = undefined;
     this.suppressNavigationUntil = Date.now() + 300;
 
     this.setParentGesturesEnabled(true);
@@ -266,7 +317,8 @@ export class DeviceblockListComponent implements AfterViewInit, OnDestroy {
 
     this.cardRead = controller;
 
-    void this.deviceUi.refreshCardStates(this.deviceDataList, controller.signal)
+    void Promise.allSettled([this.deviceUi.refreshCardStates(this.deviceDataList, controller.signal),
+      this.registrationDirectory?.refresh(this.rawDeviceDataList, controller.signal)])
       .finally(() => {
         if (this.cardRead === controller) this.cardRead = undefined;
       });

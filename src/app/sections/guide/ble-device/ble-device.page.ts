@@ -1,9 +1,12 @@
+import { AppVisibilityService } from '../../../core/services/app-visibility.service';
+import { BleAccessRegistrationGuide } from './ble-access-registration-guide';
 import { FormsModule } from '@angular/forms';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
   OnDestroy,
+  Optional,
 } from '@angular/core';
 
 import {
@@ -55,6 +58,12 @@ type BleEnrollmentPhase =
 })
 export class BleDeviceGuidePage implements OnDestroy {
   deviceName = '';
+  cloudIdentityConflict = false;
+  readonly registration: BleAccessRegistrationGuide;
+  registrationReady = false;
+  private foreground = true;
+  private viewActive = false;
+  unoFirstSetup=false;
   phase: BleEnrollmentPhase = 'idle';
   error = '';
   logicalDeviceId = '';
@@ -75,11 +84,17 @@ export class BleDeviceGuidePage implements OnDestroy {
     private readonly navController: NavController,
     private readonly translate: TranslateService,
     private readonly changeDetector: ChangeDetectorRef,
+    @Optional() appVisibility?: AppVisibilityService,
   ) {
+    this.registration = new BleAccessRegistrationGuide(ble,
+      () => this.foreground && this.viewActive && !!this.data.auth?.accessToken && ['idle','failed'].includes(this.phase),
+      () => this.changeDetector.markForCheck(), id => { this.registrationReady = true; this.logicalDeviceId = id; this.endpointCount = 0; this.phase = 'ready'; this.error = ''; });
+    if (appVisibility) this.subscriptions.add(appVisibility.active.subscribe(active => { this.foreground = active; if (!active) { this.operation++; this.recovery?.abort(); this.registration.retire(); this.phase='idle'; this.candidates=[]; this.logicalDeviceId=''; this.registrationReady=false; void this.closeSession(); this.changeDetector.markForCheck(); } }));
     this.observedSessionEpoch = this.data.sessionEpoch;
     this.subscriptions.add(this.data.authDataChanged.subscribe(() => {
       if (this.observedSessionEpoch === this.data.sessionEpoch) return;
       this.observedSessionEpoch = this.data.sessionEpoch;
+      this.registration.retire(true); this.registrationReady=false;
       this.operation += 1;
       this.recovery?.abort();
       this.phase = 'idle';
@@ -97,7 +112,7 @@ export class BleDeviceGuidePage implements OnDestroy {
   }
 
   get busy(): boolean {
-    return this.phase === 'discovering' || this.phase === 'enrolling' || this.phase === 'recovering';
+    return this.registration.busy || this.phase === 'discovering' || this.phase === 'enrolling' || this.phase === 'recovering';
   }
 
   get actionKey(): string {
@@ -108,12 +123,17 @@ export class BleDeviceGuidePage implements OnDestroy {
     return 'DEVICE_GUIDE.BLE_START';
   }
 
+  get registrationName(): string { return this.deviceName.trim() || this.translate.instant('DEVICE_GUIDE.DEFAULT_DEVICE_NAME'); }
+  get registrationBlocked(): boolean { return this.busy || this.phase === 'selecting'; }
+
   ionViewWillEnter(): void {
+    this.viewActive = true;
     if (!this.data.auth?.accessToken) {
       void this.navController.navigateRoot('/login');
       return;
     }
     void this.loadPending(this.operation);
+    void this.registration.loadLocal();
   }
 
   private async loadPending(operation: number): Promise<void> {
@@ -132,6 +152,7 @@ export class BleDeviceGuidePage implements OnDestroy {
   async resumeEnrollment(logicalDeviceId: string): Promise<void> {
     if (this.busy || this.recovery || this.phase === 'ready' || !this.pendingEnrollments.includes(logicalDeviceId)) return;
     if (!this.data.auth?.accessToken) return;
+    this.registration.retire(); this.registrationReady=false;
     const operation = ++this.operation;
     const recovery = this.recovery = new AbortController();
     this.phase = 'recovering';
@@ -139,6 +160,17 @@ export class BleDeviceGuidePage implements OnDestroy {
     this.error = '';
     this.changeDetector.markForCheck();
     try {
+      const kind=await this.ble.enrollmentRecoveryKind(logicalDeviceId);
+      if(operation!==this.operation||recovery.signal.aborted)throw Error('UNO_GUIDE_RETIRED');
+      if(kind==='uno'){
+        if(operation!==this.operation||recovery.signal.aborted)throw Error('UNO_GUIDE_RETIRED');
+        const result=await this.ble.coordinateUnoEnrollment(logicalDeviceId,recovery.signal);
+        if(operation!==this.operation||recovery.signal.aborted)throw Error('UNO_GUIDE_RETIRED');
+        await this.users.getAllInfo();
+        if(operation!==this.operation||recovery.signal.aborted)throw Error('UNO_GUIDE_RETIRED');
+        this.logicalDeviceId=result.logicalDeviceId;this.phase='ready';
+        await this.navController.navigateForward('/tools/esp32-provision',{queryParams:{unoDeviceId:result.logicalDeviceId}});return;
+      }
       await this.acceptEnrollment(await this.ble.resume(logicalDeviceId, recovery.signal), operation);
     } catch (error) {
       this.fail(operation, error);
@@ -154,6 +186,7 @@ export class BleDeviceGuidePage implements OnDestroy {
       return;
     }
 
+    this.registration.retire(); this.registrationReady=false;
     const operation = ++this.operation;
     this.phase = 'discovering';
     this.error = '';
@@ -203,6 +236,18 @@ export class BleDeviceGuidePage implements OnDestroy {
     this.phase = 'enrolling';
     this.changeDetector.markForCheck();
 
+    if(this.unoFirstSetup){
+      const epoch=this.data.sessionEpoch,abort=this.recovery=new AbortController();
+      const check=()=>{if(operation!==this.operation||epoch!==this.data.sessionEpoch)throw Error('UNO_GUIDE_RETIRED');abort.signal.throwIfAborted();};
+      try {
+        const result=await this.ble.enrollUno(target,{displayName:this.deviceName.trim()||this.translate.instant('DEVICE_GUIDE.DEFAULT_DEVICE_NAME')},check,abort.signal);
+        check();await this.users.getAllInfo();check();
+        this.logicalDeviceId=result.logicalDeviceId;this.phase='ready';this.candidates=[];
+        await this.navController.navigateForward('/tools/esp32-provision',{queryParams:{unoDeviceId:result.logicalDeviceId}});
+        check();return;
+      }finally{if(this.recovery===abort)this.recovery=undefined;}
+    }
+
     const result = await this.ble.enroll(target, {
       displayName: this.deviceName.trim()
         || this.translate.instant('DEVICE_GUIDE.DEFAULT_DEVICE_NAME'),
@@ -230,6 +275,7 @@ export class BleDeviceGuidePage implements OnDestroy {
   private fail(operation: number, error: unknown): void {
     if (operation !== this.operation) return;
     if (operation !== this.operation) return;
+    this.cloudIdentityConflict = error instanceof GatewayHttpError && error.httpStatus === 409 && error.code === 'DEVICE_V2_BLE_CLOUD_IDENTITY_CONFLICT';
     console.error('[BLE_DIRECT_ENROLLMENT]', error instanceof Error ? error.message : 'UNKNOWN');
     this.phase = 'failed';
     this.candidates = [];
@@ -241,7 +287,14 @@ export class BleDeviceGuidePage implements OnDestroy {
   async finish(): Promise<void> {
     const operation = this.operation;
     const logicalDeviceId = this.logicalDeviceId;
-    if (logicalDeviceId) await this.users.getAllInfo();
+    try { if (logicalDeviceId) await this.users.getAllInfo(); }
+    catch {
+      if (operation === this.operation) {
+        this.error = this.translate.instant('DEVICE_GUIDE.BLE_REGISTRATION_REFRESH_FAILED');
+        this.changeDetector.markForCheck();
+      }
+      return;
+    }
     if (operation !== this.operation) return;
     await this.closeSession();
     if (operation !== this.operation) return;
@@ -251,6 +304,7 @@ export class BleDeviceGuidePage implements OnDestroy {
   }
 
   ionViewWillLeave(): void {
+    this.viewActive=false; this.registration.retire(true); this.registrationReady=false;
     this.operation += 1;
     this.recovery?.abort();
     this.pendingEnrollments = [];
@@ -265,6 +319,7 @@ export class BleDeviceGuidePage implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.viewActive=false; this.registration.retire(true);
     this.operation += 1;
     this.recovery?.abort();
     this.subscriptions.unsubscribe();
@@ -278,6 +333,7 @@ export class BleDeviceGuidePage implements OnDestroy {
   }
 
   private messageOf(error: unknown): string {
+    if (error instanceof GatewayHttpError && error.code === 'DEVICE_V2_BLE_CLOUD_IDENTITY_CONFLICT') return this.translate.instant('DEVICE_GUIDE.BLE_CLOUD_IDENTITY_CONFLICT');
     if (error instanceof GatewayHttpError) {
       if (error.httpStatus === 409 && error.code === 'DEVICE_V2_BLE_RESET_REQUIRED') {
         return this.translate.instant('DEVICE_GUIDE.BLE_RESET_REQUIRED');

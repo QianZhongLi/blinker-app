@@ -15,7 +15,7 @@
     .content {
         display: flex;
         justify-content: flex-end;
-        font-size: 12px;
+        font-size: var(--device-type-sm, 12px);
         width: 50%;
         text-align: center;
     }

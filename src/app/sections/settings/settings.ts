@@ -10,6 +10,16 @@ import { HomeBackgroundPickerComponent } from './home-background-picker';
 import { GeolocationService } from 'src/app/core/services/geolocation.service';
 import { SpatialHomeService } from 'src/app/core/services/spatial-home.service';
 import { SpatialAssetStoreService } from 'src/app/core/services/spatial-asset-store.service';
+import {
+  AppearanceService,
+  AppAppearanceTheme,
+  AppFontSize
+} from 'src/app/core/services/appearance.service';
+import {
+  VoiceAssistantId,
+  VoiceAssistantService
+} from 'src/app/core/services/voice-assistant.service';
+import { XiaozhiBridgeService } from 'src/app/core/services/xiaozhi-bridge.service';
 
 @Component({
   selector: 'page-settings',
@@ -29,7 +39,10 @@ export class SettingsPage implements OnInit {
   amapKeyVisible = false;
   amapSecurityKeyVisible = false;
   home3dModelName = '';
+  home3dModelReadError = false;
   home3dModelImporting = false;
+  xiaozhiBridgeUrl = '';
+  xiaozhiBridgeChecking = false;
   private readonly allowNoticeKey = 'blinker.allowNotice';
   private lastMqttRefreshAt = 0;
   private backgroundPickerOpening = false;
@@ -44,7 +57,10 @@ export class SettingsPage implements OnInit {
     private modalCtrl: ModalController,
     private geolocationService: GeolocationService,
     private spatialHomeService: SpatialHomeService,
-    private spatialAssetStore: SpatialAssetStoreService
+    private spatialAssetStore: SpatialAssetStoreService,
+    public appearanceService: AppearanceService,
+    public voiceAssistant: VoiceAssistantService,
+    private xiaozhiBridge: XiaozhiBridgeService
   ) {
     if (plt.is('android')) this.isAndroid = true;
     this.allowNotice = localStorage.getItem(this.allowNoticeKey) === '1';
@@ -52,10 +68,23 @@ export class SettingsPage implements OnInit {
     this.amapApiUrl = mapConfig.apiUrl;
     this.amapKey = mapConfig.apiKey;
     this.amapSecurityKey = mapConfig.securityKey;
+    this.xiaozhiBridgeUrl = this.voiceAssistant.bridgeUrl;
   }
 
   ngOnInit() {
     void this.refreshHome3dModel();
+  }
+
+  ionViewWillEnter() {
+    void this.refreshHome3dModel();
+  }
+
+  get spatialStorageOrigin() {
+    return window.location.origin;
+  }
+
+  get spatialStorageRoom() {
+    return this.spatialHomeService.roomLabel(this.spatialHomeService.active);
   }
 
   get statusDisplayMode() {
@@ -76,6 +105,43 @@ export class SettingsPage implements OnInit {
 
   setDeviceCardDisplayMode(mode: string) {
     this.deviceService.setDeviceCardDisplayMode(mode);
+  }
+
+  setAppearanceTheme(theme: AppAppearanceTheme) {
+    this.appearanceService.setTheme(theme);
+  }
+
+  setFontSize(size: AppFontSize) {
+    this.appearanceService.setFontSize(size);
+  }
+
+  setVoiceAssistant(assistant: VoiceAssistantId) {
+    this.voiceAssistant.setAssistant(assistant);
+    if (assistant !== 'xiaozhi') this.xiaozhiBridge.disconnect();
+  }
+
+  saveXiaozhiBridgeUrl() {
+    if (!this.voiceAssistant.setBridgeUrl(this.xiaozhiBridgeUrl)) {
+      this.noticeService.showToast('请输入完整的小智桥接地址');
+      return false;
+    }
+    this.xiaozhiBridgeUrl = this.voiceAssistant.bridgeUrl;
+    this.xiaozhiBridge.disconnect();
+    this.noticeService.showToast('小智桥接地址已保存');
+    return true;
+  }
+
+  async testXiaozhiBridge() {
+    if (this.xiaozhiBridgeChecking) return;
+    if (!this.saveXiaozhiBridgeUrl()) return;
+    this.xiaozhiBridgeChecking = true;
+    try {
+      const result = await this.xiaozhiBridge.probe();
+      if (result.ok) this.xiaozhiBridgeUrl = this.voiceAssistant.bridgeUrl;
+      this.noticeService.showToast(result.message);
+    } finally {
+      this.xiaozhiBridgeChecking = false;
+    }
   }
 
   async setViewMode(mode: 'home' | 'gis' | '2d' | '3d') {
@@ -157,6 +223,7 @@ export class SettingsPage implements OnInit {
     try {
       const stored = await this.spatialAssetStore.importGlb(storageId, file);
       this.home3dModelName = stored.name;
+      this.home3dModelReadError = false;
       this.viewService.clearHome3dPreview(storageId);
       this.viewService.setViewMode('3d', false);
       this.noticeService.showToast('3D 模型已保存到本机');
@@ -192,8 +259,9 @@ export class SettingsPage implements OnInit {
     try {
       const stored = await this.spatialAssetStore.readGlb(this.spatialHomeService.getStorageIds().glb);
       this.home3dModelName = stored?.name || '';
+      this.home3dModelReadError = false;
     } catch (_error) {
-      this.home3dModelName = '';
+      this.home3dModelReadError = true;
     }
   }
 

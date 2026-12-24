@@ -6,15 +6,9 @@ export function sha256(password) {
 }
 
 export function arrayRemove(array, index) {
-    if (index <= (array.length - 1)) {
-        for (var i = index; i < array.length; i++) {
-            array[i] = array[i + 1];
-        }
-    }
-    else {
-        // throw new Error('超出最大索引！');
-    }
-    array.length = array.length - 1;
+    if (!Array.isArray(array)) return array;
+    if (!Number.isInteger(index) || index < 0 || index >= array.length) return array;
+    array.splice(index, 1);
     return array;
 }
 

@@ -1,0 +1,1839 @@
+/*
+ * Blinker Liquid Glass
+ *
+ * The material samples the real page through backdrop-filter. Highlights are
+ * neutral; the restrained red/blue rim is blended over that sampled content.
+ * Keeping the optical layer in CSS also avoids rectangular SVG filter regions
+ * leaking outside rounded cards.
+ */
+
+.blinker-liquid-filter-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+html[data-blinker-theme^='glass-'] {
+  --liquid-page-x: 50vw;
+  --liquid-page-y: 18vh;
+  --liquid-x: 26%;
+  --liquid-y: 14%;
+  --liquid-angle: 132deg;
+  --liquid-shift-x: 0px;
+  --liquid-shift-y: 0px;
+  --liquid-radius-card: 24px;
+  --liquid-radius-section: 24px;
+  --liquid-radius-control: 15px;
+  --liquid-blur: 20px;
+  --liquid-saturation: 1.68;
+  --liquid-brightness: 1.07;
+  --liquid-backdrop-filter: blur(20px) saturate(168%) brightness(107%);
+  --liquid-panel-layer: linear-gradient(145deg, rgba(255, 255, 255, 0.46), rgba(255, 255, 255, 0.14));
+  --liquid-panel-strong: linear-gradient(145deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.24));
+  --liquid-spectrum-opacity: 0.54;
+  --liquid-depth-shadow: 0 9px 22px rgba(35, 57, 72, 0.1), 0 2px 4px rgba(35, 57, 72, 0.07);
+  --liquid-inner-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -1px 0 rgba(54, 83, 102, 0.12);
+  --liquid-wallpaper:
+    linear-gradient(118deg, rgba(37, 146, 248, 0.15) 0%, rgba(37, 146, 248, 0) 39%),
+    linear-gradient(302deg, rgba(51, 202, 164, 0.12) 0%, rgba(51, 202, 164, 0) 43%),
+    linear-gradient(61deg, rgba(72, 102, 180, 0.08) 0%, rgba(72, 102, 180, 0) 46%),
+    linear-gradient(180deg, #eaf2f7 0%, #f8fafc 48%, #e7eef3 100%);
+}
+
+html[data-blinker-theme='glass-ios26'] {
+  --liquid-blur: 7px;
+  --liquid-saturation: 1.56;
+  --liquid-brightness: 1.03;
+  --liquid-backdrop-filter: blur(7px) saturate(156%) brightness(103%);
+  --liquid-panel-layer: rgba(248, 252, 255, 0.16);
+  --liquid-panel-strong: rgba(250, 253, 255, 0.24);
+  --liquid-spectrum-opacity: 0;
+  --liquid-depth-shadow: 0 12px 28px rgba(18, 39, 55, 0.14), 0 2px 5px rgba(18, 39, 55, 0.08);
+  --liquid-inner-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 1px 0 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(42, 70, 89, 0.06);
+}
+
+html[data-blinker-theme='glass-frost'] {
+  --liquid-blur: 30px;
+  --liquid-saturation: 1.38;
+  --liquid-backdrop-filter: blur(30px) saturate(138%) brightness(106%);
+  --liquid-panel-layer: linear-gradient(145deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.46));
+  --liquid-panel-strong: linear-gradient(145deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.6));
+  --liquid-spectrum-opacity: 0.42;
+}
+
+html[data-blinker-theme='glass-clear'] {
+  --liquid-blur: 10px;
+  --liquid-saturation: 1.82;
+  --liquid-backdrop-filter: blur(10px) saturate(182%) brightness(108%);
+  --liquid-panel-layer: linear-gradient(145deg, rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0.13));
+  --liquid-panel-strong: linear-gradient(145deg, rgba(255, 255, 255, 0.56), rgba(255, 255, 255, 0.21));
+  --liquid-spectrum-opacity: 0.58;
+}
+
+html[data-blinker-theme='glass-prism'] {
+  --liquid-blur: 16px;
+  --liquid-saturation: 1.92;
+  --liquid-backdrop-filter: blur(16px) saturate(192%) brightness(108%);
+  --liquid-spectrum-opacity: 0.94;
+  --liquid-inner-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), inset 0 -1px 0 rgba(57, 87, 108, 0.14);
+}
+
+html[data-blinker-theme^='glass-'] body {
+  color: #243746;
+  background: #edf4f8;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route .bg,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route ion-content,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .settings-page {
+  --background: var(--liquid-wallpaper) !important;
+  background: var(--liquid-wallpaper) !important;
+  background-attachment: fixed !important;
+}
+
+/* Shared optical surface. */
+html[data-blinker-theme^='glass-'] .liquid-glass-surface,
+html[data-blinker-theme^='glass-'] .liquid-glass-control,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-options > button {
+  --liquid-local-fill: var(--liquid-panel-layer);
+  position: relative;
+  overflow: hidden;
+  border: 0 !important;
+  background: var(--liquid-local-fill) !important;
+  box-shadow: var(--liquid-inner-shadow), var(--liquid-depth-shadow) !important;
+  -webkit-backdrop-filter: var(--liquid-backdrop-filter);
+  backdrop-filter: var(--liquid-backdrop-filter);
+}
+
+html[data-blinker-theme^='glass-'] .liquid-glass-surface::before,
+html[data-blinker-theme^='glass-'] .liquid-glass-control::before,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-options > button::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  opacity: 0.66;
+  background:
+    radial-gradient(ellipse 64% 54% at var(--liquid-x) var(--liquid-y), rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.14) 31%, transparent 61%),
+    linear-gradient(var(--liquid-angle), rgba(255, 255, 255, 0.42), transparent 24% 76%, rgba(255, 255, 255, 0.22));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(41, 65, 82, 0.1);
+  mix-blend-mode: soft-light;
+  transform: translate3d(var(--liquid-shift-x), var(--liquid-shift-y), 0) scale(1.018);
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease;
+  pointer-events: none;
+}
+
+html[data-blinker-theme^='glass-'] .liquid-glass-surface::after,
+html[data-blinker-theme^='glass-'] .liquid-glass-control::after,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-options > button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  padding: 1.2px;
+  border-radius: inherit;
+  opacity: var(--liquid-spectrum-opacity);
+  background: conic-gradient(from var(--liquid-angle) at var(--liquid-x) var(--liquid-y),
+    rgba(255, 255, 255, 0.78) 0deg,
+    rgba(255, 255, 255, 0.16) 42deg,
+    rgba(255, 45, 58, 0.7) 76deg,
+    rgba(255, 255, 255, 0.08) 116deg,
+    rgba(255, 255, 255, 0.12) 190deg,
+    rgba(38, 82, 255, 0.72) 236deg,
+    rgba(255, 255, 255, 0.1) 286deg,
+    rgba(255, 255, 255, 0.78) 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  mix-blend-mode: screen;
+  -webkit-backdrop-filter: blur(1.5px) saturate(220%) contrast(112%) brightness(106%);
+  backdrop-filter: blur(1.5px) saturate(220%) contrast(112%) brightness(106%);
+  filter: saturate(1.06) brightness(1.03);
+  pointer-events: none;
+}
+
+/* app-appearance.scss intentionally has broad !important compatibility rules.
+ * Match its route specificity so the optical material wins on settings pages. */
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .liquid-glass-surface,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .liquid-glass-control,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-options > button {
+  border: 0 !important;
+  background: var(--liquid-local-fill) !important;
+  box-shadow: var(--liquid-inner-shadow), var(--liquid-depth-shadow) !important;
+  -webkit-backdrop-filter: var(--liquid-backdrop-filter) !important;
+  backdrop-filter: var(--liquid-backdrop-filter) !important;
+}
+
+html[data-blinker-theme^='glass-'] .liquid-glass-surface > *,
+html[data-blinker-theme^='glass-'] .liquid-glass-control > *,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-options > button > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* iOS 26 layer model:
+ * 1. page/image behind the element = Background
+ * 2. the element backdrop-filter + translucent fill = Duplicate UI Layer
+ * 3. normal descendants = UI Layer (always sharp)
+ * 4. the masked ::before rim plus ::after reflection = Coating Layer
+ * The coating never follows the pointer. Its edge colour only comes from the
+ * real background sampled by the RGB displacement filter. */
+html[data-blinker-theme='glass-ios26'] :is(
+  .liquid-glass-surface,
+  .liquid-glass-control,
+  body.blinker-settings-route .theme-options > button
+) {
+  isolation: isolate;
+  border: 1px solid rgba(255, 255, 255, 0.76) !important;
+  corner-shape: squircle;
+  background: var(--liquid-local-fill) !important;
+}
+
+html[data-blinker-theme='glass-ios26'] :is(
+  .liquid-glass-surface,
+  .liquid-glass-control,
+  body.blinker-settings-route .theme-options > button
+)::before {
+  inset: 0;
+  padding: 0;
+  opacity: 1;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: none;
+  -webkit-mask: none;
+  mask: none;
+  mix-blend-mode: normal;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transform: none;
+  transition: none;
+}
+
+html[data-blinker-theme='glass-ios26'] :is(
+  .liquid-glass-surface,
+  .liquid-glass-control,
+  body.blinker-settings-route .theme-options > button
+)::after {
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  opacity: 1;
+  background: transparent;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 1px 0 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0 rgba(42, 70, 89, 0.08);
+  -webkit-mask: none;
+  mask: none;
+  mix-blend-mode: normal;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  filter: none;
+}
+
+/* Home navigation and device collection. */
+html[data-blinker-theme^='glass-'] body.blinker-home-route view-home > ion-header {
+  background: transparent;
+  box-shadow: none;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route view-home > ion-header > ion-toolbar {
+  --background: rgba(248, 252, 255, 0.64) !important;
+  --color: #243746;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.78);
+  border-radius: 0;
+  box-shadow: inset 0 -1px 0 rgba(72, 104, 126, 0.12), 0 7px 20px rgba(43, 72, 91, 0.08);
+  -webkit-backdrop-filter: blur(24px) saturate(1.72);
+  backdrop-filter: blur(24px) saturate(1.72);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route view-home > ion-header > ion-toolbar ion-button,
+html[data-blinker-theme^='glass-'] body.blinker-home-route view-home > ion-header > ion-toolbar ion-menu-button {
+  --color: #294253;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route .app-connection-title small {
+  color: #607887;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route .room-bar {
+  width: calc(100% - 24px);
+  height: 42px;
+  margin: 10px 12px 0;
+  padding: 0 8px 0 2px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  border-radius: 21px;
+  color: #657987;
+  background: rgba(255, 255, 255, 0.38);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.84), 0 7px 20px rgba(49, 74, 91, 0.08);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route .room-bar .room-btn img {
+  width: 24px;
+  filter: saturate(0.82) contrast(1.04);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route .room-bar .selected {
+  color: #087cf0;
+  font-weight: 600;
+  transform: none;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route .devicebox {
+  padding: 2px 12px 28px;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route deviceblock {
+  flex: 0 0 calc(50% - 6px);
+  width: calc(50% - 6px);
+  margin-top: 12px;
+  overflow: visible;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route deviceblock .block {
+  --liquid-local-fill: linear-gradient(145deg, rgba(255, 255, 255, 0.46), rgba(242, 249, 253, 0.16));
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: 1.6 / 1;
+  border-radius: var(--liquid-radius-card) !important;
+  color: #2a3f4e;
+  transition: transform 190ms cubic-bezier(0.2, 0.82, 0.2, 1), box-shadow 190ms ease, opacity 180ms ease;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route deviceblock .block::after {
+  border-radius: var(--liquid-radius-card);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route deviceblock .block.on {
+  --liquid-local-fill: linear-gradient(145deg, rgba(0, 112, 238, 0.58), rgba(45, 148, 245, 0.34));
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 58, 118, 0.22);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.7),
+    inset 0 -1px 0 rgba(0, 53, 112, 0.16),
+    0 13px 30px rgba(20, 96, 173, 0.2),
+    0 2px 5px rgba(25, 87, 153, 0.1) !important;
+}
+
+html[data-blinker-theme='glass-ios26'] body.blinker-home-route deviceblock .block {
+  --liquid-local-fill: rgba(248, 252, 255, 0.16);
+  box-sizing: border-box;
+  border: 0 !important;
+  border-radius: 8px !important;
+}
+
+html[data-blinker-theme='glass-ios26'] body.blinker-home-route deviceblock .block::before,
+html[data-blinker-theme='glass-ios26'] body.blinker-home-route deviceblock .block::after {
+  inset: 0;
+  border-radius: inherit !important;
+}
+
+html[data-blinker-theme='glass-ios26'] body.blinker-home-route deviceblock .block.on {
+  --liquid-local-fill: rgba(24, 137, 246, 0.48);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route deviceblock .block .switch {
+  width: clamp(38px, 9vw, 48px);
+  height: clamp(38px, 9vw, 48px);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  background: rgba(255, 255, 255, 0.5);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 6px 16px rgba(37, 74, 99, 0.12);
+  -webkit-backdrop-filter: blur(12px) saturate(1.7);
+  backdrop-filter: blur(12px) saturate(1.7);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route deviceblock .block.on .switch {
+  color: #087cf0;
+  background: rgba(255, 255, 255, 0.88);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route deviceblock .status-indicator {
+  top: 9%;
+  right: 9%;
+  color: #304958;
+  text-shadow: 0 1px 1px rgba(255, 255, 255, 0.72);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route deviceblock .block.on .status-indicator {
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 64, 128, 0.32);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route .space-banner-caption {
+  right: 10px;
+  bottom: 9px;
+  left: 10px;
+  min-height: 40px;
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  border-radius: 20px;
+  background: rgba(23, 42, 55, 0.42);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.34), 0 8px 22px rgba(11, 27, 39, 0.18);
+  -webkit-backdrop-filter: blur(18px) saturate(1.44);
+  backdrop-filter: blur(18px) saturate(1.44);
+}
+
+/* Settings navigation and grouped surfaces. */
+html[data-blinker-theme^='glass-'] body.blinker-settings-route ion-header > ion-toolbar {
+  --background: rgba(15, 130, 241, 0.76) !important;
+  border-bottom: 1px solid rgba(191, 239, 255, 0.48);
+  border-radius: 0;
+  box-shadow: inset 0 -1px rgba(255, 255, 255, 0.2), 0 7px 20px rgba(23, 91, 158, 0.17);
+  -webkit-backdrop-filter: blur(22px) saturate(1.65);
+  backdrop-filter: blur(22px) saturate(1.65);
+}
+
+/* Older settings modules use several card class names. Give every one the
+ * same optical material without requiring invasive template rewrites. */
+html[data-blinker-theme^='glass-'] body.blinker-settings-route :is(
+  .infobox,
+  .setting-box,
+  .setting-box0,
+  .interval-panel,
+  .empty-box,
+  .hint-box,
+  .status-summary,
+  .status-band,
+  .action-note,
+  .recommendation,
+  .space-location-panel,
+  b-top-box .top-box
+) {
+  position: relative;
+  overflow: hidden;
+  border: 0 !important;
+  border-radius: var(--liquid-radius-section) !important;
+  background:
+    var(--liquid-panel-layer) !important;
+  box-shadow: var(--liquid-inner-shadow), var(--liquid-depth-shadow) !important;
+  -webkit-backdrop-filter: var(--liquid-backdrop-filter) !important;
+  backdrop-filter: var(--liquid-backdrop-filter) !important;
+}
+
+/* Large tables and repeated rows keep the same tint and edge lighting without
+ * per-element SVG displacement, so long PWA lists remain responsive. */
+html[data-blinker-theme^='glass-'] body.blinker-settings-route :is(
+  .table-wrap,
+  .field-table-wrap,
+  b-item .item
+) {
+  border: 1px solid rgba(255, 255, 255, 0.7) !important;
+  border-radius: 18px !important;
+  background: rgba(249, 253, 255, 0.64) !important;
+  box-shadow:
+    inset 1px 0 0 rgba(255, 62, 74, 0.11),
+    inset -1px 0 0 rgba(53, 88, 255, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 10px 26px rgba(41, 72, 92, 0.1) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .settings-page::part(scroll) {
+  padding-bottom: max(26px, env(safe-area-inset-bottom));
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .app-info {
+  --liquid-local-fill: var(--liquid-panel-strong);
+  min-height: 96px;
+  margin: 15px 14px 0;
+  padding: 18px;
+  border-radius: var(--liquid-radius-section) !important;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .app-icon {
+  width: 52px;
+  height: 52px;
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  border-radius: 18px;
+  color: #087cf0;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.78), rgba(202, 235, 255, 0.48));
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.94), 0 8px 18px rgba(38, 112, 176, 0.12);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .app-copy strong {
+  color: #243746;
+  font-size: 17px;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .app-copy span {
+  color: #647986;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .app-refresh-button {
+  border: 1px solid rgba(255, 255, 255, 0.84);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.4);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.92), 0 5px 14px rgba(42, 94, 132, 0.1);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .settings-band {
+  margin: 14px 14px 0 !important;
+  border-radius: var(--liquid-radius-section) !important;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .settings-band::after {
+  border-radius: var(--liquid-radius-section);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .setting-row {
+  min-height: 58px;
+  padding-right: 17px;
+  padding-left: 17px;
+  border-color: rgba(92, 119, 137, 0.12) !important;
+  background: transparent !important;
+  color: #2b3f4d;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .setting-row.stacked {
+  padding-top: 17px;
+  padding-bottom: 17px;
+  gap: 12px;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .setting-title,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .setting-copy span {
+  color: #293d4b;
+  font-weight: 600;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .setting-subtitle,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .setting-copy small {
+  color: #71838e;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .segmented {
+  height: 40px;
+  padding: 3px;
+  gap: 3px;
+  overflow: visible;
+  border: 1px solid rgba(255, 255, 255, 0.64);
+  border-radius: var(--liquid-radius-control);
+  background: rgba(213, 226, 235, 0.34);
+  box-shadow: inset 0 1px 4px rgba(55, 93, 119, 0.1), inset 0 1px rgba(255, 255, 255, 0.58);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .segmented button {
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: #526977;
+  transition: color 150ms ease, background 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .segmented button.active {
+  color: #ffffff;
+  background: linear-gradient(145deg, rgba(12, 133, 248, 0.92), rgba(51, 161, 255, 0.78));
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.44), 0 4px 12px rgba(20, 117, 211, 0.22);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-options {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-options > button {
+  min-height: 82px;
+  padding: 10px;
+  border-radius: 19px !important;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-options > button:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-options > button::after {
+  border-radius: inherit;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-options > button.active {
+  box-shadow:
+    inset 0 1.5px rgba(255, 255, 255, 0.92),
+    inset 0 0 0 1px rgba(30, 145, 248, 0.58),
+    0 9px 22px rgba(27, 117, 194, 0.16) !important;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-preview {
+  width: 48px;
+  height: 43px;
+  border-radius: 13px;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-preview[data-preview-theme='glass-ios26'],
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-preview[data-preview-theme='glass-ios261'] {
+  border-color: rgba(255, 255, 255, 0.92);
+  background:
+    linear-gradient(128deg, rgba(72, 120, 255, 0.38), transparent 46%),
+    linear-gradient(310deg, rgba(255, 62, 74, 0.28), transparent 48%),
+    rgba(255, 255, 255, 0.46);
+  box-shadow: inset 1px 1px rgba(255, 255, 255, 0.96), inset -1px -1px rgba(89, 163, 210, 0.18), 0 4px 12px rgba(43, 91, 124, 0.13);
+}
+
+/* The side menu owns a dark, flat header. Route-level glass selectors must
+ * never round or recolor its toolbar. */
+html[data-blinker-theme^='glass-'] blinker-menu ion-header,
+html[data-blinker-theme^='glass-'] blinker-menu ion-toolbar {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: #2c3b48 !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-blinker-theme^='glass-'] blinker-menu ion-toolbar {
+  --background: #2c3b48 !important;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .spatial-source-panel {
+  border-color: rgba(255, 255, 255, 0.62) !important;
+  border-radius: 17px;
+  background: rgba(255, 255, 255, 0.24) !important;
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.64);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .spatial-source-header,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .spatial-source-body {
+  background: transparent !important;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']),
+html[data-blinker-theme^='glass-'] body.blinker-settings-route textarea,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route select,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .source-command {
+  border-color: rgba(255, 255, 255, 0.78) !important;
+  border-radius: 13px !important;
+  background: rgba(255, 255, 255, 0.42) !important;
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.78), 0 3px 10px rgba(45, 79, 101, 0.06);
+  -webkit-backdrop-filter: blur(10px) saturate(1.4);
+  backdrop-filter: blur(10px) saturate(1.4);
+}
+
+/* iOS 26 device controls --------------------------------------------------
+ * The grid item is the shared refractive shell. Interactive controls add a
+ * thinner second lens only where the real control needs depth (knobs,
+ * switches and steppers), keeping charts and text crisp. */
+html[data-blinker-theme='glass-ios26'] app-device ion-content {
+  --background: var(--liquid-wallpaper);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device > ion-header {
+  background: transparent;
+  box-shadow: none;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device > ion-header ion-toolbar {
+  --background: rgba(246, 251, 255, 0.34) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.62);
+  box-shadow:
+    inset 0 -1px 0 rgba(37, 76, 104, 0.12),
+    0 7px 22px rgba(24, 54, 74, 0.1);
+  -webkit-backdrop-filter: blur(11px) saturate(168%) brightness(105%);
+  backdrop-filter: blur(11px) saturate(168%) brightness(105%);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device gridster-item {
+  --device-glass-fill: rgba(248, 252, 255, 0.16);
+  position: absolute;
+  isolation: isolate;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 0 !important;
+  border-radius: 5px !important;
+  background: var(--device-glass-fill) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 0 10px rgba(0, 0, 0, 0.1) !important;
+  -webkit-backdrop-filter: blur(7px) saturate(156%) brightness(103%);
+  backdrop-filter: blur(7px) saturate(156%) brightness(103%);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device gridster-item.round {
+  border-radius: 50% !important;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device gridster-item.translucent {
+  --device-glass-fill: rgba(250, 253, 255, 0.24);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device gridster-item.transparent {
+  overflow: hidden;
+  background: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device gridster-item:not(.transparent)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  padding: 0;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: none;
+  -webkit-mask: none;
+  mask: none;
+  mix-blend-mode: normal;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transform: none;
+  transition: none;
+  pointer-events: none;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device gridster-item:not(.transparent)::after {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  opacity: 1;
+  background: transparent;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 1px 0 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0 rgba(42, 70, 89, 0.08);
+  -webkit-mask: none;
+  mask: none;
+  mix-blend-mode: normal;
+  pointer-events: none;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device gridster-item > widget-dynamic {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-button .action {
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: 5px;
+  background: transparent !important;
+  box-shadow: none;
+  transition: transform 130ms ease, background 180ms ease, box-shadow 180ms ease;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device gridster-item.transparent widget-button .action {
+  border: 0;
+  background: rgba(248, 252, 255, 0.16) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.48),
+    inset 0 1px 3px rgba(255, 255, 255, 0.28),
+    0 0 10px rgba(0, 0, 0, 0.1);
+  -webkit-backdrop-filter: blur(5px) saturate(155%);
+  backdrop-filter: blur(5px) saturate(155%);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-button .action.on {
+  background: color-mix(in srgb, var(--widget-accent, #1689f5) 62%, transparent) !important;
+  box-shadow: none;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-button .action:active {
+  transform: scale(0.965);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-button .toggle-box {
+  border: 0;
+  background: rgba(188, 205, 217, 0.28) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.52),
+    inset 0 1px 2px rgba(28, 55, 73, 0.12);
+  -webkit-backdrop-filter: blur(4px) saturate(155%);
+  backdrop-filter: blur(4px) saturate(155%);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-button .toggle-box.toggle-on {
+  background: color-mix(in srgb, var(--widget-accent, #34c759) 72%, transparent) !important;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-button .toggle-inner {
+  border: 0;
+  background: rgba(255, 255, 255, 0.5);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.78),
+    0 2px 5px rgba(20, 47, 66, 0.14);
+  -webkit-backdrop-filter: blur(3px) saturate(180%) brightness(108%);
+  backdrop-filter: blur(3px) saturate(180%) brightness(108%);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device b-range .bar {
+  border: 1px solid rgba(255, 255, 255, 0.58);
+  background: rgba(81, 110, 130, 0.18) !important;
+  box-shadow:
+    inset 0 2px 4px rgba(24, 50, 68, 0.19),
+    inset 0 1px rgba(255, 255, 255, 0.5);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device b-range :is(.activebar, .activebar2) {
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.34), 0 0 9px rgba(22, 132, 247, 0.12);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device b-range .knob,
+html[data-blinker-theme='glass-ios26'] app-device b-colorpicker-disc .knob {
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.96),
+    inset 0 -2px 3px rgba(16, 43, 62, 0.22),
+    0 5px 12px rgba(16, 43, 62, 0.24),
+    0 0 0 1px rgba(68, 142, 255, 0.14);
+  -webkit-backdrop-filter: blur(3px) saturate(185%) contrast(112%);
+  backdrop-filter: blur(3px) saturate(185%) contrast(112%);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-range .jj-btn,
+html[data-blinker-theme='glass-ios26'] app-device widget-input .number-stepper > button,
+html[data-blinker-theme='glass-ios26'] app-device widget-input .send .btn {
+  border: 1px solid rgba(255, 255, 255, 0.76);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.17);
+  color: #254355;
+  box-shadow:
+    inset 0 1.5px rgba(255, 255, 255, 0.9),
+    inset 0 -1px 2px rgba(21, 50, 70, 0.17),
+    0 4px 10px rgba(21, 50, 70, 0.11);
+  -webkit-backdrop-filter: blur(3px) saturate(165%);
+  backdrop-filter: blur(3px) saturate(165%);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-range .jj-btn {
+  width: 32px;
+  height: 32px;
+  margin: auto;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-input .send {
+  border: 1px solid rgba(255, 255, 255, 0.76);
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1.5px rgba(255, 255, 255, 0.9),
+    inset 0 -2px 3px rgba(20, 51, 72, 0.13),
+    0 6px 16px rgba(20, 51, 72, 0.12);
+  -webkit-backdrop-filter: blur(5px) saturate(155%);
+  backdrop-filter: blur(5px) saturate(155%);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-input .number-stepper > button {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  place-self: center;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-input :is(.input, input),
+html[data-blinker-theme='glass-ios26'] app-device widget-input .number-content,
+html[data-blinker-theme='glass-ios26'] app-device widget-range .textbox,
+html[data-blinker-theme='glass-ios26'] app-device widget-number :is(.content, .unit, .label, .label2),
+html[data-blinker-theme='glass-ios26'] app-device widget-text .content {
+  color: #506877;
+  text-shadow: 0 1px rgba(255, 255, 255, 0.58);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-joystick .joyout {
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.88),
+    inset 0 -3px 5px rgba(18, 46, 66, 0.2),
+    0 9px 22px rgba(18, 46, 66, 0.13);
+  -webkit-backdrop-filter: blur(4px) saturate(158%);
+  backdrop-filter: blur(4px) saturate(158%);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-joystick .joyout img {
+  opacity: 0.42;
+  filter: saturate(0.72) contrast(1.04);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-joystick .stick {
+  border: 2px solid rgba(255, 255, 255, 0.88);
+  background: rgba(27, 137, 246, 0.34);
+  box-shadow:
+    inset 0 3px 3px rgba(255, 255, 255, 0.82),
+    inset 0 -4px 7px rgba(0, 55, 110, 0.24),
+    0 8px 18px rgba(17, 82, 142, 0.24);
+  -webkit-backdrop-filter: blur(4px) saturate(175%);
+  backdrop-filter: blur(4px) saturate(175%);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-chart .btnbox .item,
+html[data-blinker-theme='glass-ios26'] app-device widget-chart select,
+html[data-blinker-theme='glass-ios26'] app-device widget-debug .monitor-tool {
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.16) !important;
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.82), 0 3px 8px rgba(23, 53, 72, 0.08);
+  -webkit-backdrop-filter: blur(3px) saturate(155%);
+  backdrop-filter: blur(3px) saturate(155%);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-chart .btnbox .item {
+  border-radius: 11px;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-chart .btnbox .item.selected {
+  color: #fff;
+  background: color-mix(in srgb, var(--widget-accent, #1689f5) 72%, transparent) !important;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-chart select {
+  border-radius: 11px;
+  color: #304b5c;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-debug .header {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(38, 58, 72, 0.54);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.24);
+  -webkit-backdrop-filter: blur(7px) saturate(145%);
+  backdrop-filter: blur(7px) saturate(145%);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-debug .display {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-tab .tab {
+  min-width: 0;
+  padding: 7px 4px;
+  border-radius: 15px;
+  transition: background 150ms ease, box-shadow 150ms ease, transform 120ms ease;
+}
+
+html[data-blinker-theme='glass-ios26'] app-device widget-tab .tab:active {
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.72);
+  transform: scale(0.965);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device .layout-selection-toolbar,
+html[data-blinker-theme='glass-ios26'] app-device .layout-context-menu {
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  border-radius: 17px;
+  background: rgba(244, 250, 255, 0.34);
+  box-shadow:
+    inset 0 1.5px rgba(255, 255, 255, 0.9),
+    inset 0 -2px 3px rgba(19, 48, 68, 0.14),
+    0 10px 28px rgba(19, 48, 68, 0.17);
+  -webkit-backdrop-filter: blur(10px) saturate(170%);
+  backdrop-filter: blur(10px) saturate(170%);
+}
+
+html[data-blinker-theme='glass-ios26'] app-device .layout-selected {
+  outline-color: rgba(33, 142, 247, 0.8);
+  box-shadow:
+    inset 0 1.5px rgba(255, 255, 255, 0.9),
+    0 8px 24px rgba(20, 116, 204, 0.28),
+    0 0 0 3px rgba(51, 154, 247, 0.16) !important;
+}
+
+/* iOS 26.1 refinements ---------------------------------------------------
+ * Keep iOS 26 as the frozen baseline. The service exposes 26.1 as a
+ * separate choice while retaining the same material token; only this
+ * variant receives the alignment and transparency corrections below. */
+html[data-blinker-variant='ios26.1'] app-device > ion-header ion-toolbar {
+  box-sizing: border-box;
+  border-bottom: 0;
+  box-shadow: none;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-debug .monitor-tool {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-debug .debug-ts {
+  border: 0 !important;
+  outline: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device gridster-item.transparent widget-button .action {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* iOS 26.1 motion model -------------------------------------------------
+ * The coloured UI state stays on the control. A separate transparent lens
+ * grows towards the viewer, stretches towards the destination, then settles back.
+ * No layout dimensions are animated, so Gridster geometry remains stable. */
+html[data-blinker-variant='ios26.1'] {
+  --ios261-arrive: cubic-bezier(0.16, 1, 0.3, 1);
+  --ios261-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --ios261-lens-fill: rgba(248, 253, 255, 0.13);
+  --ios261-lens-edge:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.94),
+    inset 1px 0 0 rgba(255, 255, 255, 0.46),
+    inset 0 -1px 0 rgba(31, 62, 82, 0.18),
+    0 5px 12px rgba(26, 54, 72, 0.12);
+}
+
+html[data-blinker-theme='glass-ios26'][data-blinker-variant='ios26.1'] body ion-header {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+html[data-blinker-theme='glass-ios26'][data-blinker-variant='ios26.1'] body ion-header::after {
+  display: none !important;
+}
+
+html[data-blinker-theme='glass-ios26'][data-blinker-variant='ios26.1'] body ion-header > ion-toolbar {
+  --background: transparent !important;
+  --ion-color-base: transparent !important;
+  --color: #111214 !important;
+  --border-width: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: #111214 !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-blinker-theme='glass-ios26'][data-blinker-variant='ios26.1'] body ion-header ion-toolbar::part(background) {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent !important;
+  opacity: 0 !important;
+}
+
+html[data-blinker-variant='ios26.1'] ion-header ion-toolbar::part(container) {
+  box-sizing: border-box;
+  min-height: var(--min-height);
+}
+
+html[data-blinker-variant='ios26.1'] ion-header ion-back-button,
+html[data-blinker-variant='ios26.1'] ion-header ion-buttons[slot] > ion-button {
+  --padding-start: 0;
+  --padding-end: 0;
+  --color: #111214;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  margin: 4px 2px;
+  border-radius: 18px;
+  transform: translate3d(0, 0, 0) scale(1);
+  transform-origin: center;
+  transition:
+    transform 300ms var(--ios261-spring),
+    filter 180ms ease;
+}
+
+html[data-blinker-variant='ios26.1'] ion-header ion-back-button::part(native),
+html[data-blinker-variant='ios26.1'] ion-header ion-buttons[slot] > ion-button::part(native) {
+  box-sizing: border-box;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: var(--ios261-lens-fill);
+  box-shadow: var(--ios261-lens-edge);
+  -webkit-backdrop-filter: blur(5px) saturate(175%) brightness(106%);
+  backdrop-filter: blur(5px) saturate(175%) brightness(106%);
+  transition:
+    background 180ms ease,
+    box-shadow 220ms var(--ios261-arrive);
+}
+
+html[data-blinker-variant='ios26.1'] ion-header ion-back-button {
+  --icon-margin-start: 0;
+  --icon-margin-end: 0;
+  margin: 4px 1px 4px 3px;
+  padding: 0 !important;
+}
+
+html[data-blinker-variant='ios26.1'] ion-header ion-back-button::part(icon) {
+  margin: 0 !important;
+  transform: none;
+}
+
+html[data-blinker-theme='glass-ios26'][data-blinker-variant='ios26.1'] body ion-header ion-title,
+html[data-blinker-theme='glass-ios26'][data-blinker-variant='ios26.1'] body ion-header ion-back-button,
+html[data-blinker-theme='glass-ios26'][data-blinker-variant='ios26.1'] body ion-header ion-button,
+html[data-blinker-theme='glass-ios26'][data-blinker-variant='ios26.1'] body ion-header ion-menu-button,
+html[data-blinker-theme='glass-ios26'][data-blinker-variant='ios26.1'] body ion-header ion-icon,
+html[data-blinker-theme='glass-ios26'][data-blinker-variant='ios26.1'] body ion-header i {
+  --color: #111214 !important;
+  color: #111214 !important;
+}
+
+html[data-blinker-variant='ios26.1'] ion-header ion-title {
+  font-weight: 600;
+}
+
+html[data-blinker-variant='ios26.1'] ion-header ion-buttons[slot] > ion-button i {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1em;
+  margin: 0;
+  line-height: 1;
+}
+
+html[data-blinker-variant='ios26.1'] ion-header ion-buttons[slot='start'] > :is(ion-button, ion-back-button):active {
+  transform: translate3d(-2px, -2px, 0) scale(1.11, 1.08);
+}
+
+html[data-blinker-variant='ios26.1'] ion-header ion-buttons[slot='end'] > ion-button:active {
+  transform: translate3d(2px, -2px, 0) scale(1.11, 1.08);
+}
+
+html[data-blinker-variant='ios26.1'] ion-header ion-buttons[slot] > :is(ion-button, ion-back-button):active::part(native) {
+  background: rgba(252, 255, 255, 0.25);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.98),
+    inset 1px 0 0 rgba(255, 255, 255, 0.52),
+    inset 0 -1px 0 rgba(31, 62, 82, 0.14),
+    0 9px 18px rgba(24, 52, 70, 0.2);
+  -webkit-backdrop-filter: blur(5px) url(#blinker-optical-refraction) saturate(175%) brightness(106%);
+  backdrop-filter: blur(5px) url(#blinker-optical-refraction) saturate(175%) brightness(106%);
+}
+
+html[data-blinker-variant='ios26.1'] ion-header ion-buttons[slot] > :is(ion-button, ion-back-button):focus-visible {
+  outline: 2px solid rgba(25, 132, 244, 0.72);
+  outline-offset: 2px;
+}
+
+html[data-blinker-variant='ios26.1'] app-device gridster-item.widget-kind-button {
+  overflow: visible;
+}
+
+html[data-blinker-variant='ios26.1'] app-device gridster-item:not(.transparent) {
+  --device-glass-fill: rgba(248, 252, 255, 0.24);
+  /* A dashboard can contain dozens of cards. Sampling the wallpaper once per
+   * card keeps all of them in separate GPU backdrop passes, which made the
+   * old Angular view stutter badly. The idle shell keeps its translucent
+   * coating/specular edge; real optical refraction wakes only on interaction. */
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-blinker-variant='ios26.1'] app-device gridster-item.translucent {
+  --device-glass-fill: rgba(250, 253, 255, 0.32);
+}
+
+html[data-blinker-variant='ios26.1'] app-device gridster-item.widget-kind-debug:not(.transparent) {
+  --device-glass-fill: rgba(247, 251, 254, 0.82);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1px 0 rgba(42, 70, 89, 0.08) !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Keep the idle dashboard to one composited page instead of one backdrop
+ * surface per control. Coating, tint and edge highlights remain visible;
+ * press/drag selectors below opt the active lens back into refraction. */
+html[data-blinker-variant='ios26.1'] app-device :is(
+  widget-range .jj-btn,
+  widget-input .number-stepper > button,
+  widget-input .send,
+  widget-input .send .btn,
+  widget-joystick .joyout,
+  widget-joystick .stick,
+  widget-chart .btnbox .item,
+  widget-chart select,
+  widget-debug .header,
+  b-colorpicker-disc .knob
+) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-blinker-variant='ios26.1'] app-device gridster-item.layout-selection-dimmed,
+html[data-blinker-variant='ios26.1'] app-device gridster-item.layout-selected {
+  filter: none;
+}
+
+html[data-blinker-variant='ios26.1'] app-device gridster-item:not(.transparent) widget-button .action {
+  position: relative;
+  isolation: isolate;
+  overflow: visible;
+  transform: translate3d(0, 0, 0);
+  transition:
+    background 190ms ease,
+    color 160ms ease !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device gridster-item:not(.transparent) widget-button .action::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background: var(--ios261-lens-fill);
+  box-shadow: var(--ios261-lens-edge);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transform: translate3d(0, 0, 0) scale(1);
+  transform-origin: center;
+  transition:
+    transform 340ms var(--ios261-spring),
+    background 180ms ease,
+    box-shadow 220ms var(--ios261-arrive);
+  pointer-events: none;
+}
+
+html[data-blinker-variant='ios26.1'] app-device gridster-item:not(.transparent) widget-button .action > * {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .action:active {
+  transform: none;
+}
+
+html[data-blinker-variant='ios26.1'] app-device gridster-item:not(.transparent) widget-button .action:active::before {
+  background: rgba(252, 255, 255, 0.22);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.98),
+    inset 1px 0 0 rgba(255, 255, 255, 0.54),
+    inset 0 -1px 0 rgba(31, 62, 82, 0.13),
+    0 10px 20px rgba(24, 52, 70, 0.22);
+  -webkit-backdrop-filter: blur(4px) url(#blinker-optical-refraction) saturate(168%) brightness(105%);
+  backdrop-filter: blur(4px) url(#blinker-optical-refraction) saturate(168%) brightness(105%);
+  transform: translate3d(0, -3px, 0) scale(1.055, 1.08);
+}
+
+html[data-blinker-variant='ios26.1'] app-device gridster-item.transparent widget-button .action::before,
+html[data-blinker-variant='ios26.1'] app-device gridster-item.transparent widget-button .action::after {
+  content: none !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-box {
+  isolation: isolate;
+  overflow: visible;
+  width: var(--ios261-toggle-track-width, 60px) !important;
+  height: var(--ios261-toggle-track-height, 30px) !important;
+  border: 0;
+  border-radius: var(--ios261-toggle-track-radius, 15px) !important;
+  background: #c7c7cc !important;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition:
+    background 160ms ease;
+  touch-action: none;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-box.toggle-on {
+  background: color-mix(in srgb, var(--widget-accent, #34c759) 92%, #21b94e) !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-inner.toggle-ui-dot {
+  right: auto !important;
+  top: var(--ios261-toggle-dot-gap, 2px) !important;
+  left: var(--ios261-toggle-dot-gap, 2px) !important;
+  z-index: 1;
+  width: var(--ios261-toggle-dot-width, 34px) !important;
+  height: var(--ios261-toggle-dot-height, 26px) !important;
+  border-radius: var(--ios261-toggle-dot-radius, 13px) !important;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(30, 46, 58, 0.2);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transform-origin: center;
+  transition:
+    opacity 180ms ease,
+    transform 180ms var(--ios261-arrive) !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-inner.toggle-ui-dot.off {
+  transform: translate3d(0, 0, 0) !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-inner.toggle-ui-dot.on {
+  transform: translate3d(var(--ios261-toggle-travel, 22px), 0, 0) !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-box.toggle-phase-outbound .toggle-ui-dot {
+  animation: ios261-toggle-ui-lift var(--ios261-duration-outbound, 750ms) cubic-bezier(0.45, 0, 0.2, 1) both;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-box.toggle-phase-awaiting .toggle-ui-dot {
+  opacity: 0;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-box:is(.toggle-phase-returning, .toggle-phase-landing) .toggle-ui-dot {
+  animation: ios261-toggle-ui-land var(--ios261-duration-landing, 633ms) cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-box.toggle-phase-dragging .toggle-ui-dot {
+  opacity: 0;
+  animation: none !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-box.toggle-phase-drag-returning .toggle-ui-dot {
+  animation: ios261-toggle-ui-land var(--ios261-duration-drag-return, 350ms) cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-glass-lens {
+  display: none !important;
+  position: absolute;
+  box-sizing: border-box;
+  top: var(--ios261-toggle-lens-top, -6px);
+  z-index: 3;
+  width: var(--ios261-toggle-lens-width, 64px);
+  height: var(--ios261-toggle-lens-height, 42px);
+  border: 0;
+  border-radius: var(--ios261-toggle-lens-radius, 21px);
+  opacity: 0;
+  background: rgba(244, 252, 255, var(--ios261-glass-tint-alpha, 0));
+  box-shadow:
+    inset 0 2px 1.5px rgba(255, 255, 255, var(--ios261-glass-edge-white-alpha, 0.92)),
+    inset 1.5px 0 1.5px rgba(63, 178, 255, var(--ios261-glass-edge-blue-alpha, 0.34)),
+    inset -1.5px 0 1.5px rgba(255, 166, 55, var(--ios261-glass-edge-orange-alpha, 0.27)),
+    inset 0 -2px 2px rgba(34, 67, 87, var(--ios261-glass-edge-bottom-alpha, 0.18)),
+    0 7px 14px rgba(24, 52, 70, var(--ios261-glass-shadow-alpha, 0.1));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transform-origin: center;
+  pointer-events: none;
+  will-change: auto;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-box.toggle-to-on .toggle-glass-lens {
+  left: var(--ios261-toggle-lens-on-left, 9px);
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-box.toggle-to-off .toggle-glass-lens {
+  left: var(--ios261-toggle-lens-off-left, -13px);
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-box.toggle-animating .toggle-glass-lens {
+  display: block !important;
+  -webkit-backdrop-filter: url(#blinker-optical-refraction-thick);
+  backdrop-filter: url(#blinker-optical-refraction-thick);
+  will-change: transform, opacity;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-glass-lens::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  left: 4px;
+  height: 31%;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0));
+  opacity: var(--ios261-glass-specular-opacity, 0);
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-phase-outbound.toggle-from-off .toggle-glass-lens {
+  animation: ios261-toggle-outbound-right var(--ios261-duration-outbound, 750ms) cubic-bezier(0.45, 0, 0.2, 1) both;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-phase-outbound.toggle-from-on .toggle-glass-lens {
+  animation: ios261-toggle-outbound-left var(--ios261-duration-outbound, 750ms) cubic-bezier(0.45, 0, 0.2, 1) both;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-phase-awaiting .toggle-glass-lens {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-box:is(.toggle-phase-dragging, .toggle-phase-drag-returning) .toggle-glass-lens {
+  left: var(--ios261-toggle-lens-off-left, -13px) !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-phase-dragging .toggle-glass-lens {
+  opacity: 1;
+  animation: none !important;
+  transform: translate3d(var(--toggle-drag-translate, 0px), 0, 0) scale(1);
+  transition: none !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-phase-drag-returning.toggle-from-off .toggle-glass-lens {
+  animation: ios261-toggle-drag-return-off var(--ios261-duration-drag-return, 350ms) cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-phase-drag-returning.toggle-from-on .toggle-glass-lens {
+  animation: ios261-toggle-drag-return-on var(--ios261-duration-drag-return, 350ms) cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-phase-returning.toggle-from-off .toggle-glass-lens {
+  animation: ios261-toggle-return-left var(--ios261-duration-landing, 633ms) cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-phase-returning.toggle-from-on .toggle-glass-lens {
+  animation: ios261-toggle-return-right var(--ios261-duration-landing, 633ms) cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-phase-landing .toggle-glass-lens {
+  animation: ios261-toggle-land var(--ios261-duration-landing, 633ms) cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+html[data-blinker-variant='ios26.1'][data-ios261-glass-tuning='open'] app-device widget-button .toggle-glass-lens {
+  display: block !important;
+  opacity: 1 !important;
+  animation: none !important;
+  transform: translate3d(0, 0, 0) scale(1) !important;
+  -webkit-backdrop-filter: url(#blinker-optical-refraction-thick);
+  backdrop-filter: url(#blinker-optical-refraction-thick);
+}
+
+html[data-blinker-variant='ios26.1'][data-ios261-glass-tuning='open'] app-device widget-button .toggle-ui-dot {
+  opacity: 0 !important;
+  animation: none !important;
+}
+
+html[data-blinker-variant='ios26.1'][data-ios261-glass-tuning='closing'] app-device widget-button .toggle-glass-lens {
+  display: block !important;
+  -webkit-backdrop-filter: url(#blinker-optical-refraction-thick);
+  backdrop-filter: url(#blinker-optical-refraction-thick);
+  animation: ios261-toggle-tuning-close var(--ios261-duration-preview-close, 350ms) cubic-bezier(0.65, 0, 0.35, 1) both !important;
+}
+
+html[data-blinker-variant='ios26.1'][data-ios261-glass-tuning='closing'] app-device widget-button .toggle-ui-dot {
+  animation: ios261-toggle-ui-land var(--ios261-duration-preview-close, 350ms) cubic-bezier(0.65, 0, 0.35, 1) both !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device b-range .bar {
+  overflow: visible;
+  transition: background 180ms ease, box-shadow 180ms ease;
+}
+
+html[data-blinker-variant='ios26.1'] app-device b-range :is(.activebar, .activebar2) {
+  transition: background 180ms ease;
+}
+
+html[data-blinker-variant='ios26.1'] app-device b-range .knob {
+  box-sizing: border-box;
+  isolation: isolate;
+  overflow: visible;
+  top: calc(50% - 8px) !important;
+  width: 28px !important;
+  height: 16px !important;
+  border: 0;
+  border-radius: 999px !important;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(30, 46, 58, 0.2);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transform: none;
+  transition:
+    left 280ms var(--ios261-arrive),
+    background 140ms ease,
+    box-shadow 180ms ease !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device b-range .knob::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 56px;
+  height: 32px;
+  border: 0;
+  border-radius: 999px;
+  opacity: 0;
+  background: rgba(244, 252, 255, 0.035);
+  box-shadow:
+    inset 0 3px 2px rgba(255, 255, 255, 0.94),
+    inset 2.5px 0 2px rgba(63, 178, 255, 0.5),
+    inset -2.5px 0 2px rgba(255, 166, 55, 0.38),
+    inset 0 -3px 3px rgba(34, 67, 87, 0.2),
+    0 10px 20px rgba(24, 52, 70, 0.17);
+  visibility: hidden;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transform: translate(-50%, -50%) scale(0.5);
+  transform-origin: center;
+  pointer-events: none;
+  will-change: auto;
+  transition:
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 140ms ease;
+}
+
+html[data-blinker-variant='ios26.1'] app-device b-range :is(.slider.dragging, .slider.settling) .knob::before {
+  visibility: visible;
+  -webkit-backdrop-filter: url(#blinker-optical-refraction-thick);
+  backdrop-filter: url(#blinker-optical-refraction-thick);
+  will-change: transform, opacity;
+}
+
+html[data-blinker-variant='ios26.1'] app-device b-range .slider.dragging :is(.activebar, .activebar2) {
+  transition: none !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device b-range .slider.dragging .knob {
+  background: rgba(255, 255, 255, 0.1);
+  transition:
+    background 90ms linear,
+    box-shadow 120ms ease !important;
+  box-shadow: none;
+}
+
+html[data-blinker-variant='ios26.1'] app-device b-range .slider.dragging .knob::before {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(var(--lens-scale, 1));
+}
+
+html[data-blinker-variant='ios26.1'] app-device b-range .slider.settling:not(.dragging) .knob::before {
+  animation: ios261-slider-lens-settle var(--ios261-duration-slider, 350ms) var(--ios261-arrive);
+}
+
+html[data-blinker-variant='ios26.1'][data-ios261-glass-tuning='open'] app-device b-range .knob {
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: none;
+}
+
+html[data-blinker-variant='ios26.1'][data-ios261-glass-tuning='open'] app-device b-range .knob::before {
+  visibility: visible;
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  -webkit-backdrop-filter: url(#blinker-optical-refraction-thick);
+  backdrop-filter: url(#blinker-optical-refraction-thick);
+}
+
+html[data-blinker-variant='ios26.1'][data-ios261-glass-tuning='closing'] app-device b-range .knob::before {
+  visibility: visible;
+  -webkit-backdrop-filter: url(#blinker-optical-refraction-thick);
+  backdrop-filter: url(#blinker-optical-refraction-thick);
+  animation: ios261-slider-lens-settle var(--ios261-duration-slider, 350ms) var(--ios261-arrive);
+}
+
+html[data-blinker-variant='ios26.1'] app-device :is(
+  widget-range .jj-btn,
+  widget-input .number-stepper > button,
+  widget-input .send .btn,
+  widget-tab .tab
+) {
+  position: relative;
+  isolation: isolate;
+  transform: translate3d(0, 0, 0) scale(1);
+  transform-origin: center;
+  transition:
+    transform 300ms var(--ios261-spring),
+    background 180ms ease,
+    color 180ms ease,
+    box-shadow 200ms ease !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device :is(
+  widget-range .jj-btn,
+  widget-input .number-stepper > button,
+  widget-input .send .btn,
+  widget-tab .tab
+):active {
+  transform: translate3d(0, -2px, 0) scale(1.11, 1.08);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(31, 62, 82, 0.13),
+    0 8px 16px rgba(24, 52, 70, 0.18);
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-tab .tab.selected {
+  color: #fff;
+  background: color-mix(in srgb, var(--widget-accent, #1689f5) 68%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    0 4px 12px rgba(18, 105, 184, 0.16);
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-tab .tab.selected :is(i, .content) {
+  color: #fff !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-joystick .stick {
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    transform 220ms var(--ios261-spring),
+    box-shadow 180ms ease !important;
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-joystick .stick:active {
+  transform: translate3d(0, -2px, 0) scale(1.12, 1.08);
+}
+
+html[data-blinker-variant='ios26.1'] app-device widget-debug .monitor-tool::before,
+html[data-blinker-variant='ios26.1'] app-device widget-debug .monitor-tool::after,
+html[data-blinker-variant='ios26.1'] app-device widget-debug .debug-ts::before,
+html[data-blinker-variant='ios26.1'] app-device widget-debug .debug-ts::after {
+  content: none !important;
+}
+
+@keyframes ios261-toggle-ui-lift {
+  0% { opacity: 0.92; }
+  18% { opacity: 0.62; }
+  52% { opacity: 0.18; }
+  84% { opacity: 0; }
+  100% { opacity: 0; }
+}
+
+@keyframes ios261-toggle-ui-land {
+  0% { opacity: 0; }
+  46% { opacity: 0.22; }
+  78% { opacity: 0.64; }
+  100% { opacity: 1; }
+}
+
+@keyframes ios261-toggle-outbound-right {
+  0% {
+    opacity: 0.08;
+    transform: translate3d(var(--ios261-toggle-right-start, -22px), 0, 0) scale(var(--ios261-toggle-collapse-x, 0.5313), var(--ios261-toggle-collapse-y, 0.619));
+  }
+  18% {
+    opacity: 0.38;
+    transform: translate3d(var(--ios261-toggle-right-early, -20.53px), 0, 0) scale(0.78, 0.83);
+  }
+  52% {
+    opacity: 0.82;
+    transform: translate3d(var(--ios261-toggle-right-mid, -11px), 0, 0) scale(0.93, 0.96);
+  }
+  84% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  92% { transform: translate3d(0.4px, 0, 0) scale(1.012, 1.018); }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ios261-toggle-outbound-left {
+  0% {
+    opacity: 0.08;
+    transform: translate3d(var(--ios261-toggle-left-start, 22px), 0, 0) scale(var(--ios261-toggle-collapse-x, 0.5313), var(--ios261-toggle-collapse-y, 0.619));
+  }
+  18% {
+    opacity: 0.38;
+    transform: translate3d(var(--ios261-toggle-left-early, 20.53px), 0, 0) scale(0.78, 0.83);
+  }
+  52% {
+    opacity: 0.82;
+    transform: translate3d(var(--ios261-toggle-left-mid, 11px), 0, 0) scale(0.93, 0.96);
+  }
+  84% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  92% { transform: translate3d(-0.4px, 0, 0) scale(1.012, 1.018); }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ios261-toggle-return-left {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  46% { opacity: 0.78; }
+  78% { opacity: 0.36; }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--ios261-toggle-right-start, -22px), 0, 0) scale(var(--ios261-toggle-collapse-x, 0.5313), var(--ios261-toggle-collapse-y, 0.619));
+  }
+}
+
+@keyframes ios261-toggle-return-right {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  46% { opacity: 0.78; }
+  78% { opacity: 0.36; }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--ios261-toggle-left-start, 22px), 0, 0) scale(var(--ios261-toggle-collapse-x, 0.5313), var(--ios261-toggle-collapse-y, 0.619));
+  }
+}
+
+@keyframes ios261-toggle-land {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  46% { opacity: 0.78; }
+  78% { opacity: 0.36; }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(var(--ios261-toggle-collapse-x, 0.5313), var(--ios261-toggle-collapse-y, 0.619));
+  }
+}
+
+@keyframes ios261-toggle-drag-return-off {
+  0% {
+    opacity: 1;
+    transform: translate3d(var(--toggle-drag-translate, 0px), 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(var(--ios261-toggle-collapse-x, 0.5313), var(--ios261-toggle-collapse-y, 0.619));
+  }
+}
+
+@keyframes ios261-toggle-drag-return-on {
+  0% {
+    opacity: 1;
+    transform: translate3d(var(--toggle-drag-translate, 22px), 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--ios261-toggle-travel, 22px), 0, 0) scale(var(--ios261-toggle-collapse-x, 0.5313), var(--ios261-toggle-collapse-y, 0.619));
+  }
+}
+
+@keyframes ios261-toggle-tuning-close {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(var(--ios261-toggle-collapse-x, 0.5313), var(--ios261-toggle-collapse-y, 0.619));
+  }
+}
+
+@keyframes ios261-slider-lens-settle {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  62% {
+    opacity: 0.48;
+    transform: translate(-50%, -50%) scale(0.47);
+  }
+  78% {
+    opacity: 0.18;
+    transform: translate(-50%, -50%) scale(0.53);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.5);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  html[data-blinker-theme^='glass-'] body.blinker-home-route deviceblock .block:hover,
+  html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-options > button:hover,
+  html[data-blinker-theme^='glass-'] body.blinker-settings-route .app-refresh-button:hover {
+    transform: translateY(-2px) scale(1.008);
+  }
+
+  html[data-blinker-theme^='glass-'] .liquid-glass-surface:hover::before,
+  html[data-blinker-theme^='glass-'] .liquid-glass-control:hover::before,
+  html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-options > button:hover::before {
+    opacity: 0.96;
+  }
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-home-route deviceblock .block:active,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-options > button:active,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .segmented button:active,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .source-command:active {
+  transform: scale(0.982);
+}
+
+@media (max-width: 370px) {
+  html[data-blinker-theme^='glass-'] body.blinker-settings-route .theme-options {
+    grid-template-columns: 1fr;
+  }
+
+  html[data-blinker-theme^='glass-'] body.blinker-settings-route .app-info,
+  html[data-blinker-theme^='glass-'] body.blinker-settings-route .settings-band {
+    margin-right: 10px !important;
+    margin-left: 10px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-blinker-theme^='glass-'] .liquid-glass-surface,
+  html[data-blinker-theme^='glass-'] .liquid-glass-control,
+  html[data-blinker-theme^='glass-'] .liquid-glass-surface::before,
+  html[data-blinker-theme^='glass-'] .liquid-glass-control::before {
+    transition-duration: 0.01ms !important;
+  }
+
+  html[data-blinker-variant='ios26.1'] ion-header ion-buttons[slot] > :is(ion-button, ion-back-button),
+  html[data-blinker-variant='ios26.1'] app-device widget-button .action::before,
+  html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-inner,
+  html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-glass-lens,
+  html[data-blinker-variant='ios26.1'] app-device b-range .knob,
+  html[data-blinker-variant='ios26.1'] app-device :is(
+    widget-range .jj-btn,
+    widget-input .number-stepper > button,
+    widget-input .send .btn,
+    widget-tab .tab,
+    widget-joystick .stick
+  ) {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+    transform: none !important;
+  }
+
+  html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-glass-lens {
+    display: none !important;
+  }
+
+  html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-inner.toggle-ui-dot {
+    opacity: 1 !important;
+  }
+
+  html[data-blinker-variant='ios26.1'] app-device widget-button .toggle-inner.toggle-ui-dot.on {
+    transform: translate3d(12px, 0, 0) !important;
+  }
+
+  html[data-blinker-variant='ios26.1'] app-device b-range .knob::before {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  html[data-blinker-theme^='glass-'] {
+    --liquid-panel-layer: linear-gradient(145deg, rgba(255, 255, 255, 0.88), rgba(242, 249, 252, 0.76));
+    --liquid-panel-strong: linear-gradient(145deg, rgba(255, 255, 255, 0.94), rgba(242, 249, 252, 0.84));
+  }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-blinker-theme^='glass-'] {
+    --liquid-panel-layer: linear-gradient(145deg, rgba(255, 255, 255, 0.94), rgba(241, 248, 252, 0.88));
+    --liquid-panel-strong: linear-gradient(145deg, #ffffff, #eef6fa);
+  }
+}

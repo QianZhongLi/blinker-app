@@ -1,10 +1,56 @@
-<ion-app [ngClass]="{'pwa': isPWA}">
-  <ion-router-outlet [swipeGesture]="swipeEnable"></ion-router-outlet>
-  <div tip-box>
-    <b-tip [tip]="tip" *ngFor="let tip of tipList"></b-tip>
-  </div>
-  <div toast-box>
-    <b-toast [toast]="toast" *ngFor="let toast of toastList"></b-toast>
-  </div>
-  <audio autoplay="autoplay" #audio></audio>
-</ion-app>
+<svg class="blinker-liquid-filter-defs" aria-hidden="true" focusable="false">
+  <defs>
+    <filter id="blinker-optical-refraction"
+      color-interpolation-filters="sRGB"
+      x="-14%" y="-20%" width="128%" height="140%">
+      <feImage result="liquidDisplacement"
+        x="0" y="0" width="100%" height="100%"
+        preserveAspectRatio="none"
+        href="assets/img/liquid-glass-squircle.png"></feImage>
+      <feDisplacementMap in="SourceGraphic" in2="liquidDisplacement"
+        scale="-46"
+        xChannelSelector="R"
+        yChannelSelector="G"></feDisplacementMap>
+    </filter>
+    <filter id="blinker-optical-refraction-thick"
+      color-interpolation-filters="sRGB"
+      x="0%" y="0%" width="100%" height="100%">
+      <feGaussianBlur id="blinker-thick-refraction-blur"
+        in="SourceGraphic" stdDeviation="0" result="blurredSource"></feGaussianBlur>
+      <feImage id="blinker-thick-refraction-displacement"
+        result="thickLiquidDisplacement"
+        x="0" y="0" width="64" height="42"
+        preserveAspectRatio="none"></feImage>
+      <feDisplacementMap id="blinker-thick-refraction-map"
+        in="blurredSource" in2="thickLiquidDisplacement"
+        scale="0"
+        xChannelSelector="R"
+        yChannelSelector="G"
+        result="displaced"></feDisplacementMap>
+      <feColorMatrix in="displaced" type="saturate" values="1" result="displacedSaturated"></feColorMatrix>
+      <feImage id="blinker-thick-refraction-specular"
+        result="specularLayer"
+        x="0" y="0" width="64" height="42"
+        preserveAspectRatio="none"></feImage>
+      <feComposite in="displacedSaturated" in2="specularLayer" operator="in" result="specularMasked"></feComposite>
+      <feComponentTransfer in="specularLayer" result="specularFaded">
+        <feFuncA id="blinker-thick-refraction-specular-alpha" type="linear" slope="0"></feFuncA>
+      </feComponentTransfer>
+      <feBlend in="specularMasked" in2="displaced" mode="normal" result="withSpecularSaturation"></feBlend>
+      <feBlend in="specularFaded" in2="withSpecularSaturation" mode="normal"></feBlend>
+    </filter>
+  </defs>
+</svg>
+<div class="app-container" [class.pc-mobile-view]="isPcBrowser"
+  [style.--phone-shell-scale]="phoneShellScale">
+  <ion-app [ngClass]="{'pwa': isPWA}">
+    <ion-router-outlet [swipeGesture]="swipeEnable"></ion-router-outlet>
+    <div tip-box>
+      <b-tip [tip]="tip" *ngFor="let tip of tipList"></b-tip>
+    </div>
+    <div toast-box>
+      <b-toast [toast]="toast" *ngFor="let toast of toastList"></b-toast>
+    </div>
+    <audio autoplay="autoplay" #audio></audio>
+  </ion-app>
+</div>

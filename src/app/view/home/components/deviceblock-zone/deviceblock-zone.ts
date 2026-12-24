@@ -1,8 +1,9 @@
-import { Component, Input, Output, EventEmitter, ElementRef, ViewChild } from '@angular/core';
+import { Component, Input, Output, EventEmitter, ElementRef, ViewChild, OnDestroy } from '@angular/core';
 import { UserService } from 'src/app/core/services/user.service';
 import { DeviceService } from '../../../../core/services/device.service';
 import { DataService } from 'src/app/core/services/data.service';
 import PullToRefresh from 'pulltorefreshjs';
+import { Subscription } from 'rxjs';
 
 import SwiperCore, { Swiper, Virtual } from 'swiper';
 
@@ -13,12 +14,14 @@ SwiperCore.use([Virtual]);
   templateUrl: 'deviceblock-zone.html',
   styleUrls: ['deviceblock-zone.scss']
 })
-export class DeviceblockZone {
+export class DeviceblockZone implements OnDestroy {
   refresherEnabled = true;
 
   swiper: Swiper;
 
   loaded;
+  private initSubscription?: Subscription;
+  private pullToRefreshInstance: any;
 
   _roomid = -1;
   currentIndex = -1
@@ -50,7 +53,7 @@ export class DeviceblockZone {
   }
 
   ngOnInit() {
-    this.dataService.initCompleted.subscribe(loaded => {
+    this.initSubscription = this.dataService.initCompleted.subscribe(loaded => {
       if (loaded) {
         this.loaded = loaded;
       }
@@ -77,7 +80,8 @@ export class DeviceblockZone {
   }
 
   initRefresh() {
-    PullToRefresh.init({
+    if (this.pullToRefreshInstance || !this.refreshZone || !this.deviceZone) return;
+    this.pullToRefreshInstance = PullToRefresh.init({
       mainElement: this.refreshZone.nativeElement,
       triggerElement: this.deviceZone.nativeElement,
       instructionsPullToRefresh: " ",
@@ -101,7 +105,18 @@ export class DeviceblockZone {
   }
 
   destroyRefresh() {
-    PullToRefresh.destroyAll();
+    if (!this.pullToRefreshInstance) return;
+    if (typeof this.pullToRefreshInstance.destroy === 'function') {
+      this.pullToRefreshInstance.destroy();
+    } else {
+      PullToRefresh.destroyAll();
+    }
+    this.pullToRefreshInstance = undefined;
+  }
+
+  ngOnDestroy(): void {
+    this.initSubscription?.unsubscribe();
+    this.destroyRefresh();
   }
 
   swipeEnabledChanged(e) {

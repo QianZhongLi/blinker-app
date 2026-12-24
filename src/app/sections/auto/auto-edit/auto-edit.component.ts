@@ -1,5 +1,6 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { AutoService } from '../auto.service';
+import { Subscription } from 'rxjs';
 import { ActivatedRoute } from '@angular/router';
 import { ModalController, AlertController, NavController } from '@ionic/angular';
 import { TimeModalComponent } from '../time-modal/time-modal.component';
@@ -14,10 +15,12 @@ import { AutoEditActionComponent } from '../auto-edit-action/auto-edit-action.co
   templateUrl: './auto-edit.component.html',
   styleUrls: ['./auto-edit.component.scss'],
 })
-export class AutoEditComponent implements OnInit {
+export class AutoEditComponent implements OnInit, OnDestroy {
 
   taskId;
   loaded = false;
+  private routeParamsSubscription?: Subscription;
+  private loadedSubscription?: Subscription;
 
   // get task() {
   //   return this.autoService.autoTaskData.dict[this.taskId]
@@ -59,18 +62,22 @@ export class AutoEditComponent implements OnInit {
 
   ngOnInit() {
     this.autoService.getAutoTasks()
-    this.activatedRoute.params.subscribe(params => {
+    this.loadedSubscription = this.deviceConfigService.loaded.subscribe(loaded => {
+      this.loaded = loaded;
+    });
+    this.routeParamsSubscription = this.activatedRoute.params.subscribe(params => {
       this.taskId = params['id']
       if (this.taskId == 'new') {
         this.task = this.newTask
       } else {
         this.task = this.autoService.autoTaskData.dict[this.taskId]
       }
-      this.deviceConfigService.loaded.subscribe(loaded => {
-        this.loaded = loaded
-      })
-
     })
+  }
+
+  ngOnDestroy(): void {
+    this.routeParamsSubscription?.unsubscribe();
+    this.loadedSubscription?.unsubscribe();
   }
 
   async showChangeText() {

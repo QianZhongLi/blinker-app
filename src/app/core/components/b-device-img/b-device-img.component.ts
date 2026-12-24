@@ -1,4 +1,5 @@
-import { Component, Input, SimpleChanges } from '@angular/core';
+import { Component, Input, OnDestroy, OnInit, SimpleChanges } from '@angular/core';
+import { Subscription } from 'rxjs';
 import { ImageService } from '../../services/image.service';
 import { ImageList } from 'src/app/configs/app.config';
 import { DataService } from '../../services/data.service';
@@ -8,7 +9,7 @@ import { DataService } from '../../services/data.service';
   templateUrl: './b-device-img.component.html',
   styleUrls: ['./b-device-img.component.scss'],
 })
-export class BDeviceImgComponent {
+export class BDeviceImgComponent implements OnInit, OnDestroy {
 
   @Input() filename;
   @Input() deviceId;
@@ -16,16 +17,25 @@ export class BDeviceImgComponent {
   unknownUrl = `assets/img/devices/icon/unknown.png`
 
   url;
+  private loaderSubscription?: Subscription;
 
   constructor(
     private imageService: ImageService,
     private dataService: DataService
   ) { }
 
+  ngOnInit() {
+    this.loaderSubscription = this.imageService.loader.subscribe(loaded => {
+      if (loaded) this.process();
+    });
+  }
+
   ngOnChanges(changes: SimpleChanges) {
-    this.imageService.loader.subscribe(loaded => {
-      if (loaded) this.process()
-    })
+    if (this.imageService.loader.value) this.process();
+  }
+
+  ngOnDestroy() {
+    this.loaderSubscription?.unsubscribe();
   }
 
   process() {

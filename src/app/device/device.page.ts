@@ -48,6 +48,9 @@ export class DevicePage implements OnInit {
   heartbeatTimer;
   clickTime = 0;
   timer;
+  private titleHoldTimer: any;
+  private titleHoldStart = { x: 0, y: 0 };
+  private titleHoldTriggered = false;
   private initialLoadTimer;
   private headerStyleTimer;
   private versionCheckTimer;
@@ -107,11 +110,9 @@ export class DevicePage implements OnInit {
       if (state) this.bindLoadedDevice();
     });
 
-    this.debugService.init();
-
     this.appForegroundSub = this.deviceService.appForegroundState.subscribe(foreground => {
       if (!foreground) {
-        this.pauseDevicePolling();
+        this.pauseDevicePolling('app-background');
         return;
       }
       if (this.pageActive && this.device) {
@@ -120,7 +121,7 @@ export class DevicePage implements OnInit {
     });
     this.appMqttStateSub = this.deviceService.appMqttState.subscribe(state => {
       if (state !== 'online') {
-        if (this.device?.config?.mode === 'mqtt') this.pauseDevicePolling();
+        if (this.device?.config?.mode === 'mqtt') this.pauseDevicePolling('mqtt-offline');
         return;
       }
       if (this.pageActive && this.deviceService.isAppForeground() && this.device) {
@@ -129,8 +130,11 @@ export class DevicePage implements OnInit {
     });
 
     this.layoutActionSub = this.layouterService.action.subscribe(act => {
+      if (!this.layouterService.isForDevice(act, this.device)) return;
       if (act.name == 'changeMode') {
         this.editMode = act.data != Mode.Default
+      } else if (act.name == 'saveLayout') {
+        this.saveLayoutFromShortcut();
       }
     })
 
@@ -158,6 +162,7 @@ export class DevicePage implements OnInit {
 
     this.device = nextDevice;
     this.loaded = true;
+    if (this.pageActive) this.activateDevicePage();
     clearTimeout(this.initialLoadTimer);
     this.initialLoadTimer = setTimeout(() => {
       this.loadDevice();
@@ -183,6 +188,7 @@ export class DevicePage implements OnInit {
     clearTimeout(this.versionCheckTimer);
     clearTimeout(this.initialQueryTimer);
     clearTimeout(this.timer);
+    this.clearTitleHoldTimer();
     clearInterval(this.generatedPlacementTimer);
     this.clearGeneratedPlacementCleanupTimers();
     if (this.generatedPlacementActive && this.device) {
@@ -191,7 +197,8 @@ export class DevicePage implements OnInit {
     }
 
     this.disconnectDevice();
-    this.debugService.end();
+    this.debugService.end(this);
+    this.layouterService.clearActiveDevice(this.device, this);
 
     if (this.deviceComponentRef) {
       this.deviceComponentRef.destroy();
@@ -205,16 +212,31 @@ export class DevicePage implements OnInit {
 
   ionViewWillEnter() {
     this.pageActive = true;
+    this.bindLoadedDevice();
+    this.activateDevicePage();
   }
 
   ionViewDidEnter() {
     this.pageActive = true;
+    this.activateDevicePage();
     if (this.device) this.startDevicePolling(true, true);
   }
 
   ionViewWillLeave() {
     this.pageActive = false;
-    this.pauseDevicePolling();
+    this.debugService.end(this);
+    this.layouterService.clearActiveDevice(this.device, this);
+    this.pauseDevicePolling('route-leave');
+  }
+
+  private activateDevicePage() {
+    this.debugService.init(this);
+    if (!this.device) return;
+    this.layouterService.setActiveDevice(this.device, this);
+    if (this.deviceComponentRef?.instance) {
+      this.deviceComponentRef.instance.device = this.device;
+      this.deviceComponentRef.instance.activate?.();
+    }
   }
 
   initConnect() {
@@ -295,6 +317,7 @@ export class DevicePage implements OnInit {
     let componentFactory = this.componentFactoryResolver.resolveComponentFactory(factoryClass);
     this.deviceComponentRef = this.deviceViewContainer.createComponent(componentFactory);
     this.deviceComponentRef.instance.device = this.device;
+    if (this.pageActive) this.activateDevicePage();
 
     if (this.deviceComponent == 'Customizer') {
       this.deviceComponentRef.instance.customizerUrl = this.customizerUrl;
@@ -425,6 +448,10 @@ export class DevicePage implements OnInit {
     if (resetSession || !this.deviceProbeSessionStartedAt) {
       this.deviceProbeSessionStartedAt = Date.now();
       this.deviceService.updateDeviceProbeCadence(this.device, 0);
+      this.deviceService.traceDeviceProbe('device-probe-session-start', this.device, {
+        resetSession,
+        forceInitialQuery
+      });
     }
     this.initialQueryForce = this.initialQueryForce || forceInitialQuery;
     clearInterval(this.heartbeatTimer);
@@ -440,13 +467,10 @@ export class DevicePage implements OnInit {
       );
     }, this.device.config.mode == 'mqtt' ? 10 : 1000)
 
-    this.heartbeatTimer = window.setInterval(() => {
-      if (!this.pageActive || !this.deviceService.isAppForeground()) return;
-      this.deviceService.queryDeviceIfDue(
-        this.device,
-        this.getDeviceProbeSessionDurationMs()
-      );
-    }, 1000)
+    // The control page performs one state read on entry. Ongoing liveness comes
+    // from real device data and Broker connect/disconnect state; continuously
+    // polling get=state made every open page behave like a heartbeat generator.
+    // Manual refresh and feedback-timeout recovery still issue an explicit read.
   }
 
   private getDeviceProbeSessionDurationMs(): number {
@@ -454,7 +478,14 @@ export class DevicePage implements OnInit {
     return Math.max(0, Date.now() - this.deviceProbeSessionStartedAt);
   }
 
-  private pauseDevicePolling() {
+  private pauseDevicePolling(reason: string = 'inactive') {
+    const sessionDurationMs = this.getDeviceProbeSessionDurationMs();
+    if (this.deviceProbeSessionStartedAt && this.device) {
+      this.deviceService.traceDeviceProbe('device-probe-session-stop', this.device, {
+        reason,
+        sessionDurationMs
+      });
+    }
     clearInterval(this.heartbeatTimer);
     clearTimeout(this.initialQueryTimer);
     this.initialQueryForce = false;
@@ -466,7 +497,7 @@ export class DevicePage implements OnInit {
   disconnectDevice() {
     if (!this.device) return;
     this.deviceService.disconnectDevice(this.device);
-    this.pauseDevicePolling();
+    this.pauseDevicePolling('disconnect');
   }
 
   async lock() {
@@ -535,6 +566,19 @@ export class DevicePage implements OnInit {
     return !!result;
   }
 
+  private saveLayoutShortcutInFlight = false;
+
+  private async saveLayoutFromShortcut() {
+    if (this.saveLayoutShortcutInFlight) return;
+    this.saveLayoutShortcutInFlight = true;
+    try {
+      const saved = await this.saveLayouterData();
+      this.noticeService.showToast(saved ? '界面配置已保存' : '保存失败，请稍后重试');
+    } finally {
+      this.saveLayoutShortcutInFlight = false;
+    }
+  }
+
   editBackground() {
     this.layouterService.changeMode(Mode.EditBackground)
   }
@@ -554,6 +598,10 @@ export class DevicePage implements OnInit {
   };
 
   enterDebug() {
+    if (this.titleHoldTriggered) {
+      this.titleHoldTriggered = false;
+      return;
+    }
     clearTimeout(this.timer);
     if (this.clickTime != 0) {
       this.timer = setTimeout(() => {
@@ -563,8 +611,51 @@ export class DevicePage implements OnInit {
     this.clickTime++;
     if (this.clickTime == 5) {
       this.clickTime = 0;
-      this.showDebugModal();
+      if (this.canOpenGlassTuning()) {
+        this.deviceComponentRef?.instance?.openGlassTuning?.();
+      }
     }
+  }
+
+  onTitlePointerDown(event: PointerEvent) {
+    if (typeof event.button === 'number' && event.button !== 0) return;
+    this.clearTitleHoldTimer();
+    this.titleHoldTriggered = false;
+    this.titleHoldStart = { x: event.clientX, y: event.clientY };
+    this.titleHoldTimer = setTimeout(() => {
+      this.titleHoldTimer = null;
+      this.titleHoldTriggered = true;
+      this.clickTime = 0;
+      clearTimeout(this.timer);
+      this.showDebugModal();
+    }, 5000);
+  }
+
+  onTitlePointerMove(event: PointerEvent) {
+    if (!this.titleHoldTimer) return;
+    if (Math.hypot(event.clientX - this.titleHoldStart.x, event.clientY - this.titleHoldStart.y) > 10) {
+      this.clearTitleHoldTimer();
+    }
+  }
+
+  onTitlePointerEnd() {
+    this.clearTitleHoldTimer();
+    if (this.titleHoldTriggered) {
+      setTimeout(() => {
+        this.titleHoldTriggered = false;
+      }, 500);
+    }
+  }
+
+  private canOpenGlassTuning() {
+    return this.editMode
+      && String(this.deviceComponent || '').indexOf('Layouter') >= 0
+      && typeof this.deviceComponentRef?.instance?.openGlassTuning === 'function';
+  }
+
+  private clearTitleHoldTimer() {
+    if (this.titleHoldTimer) clearTimeout(this.titleHoldTimer);
+    this.titleHoldTimer = null;
   }
 
   async showDebugModal() {

@@ -9,6 +9,7 @@ import { DeviceService } from 'src/app/core/services/device.service';
 import { NoticeService } from 'src/app/core/services/notice.service';
 import { DeviceProtocolService } from 'src/app/core/services/device-protocol.service';
 import { environment } from 'src/environments/environment';
+import { widgetValuesEqual } from '../layouter2-selection';
 
 @Component({
   selector: 'widget-editor',
@@ -19,6 +20,8 @@ export class WidgetEditor {
 
   @Input() widget;
   @Input() device: BlinkerDevice;
+  @Input() batchWidgets: any[] = [];
+  @Input() batchCommonKeys: string[] = [];
   applyTransparentToAll = false;
   chartStorageDialogOpen = false;
   chartStorageDialogTarget: 'local' | 'cloud' | 'both' = 'local';
@@ -26,6 +29,7 @@ export class WidgetEditor {
   private preferLocalChartStorageForThisEdit = false;
   private pendingChartStorageSeries: any = null;
   private pendingChartStorageValue = '';
+  private batchBaseline: any = null;
   private styleDragging = false;
   private styleDragStartX = 0;
   private styleDragScrollLeft = 0;
@@ -42,6 +46,26 @@ export class WidgetEditor {
 
   get widgets() {
     return styleList[this.widget.type]
+  }
+
+  get isBatchMode() {
+    return Array.isArray(this.batchWidgets) && this.batchWidgets.length > 1;
+  }
+
+  get editorTitle() {
+    return this.isBatchMode ? `批量编辑 ${this.batchWidgets.length} 个组件` : '组件编辑';
+  }
+
+  batchPropertyLocked(...keys: string[]) {
+    if (!this.isBatchMode) return false;
+    return keys.some(key => key === 'key');
+  }
+
+  batchPropertyMixed(...keys: string[]) {
+    if (!this.isBatchMode) return false;
+    return keys.some(key => this.batchWidgets.some(
+      target => !widgetValuesEqual(this.batchWidgets[0]?.[key], target?.[key])
+    ));
   }
 
   get layouterData() {
@@ -83,6 +107,7 @@ export class WidgetEditor {
         ? Number(this.widget.step)
         : 1;
     }
+    if (this.isBatchMode) this.batchBaseline = this.cloneValue(this.widget);
   }
 
   ngAfterViewInit() {
@@ -119,13 +144,53 @@ export class WidgetEditor {
     if (this.applyTransparentToAll && this.widget.bg === 2) {
       this.applyBackgroundToAll(2);
     }
+    if (this.isBatchMode && !await this.applyBatchChanges()) return;
     this.LayouterService.changeWidget();
     (await this.modalCtrl.getTop()).dismiss()
   }
 
   async delete() {
+    if (this.isBatchMode) return;
     this.LayouterService.delWidget(this.widget);
     (await this.modalCtrl.getTop()).dismiss()
+  }
+
+  private async applyBatchChanges(): Promise<boolean> {
+    if (!this.batchBaseline) return true;
+    const immutableKeys = new Set([
+      'key',
+      'type',
+      'x',
+      'y',
+      'layerIndex',
+      'dragEnabled',
+      'resizeEnabled'
+    ]);
+    const changedKeys = Object.keys(this.widget)
+      .filter(key => (
+        !immutableKeys.has(key)
+        && !widgetValuesEqual(this.batchBaseline[key], this.widget[key])
+      ));
+    const mixedChangedKeys = changedKeys.filter(key => this.batchPropertyMixed(key));
+    if (mixedChangedKeys.length > 0) {
+      const confirmed = await this.noticeService.confirmAction(
+        `这些属性原值不一致：${mixedChangedKeys.join('、')}。是否将新值应用到全部 ${this.batchWidgets.length} 个组件？`,
+        '应用到全部',
+        '继续编辑'
+      );
+      if (!confirmed) return false;
+    }
+    this.batchWidgets.forEach(target => {
+      changedKeys.forEach(key => {
+        target[key] = this.cloneValue(this.widget[key]);
+      });
+    });
+    return true;
+  }
+
+  private cloneValue<T>(value: T): T {
+    if (typeof value === 'undefined') return value;
+    return JSON.parse(JSON.stringify(value));
   }
 
   async close() {

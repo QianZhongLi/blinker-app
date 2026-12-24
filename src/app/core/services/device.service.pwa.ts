@@ -58,6 +58,65 @@ export class DeviceService {
     return []
   }
 
+  private findBrokerKey(value: any): string | null {
+    const requested = String(value || '').trim();
+    if (!requested) return null;
+
+    const brokers = this.brokerDataDict || {};
+    if (brokers[requested]) return requested;
+
+    return this.brokerDataList.find(key => {
+      const broker: BlinkerBroker = brokers[key];
+      if (!broker) return false;
+      return [
+        key,
+        broker.vender,
+        broker.options?.clientId,
+        broker.options?.username,
+        broker.dataTemplate?.fromDevice
+      ].some(candidate => String(candidate || '') === requested);
+    }) || null;
+  }
+
+  private normalizeDeviceConfigBrokerValue(config: any, fallbackBroker?: any): any {
+    const normalized = { ...(config || {}) };
+    const brokerKey = this.findBrokerKey(normalized.broker)
+      || this.findBrokerKey(fallbackBroker);
+    if (brokerKey) normalized.broker = brokerKey;
+    return normalized;
+  }
+
+  private mergeDeviceConfigFromServer(device: any, incoming: any): any {
+    if (!device) return this.normalizeDeviceConfigBrokerValue(incoming);
+    device.config = device.config || {};
+    const normalized = this.normalizeDeviceConfigBrokerValue(incoming, device.config.broker);
+    Object.assign(device.config, normalized);
+    return device.config;
+  }
+
+  private resolveDeviceBroker(device: any): BlinkerBroker | null {
+    if (!device) return null;
+
+    let brokerKey = this.findBrokerKey(device?.config?.broker);
+    if (!brokerKey) {
+      const connectedKeys = this.brokerDataList.filter(key => {
+        const broker: BlinkerBroker = this.brokerDataDict[key];
+        return !!broker?.connected?.value && !!broker?.client?.connected;
+      });
+      if (connectedKeys.length === 1) {
+        brokerKey = connectedKeys[0];
+      } else if (this.brokerDataList.length === 1) {
+        brokerKey = this.brokerDataList[0];
+      }
+    }
+
+    const broker = brokerKey ? this.brokerDataDict[brokerKey] : null;
+    if (broker && device.config && device.config.broker !== brokerKey) {
+      device.config.broker = brokerKey;
+    }
+    return broker || null;
+  }
+
   get deviceDataDict() {
     return this.dataService.device.dict
   }
@@ -437,9 +496,8 @@ export class DeviceService {
   }
 
   private publishMessageNow(device, message) {
-    if (typeof device?.config?.broker == 'undefined') return;
-    const broker: BlinkerBroker = this.brokerDataDict[device.config.broker];
-    if (typeof broker == 'undefined' || !broker.client) return;
+    const broker = this.resolveDeviceBroker(device);
+    if (!broker?.client) return;
 
     this.deviceProtocolService.buildOutgoingPayload(device, message)
       .then(tlvPayload => {
@@ -483,7 +541,9 @@ export class DeviceService {
     for (const deviceId of this.deviceDataList) {
       const device = this.deviceDataDict[deviceId];
       if (!device || !device.config) continue;
-      if (device.config.broker === brokerKey || device.config.clientId === brokerKey || device.deviceName === brokerKey) {
+      if (this.findBrokerKey(device.config.broker) === this.findBrokerKey(brokerKey)
+        || device.config.clientId === brokerKey
+        || device.deviceName === brokerKey) {
         return device;
       }
     }
@@ -723,7 +783,7 @@ export class DeviceService {
 
   connectDevice(deviceName) {
     const device = this.resolveDevice(deviceName);
-    if (device && device.config.mode == 'mqtt' && this.brokerDataList.indexOf(device.config.broker) > -1) {
+    if (device && device.config.mode == 'mqtt' && this.resolveDeviceBroker(device)) {
       this.sendData(device, '{"get":"state"}');
     }
   }
@@ -787,18 +847,25 @@ export class DeviceService {
     });
 
     if (result.source === 'cache') {
-      const merged = { ...(cached || {}), ...(device?.config || {}), layouter: cached.layouter };
+      const merged = this.normalizeDeviceConfigBrokerValue(
+        { ...(cached || {}), ...(device?.config || {}), layouter: cached.layouter },
+        device?.config?.broker
+      );
       if (this.canApplyDeviceConfigLoad(operationKey, loadGeneration, writeGeneration)
         && device?.config) {
-        Object.assign(device.config, merged);
+        this.mergeDeviceConfigFromServer(device, merged);
       }
       return merged;
     }
 
     if (result.source === 'remote') {
-      if (device?.config) Object.assign(device.config, result.config);
-      await this.cacheDeviceConfig(device, result.config);
-      return result.config;
+      const normalized = this.normalizeDeviceConfigBrokerValue(
+        result.config,
+        device?.config?.broker
+      );
+      if (device?.config) this.mergeDeviceConfigFromServer(device, normalized);
+      await this.cacheDeviceConfig(device, normalized);
+      return normalized;
     }
     if (result.source === 'superseded') return device?.config || cached || {};
     if (result.error) this.handleError(result.error);
@@ -832,7 +899,7 @@ export class DeviceService {
               restored.layouter = requestedLayouter == null ? 'null' : JSON.stringify(requestedLayouter);
               device.data['layouterData'] = requestedLayouter;
             }
-            Object.assign(device.config, restored);
+            this.mergeDeviceConfigFromServer(device, restored);
             await this.cacheDeviceConfig(device, device.config);
           }
           return true;
@@ -854,10 +921,10 @@ export class DeviceService {
     device.config = device.config || {};
     device.data = device.data || {};
 
-    const nextConfig = {
+    const nextConfig = this.normalizeDeviceConfigBrokerValue({
       ...(device.config || {}),
       ...(deviceConfig || {})
-    };
+    }, device.config?.broker);
     device.config = nextConfig;
 
     if (typeof deviceConfig?.layouter === 'string' && deviceConfig.layouter.length > 0) {

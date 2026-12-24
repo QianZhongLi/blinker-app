@@ -9,6 +9,8 @@ import { getDeviceId, randomId } from '../functions/func';
 import { BlinkerBroker } from '../model/broker.model';
 import { API, BROKER_HOST } from 'src/app/configs/api.config';
 import { AuthData, UserData, OrderData, ShareDate } from '../model/data.model';
+import { BLINKER_DEMO_ENABLED, createDemoAccount } from './demo-mode';
+import { DemoDeviceService } from './demo-device.service';
 
 @Injectable({
     providedIn: 'root'
@@ -56,10 +58,15 @@ export class DataService {
 
     constructor(
         private storage: Storage,
+        private demo: DemoDeviceService,
     ) { }
 
     async init() {
         await this.loadAuthData()
+        if (BLINKER_DEMO_ENABLED) {
+            this._auth = this._auth || { uuid: 'blinker-demo', token: '' };
+            this.load(createDemoAccount());
+        }
     }
 
     async loadAuthData() {
@@ -70,10 +77,12 @@ export class DataService {
     }
 
     saveAuthData() {
+        if (BLINKER_DEMO_ENABLED) return;
         this.storage.set('auth', this.auth);
     }
 
     removeAuthData() {
+        if (BLINKER_DEMO_ENABLED) return;
         const accountId = this._auth && this._auth.uuid;
         if (accountId) this.clearAccountDeviceConfigCache(accountId);
         this.storage.remove('auth');
@@ -91,6 +100,7 @@ export class DataService {
     }
 
     load(data) {
+        if (BLINKER_DEMO_ENABLED) data = JSON.parse(JSON.stringify(data));
         const avatarName = String(data?.profiles?.avatar || '').trim();
         this.user = {
             avatar: avatarName
@@ -240,6 +250,7 @@ export class DataService {
                 newDevice['storage'] = {}
             }
             deviceDict[id] = newDevice;
+            this.demo.markOnline(newDevice);
         }
         return deviceDict;
     }

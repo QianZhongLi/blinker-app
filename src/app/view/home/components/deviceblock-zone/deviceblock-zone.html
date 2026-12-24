@@ -1,7 +1,8 @@
 <div #refreshZone></div>
 <div class="slidesbox" #deviceZone>
   <ng-container *ngIf="loaded">
-    <swiper class="mySwiper" (swiper)="onSwiper($event)" (slideChange)="slideChanged()">
+    <swiper class="mySwiper" [noSwiping]="true" [noSwipingSelector]="'.deviceblock'"
+      (swiper)="onSwiper($event)" (slideChange)="slideChanged()">
       <ng-template swiperSlide>
         <deviceblock-list *ngIf="currentIndex<2" (swipeEnabled)="swipeEnabledChanged($event)"
           (refresherEnabled)="refresherEnabledChanged($event)"></deviceblock-list>

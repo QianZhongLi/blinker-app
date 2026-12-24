@@ -1,0 +1,295 @@
+:root {
+  --blinker-font-scale: 1;
+  --blinker-primary: #389bee;
+  --blinker-danger: #f31c24;
+  --blinker-page-background: #f5f5f5;
+  --blinker-surface: #ffffff;
+  --blinker-surface-strong: #ffffff;
+  --blinker-border: #e7eaed;
+  --blinker-control-border: #b5c0c7;
+  --blinker-divider: #d8dde1;
+  --blinker-card-radius: 5px;
+  --blinker-control-radius: 5px;
+  --blinker-dialog-radius: 8px;
+  --blinker-text: #3d454b;
+  --blinker-muted: #8b949a;
+  --blinker-shadow: 0 0 10px rgba(36, 54, 69, 0.1);
+  --blinker-dialog-shadow: 0 8px 24px rgba(22, 35, 46, 0.16);
+  --blinker-surface-filter: none;
+}
+
+html[data-blinker-font='small'] {
+  font-size: 14px;
+}
+
+html[data-blinker-font='standard'] {
+  font-size: 16px;
+}
+
+html[data-blinker-font='large'] {
+  font-size: 17.6px;
+}
+
+html[data-blinker-font='xlarge'] {
+  font-size: 19.2px;
+}
+
+body[data-blinker-font] ion-title {
+  font-size: calc(17px * var(--blinker-font-scale));
+}
+
+body[data-blinker-font] ion-alert .alert-title,
+body[data-blinker-font] ion-modal ion-title {
+  font-size: calc(16px * var(--blinker-font-scale));
+}
+
+body[data-blinker-font] ion-alert .alert-message,
+body[data-blinker-font] ion-alert .alert-button,
+body[data-blinker-font].blinker-settings-route input,
+body[data-blinker-font].blinker-settings-route select,
+body[data-blinker-font].blinker-settings-route textarea,
+body[data-blinker-font].blinker-settings-route .setting-row,
+body[data-blinker-font].blinker-settings-route b-item .item,
+body[data-blinker-font].blinker-settings-route b-item .content {
+  font-size: calc(14px * var(--blinker-font-scale));
+}
+
+html[data-blinker-theme='layouter'] body.blinker-settings-route {
+  --blinker-page-background: #f4f6f8;
+  --blinker-surface: #ffffff;
+  --blinker-surface-strong: #ffffff;
+  --blinker-border: #e4e9ed;
+  --blinker-text: #3f484f;
+  --blinker-muted: #8a949b;
+  --blinker-shadow: 0 2px 10px rgba(41, 64, 82, 0.1);
+  --blinker-surface-filter: none;
+}
+
+html[data-blinker-theme='glass-frost'] body.blinker-settings-route {
+  --blinker-page-background: linear-gradient(135deg, #eaf3f8 0%, #f6f8fa 52%, #edf4f0 100%);
+  --blinker-surface: rgba(255, 255, 255, 0.68);
+  --blinker-surface-strong: rgba(255, 255, 255, 0.82);
+  --blinker-border: rgba(255, 255, 255, 0.86);
+  --blinker-text: #34434d;
+  --blinker-muted: #73838d;
+  --blinker-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 8px 22px rgba(55, 78, 92, 0.12);
+  --blinker-surface-filter: blur(18px) saturate(1.16);
+}
+
+html[data-blinker-theme='glass-clear'] body.blinker-settings-route {
+  --blinker-page-background: linear-gradient(145deg, #e9f5fb 0%, #f7f9fb 50%, #edf1f7 100%);
+  --blinker-surface: rgba(250, 253, 255, 0.5);
+  --blinker-surface-strong: rgba(255, 255, 255, 0.66);
+  --blinker-border: rgba(255, 255, 255, 0.95);
+  --blinker-text: #2f414c;
+  --blinker-muted: #6f808b;
+  --blinker-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.98), inset -1px -1px 0 rgba(63, 126, 160, 0.08), 0 10px 25px rgba(54, 84, 103, 0.13);
+  --blinker-surface-filter: blur(10px) saturate(1.24) brightness(1.03);
+}
+
+html[data-blinker-theme='glass-prism'] body.blinker-settings-route {
+  --blinker-page-background: linear-gradient(135deg, #eaf5f7 0%, #f8f7fb 48%, #f1f4ec 100%);
+  --blinker-surface: rgba(255, 255, 255, 0.56);
+  --blinker-surface-strong: rgba(255, 255, 255, 0.72);
+  --blinker-border: rgba(255, 255, 255, 0.92);
+  --blinker-text: #35424d;
+  --blinker-muted: #747f8a;
+  --blinker-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.98), -1px 0 0 rgba(38, 174, 190, 0.12), 1px 0 0 rgba(239, 95, 133, 0.1), 0 9px 24px rgba(65, 78, 99, 0.13);
+  --blinker-surface-filter: blur(14px) saturate(1.32);
+}
+
+body.blinker-settings-route ion-header > ion-toolbar {
+  --background: var(--blinker-primary) !important;
+  --color: #ffffff !important;
+  --border-width: 0 !important;
+  color: #ffffff !important;
+}
+
+body.blinker-settings-route ion-header > ion-toolbar ion-title,
+body.blinker-settings-route ion-header > ion-toolbar ion-back-button,
+body.blinker-settings-route ion-header > ion-toolbar ion-button,
+body.blinker-settings-route ion-header > ion-toolbar ion-menu-button {
+  --color: #ffffff !important;
+  color: #ffffff !important;
+}
+
+body.blinker-settings-route ion-header > ion-toolbar ion-buttons > button,
+body.blinker-settings-route ion-header > ion-toolbar ion-buttons > button i,
+body.blinker-settings-route ion-header > ion-toolbar .panel-back {
+  color: #ffffff !important;
+}
+
+html:not([data-blinker-theme='classic']) body.blinker-settings-route ion-content {
+  --background: var(--blinker-page-background);
+  color: var(--blinker-text);
+}
+
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .settings-page,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .setting-content {
+  --background: var(--blinker-page-background);
+  background: var(--blinker-page-background);
+}
+
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .settings-band,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .app-info,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .infobox,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .setting-box,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .setting-box0,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .interval-panel,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .empty-box,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .hint-box,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .table-wrap,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .field-table-wrap,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .status-summary,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .status-band,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .action-note,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .recommendation,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .space-location-panel,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route b-item .item,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route b-top-box .top-box {
+  border-color: var(--blinker-border) !important;
+  background: var(--blinker-surface) !important;
+  box-shadow: var(--blinker-shadow) !important;
+  -webkit-backdrop-filter: var(--blinker-surface-filter);
+  backdrop-filter: var(--blinker-surface-filter);
+  border-radius: var(--blinker-card-radius) !important;
+}
+
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .settings-band {
+  margin: 12px 15px 0;
+  overflow: hidden;
+  border: 1px solid var(--blinker-border);
+  border-radius: var(--blinker-card-radius);
+}
+
+html:not([data-blinker-theme='classic']) body.blinker-settings-route .setting-row {
+  border-color: var(--blinker-border);
+  background: transparent;
+  color: var(--blinker-text);
+}
+
+html:not([data-blinker-theme='classic']) body.blinker-settings-route input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']),
+html:not([data-blinker-theme='classic']) body.blinker-settings-route textarea,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route select {
+  border: 1px solid var(--blinker-control-border);
+  border-radius: var(--blinker-control-radius);
+  background: var(--blinker-surface-strong);
+  color: var(--blinker-text);
+}
+
+html:not([data-blinker-theme='classic']) body.blinker-settings-route input:focus,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route textarea:focus,
+html:not([data-blinker-theme='classic']) body.blinker-settings-route select:focus {
+  border-color: var(--blinker-primary);
+  box-shadow: 0 0 0 2px rgba(56, 155, 238, 0.16);
+  outline: 0;
+}
+
+html:not([data-blinker-theme='classic']) body.blinker-settings-route [fullbtn] {
+  border: 0;
+  border-radius: var(--blinker-control-radius) !important;
+  background: var(--blinker-primary) !important;
+  color: #ffffff;
+  font-size: calc(16px * var(--blinker-font-scale));
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .view-tabs,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .segmented,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .spatial-source-panel {
+  background: var(--blinker-surface);
+  -webkit-backdrop-filter: var(--blinker-surface-filter);
+  backdrop-filter: var(--blinker-surface-filter);
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .view-tabs button,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .segmented button,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .spatial-source-header,
+html[data-blinker-theme^='glass-'] body.blinker-settings-route .source-command {
+  background: rgba(255, 255, 255, 0.42);
+}
+
+body.blinker-settings-route ion-alert,
+ion-alert.blinker-notice-alert,
+ion-alert.blinker-confirm-alert {
+  --background: #ffffff;
+  --color: var(--blinker-text, #3d454b);
+  --backdrop-opacity: 0.34;
+}
+
+body.blinker-settings-route ion-alert .alert-wrapper,
+ion-alert.blinker-notice-alert .alert-wrapper,
+ion-alert.blinker-confirm-alert .alert-wrapper {
+  position: relative !important;
+  bottom: auto !important;
+  width: 86vw;
+  width: min(86vw, 360px);
+  max-width: 360px;
+  overflow: hidden;
+  border-radius: var(--blinker-dialog-radius) !important;
+  background: #ffffff;
+  box-shadow: var(--blinker-dialog-shadow);
+}
+
+body.blinker-settings-route ion-alert .alert-head,
+ion-alert.blinker-notice-alert .alert-head,
+ion-alert.blinker-confirm-alert .alert-head {
+  padding-top: 20px;
+  text-align: center;
+}
+
+body.blinker-settings-route ion-alert .alert-title,
+ion-alert.blinker-notice-alert .alert-title,
+ion-alert.blinker-confirm-alert .alert-title {
+  color: var(--blinker-text, #3d454b);
+}
+
+body.blinker-settings-route ion-alert .alert-message,
+ion-alert.blinker-notice-alert .alert-message,
+ion-alert.blinker-confirm-alert .alert-message {
+  color: #7b858c;
+  text-align: center;
+  line-height: 1.55;
+}
+
+body.blinker-settings-route ion-alert .alert-button-group,
+ion-alert.blinker-notice-alert .alert-button-group,
+ion-alert.blinker-confirm-alert .alert-button-group {
+  border-top: 1px solid #edf0f2;
+}
+
+body.blinker-settings-route ion-alert .alert-button,
+ion-alert.blinker-notice-alert .alert-button,
+ion-alert.blinker-confirm-alert .alert-button {
+  min-height: 48px;
+  color: var(--blinker-primary);
+  font-weight: 600;
+}
+
+html[data-blinker-theme^='glass-'] body.blinker-settings-route ion-alert .alert-wrapper,
+html[data-blinker-theme^='glass-'] ion-alert.blinker-notice-alert .alert-wrapper,
+html[data-blinker-theme^='glass-'] ion-alert.blinker-confirm-alert .alert-wrapper {
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  background: rgba(252, 254, 255, 0.76);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 18px 48px rgba(31, 52, 68, 0.2);
+  -webkit-backdrop-filter: blur(20px) saturate(1.24);
+  backdrop-filter: blur(20px) saturate(1.24);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-blinker-theme^='glass-'] body.blinker-settings-route {
+    --blinker-surface: rgba(255, 255, 255, 0.94);
+    --blinker-surface-strong: #ffffff;
+    --blinker-surface-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-blinker-theme^='glass-'] *,
+  html[data-blinker-theme^='glass-'] *::before,
+  html[data-blinker-theme^='glass-'] *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

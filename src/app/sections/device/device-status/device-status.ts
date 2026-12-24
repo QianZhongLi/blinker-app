@@ -27,6 +27,7 @@ export class DeviceStatusPage {
   private clockTimer: any;
   private lastStatusQueryAt = 0;
   private active = false;
+  private baselinePolicySignature = '';
   now = Date.now();
 
   constructor(
@@ -53,6 +54,7 @@ export class DeviceStatusPage {
       this.replyTimeoutSec = Number(policy.replyTimeoutSec) || 20;
       this.messageValidSec = Number(policy.messageValidSec) || 40;
       this.normalizePolicyValues();
+      this.resetDirtyState();
       this.loaded = true;
       if (this.active) this.refresh();
     });
@@ -90,7 +92,7 @@ export class DeviceStatusPage {
 
   markDirty() {
     this.normalizePolicyValues();
-    this.dirty = true;
+    this.dirty = this.policySignature() !== this.baselinePolicySignature;
   }
 
   private normalizePolicyValues() {
@@ -185,11 +187,27 @@ export class DeviceStatusPage {
       const saved = await this.deviceService.saveDeviceConfig(this.device, { onlinePolicy });
       if (saved) {
         this.device.config.onlinePolicy = onlinePolicy;
-        this.dirty = false;
+        this.resetDirtyState();
       }
       return !!saved;
     } finally {
       this.saving = false;
     }
+  }
+
+  private resetDirtyState() {
+    this.baselinePolicySignature = this.policySignature();
+    this.dirty = false;
+  }
+
+  private policySignature(): string {
+    return JSON.stringify({
+      mode: this.mode,
+      expectedIntervalMinutes: this.expectedIntervalMinutes,
+      cacheLatestState: this.mode === 'lowPower' ? this.cacheLatestState : false,
+      probeIntervalSec: this.probeIntervalSec,
+      replyTimeoutSec: this.replyTimeoutSec,
+      messageValidSec: this.messageValidSec
+    });
   }
 }

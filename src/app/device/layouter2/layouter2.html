@@ -6,17 +6,18 @@
   <gridster [options]="options">
     <ng-container *ngFor="let widget of dashboard">
       <gridster-item [item]="widget"
-        [ngClass]="{'default':widget.bg==0,'translucent':widget.bg==1,'transparent':widget.bg==2,'round':widget.bg==3,'generated-placement-preview':!!widget.__generatedPlacementPreview,'layout-selection-active':hasSelection,'layout-selected':isSelected(widget),'layout-selection-dimmed':isSelectionDimmed(widget)}">
+        [ngClass]="{'default':widget.bg==0,'translucent':widget.bg==1,'transparent':widget.bg==2,'round':widget.bg==3,'widget-kind-button':widget.type=='btn'||widget.type=='refreshBtn'||widget.type=='transparentBtn','widget-kind-debug':widget.type=='deb','generated-placement-preview':!!widget.__generatedPlacementPreview,'layout-selection-active':hasActiveSelection,'layout-selected':hasActiveSelection&&isSelected(widget),'layout-selection-dimmed':isSelectionDimmed(widget)}">
         <widget-dynamic [widget]="widget" [device]="device" [resizeEvent]="resizeEvent"
           [isDemo]="previewOnly"></widget-dynamic>
         <div class="layout-selection-surface" *ngIf="mode=='1' && !previewOnly"
+          [class.multi-select-active]="selectionModeActive"
           [attr.data-widget-key]="widget.key"
           (mousedown)="onWidgetMouseDown($event, widget)"
           (touchstart)="onWidgetTouchStart($event, widget)"
           (touchmove)="onWidgetTouchMove($event)"
           (touchend)="onWidgetTouchEnd()"
           (touchcancel)="onWidgetTouchEnd()"
-          (tap)="onWidgetTap($event, widget)"
+          (click)="onWidgetClick($event, widget)"
           (contextmenu)="onWidgetContextMenu($event, widget)">
           <span class="layout-selection-check" *ngIf="mobileSelectionMode && isSelected(widget)">
             <i class="fal fa-check"></i>
@@ -28,9 +29,11 @@
 </div>
 <div class="layout-marquee" data-testid="layouter-marquee"
   *ngIf="marqueeActive && marqueeMoved" [ngStyle]="marqueeStyle"></div>
-<div class="layout-selection-toolbar" *ngIf="mode=='1' && !previewOnly" (click)="$event.stopPropagation()">
+<div class="layout-selection-toolbar" *ngIf="mode=='1' && !previewOnly && hasActiveSelection" (click)="$event.stopPropagation()">
   <span class="selection-count" [class.active]="hasSelection">{{selectionCount}}</span>
-  <button type="button" data-testid="layouter-selection-edit" title="编辑选中组件" [disabled]="selectionCount!=1" (click)="editSelectedWidget()">
+  <button type="button" data-testid="layouter-selection-edit"
+    [title]="selectionCount>1 ? '编辑相同属性' : '编辑选中组件'"
+    [disabled]="!hasSelection" (click)="editSelectedWidget()">
     <i class="fal fa-pen"></i>
   </button>
   <button type="button" data-testid="layouter-selection-copy" title="复制选中组件" [disabled]="!hasSelection" (click)="copySelectedWidgets()">
@@ -46,11 +49,38 @@
     <i class="fal fa-times"></i>
   </button>
 </div>
+<aside class="glass-tuning-panel" *ngIf="mode=='1' && !previewOnly && glassTuningService.active && glassTuningOpen"
+  data-testid="layouter-glass-tuning-panel"
+  (mousedown)="$event.stopPropagation()" (touchstart)="$event.stopPropagation()" (click)="$event.stopPropagation()">
+  <header>
+    <strong>Controls</strong>
+    <div class="glass-tuning-actions">
+      <button type="button" class="glass-tuning-reset" title="恢复实测参数" (click)="resetGlassTuning()">
+        <i class="fal fa-undo"></i>
+      </button>
+      <button type="button" class="glass-tuning-close" title="关闭" (click)="closeGlassTuning()">
+        <i class="fal fa-times"></i>
+      </button>
+    </div>
+  </header>
+  <div class="glass-tuning-scroll">
+    <section *ngFor="let group of glassTuningService.groups">
+      <h2>{{group.title}}</h2>
+      <label *ngFor="let control of group.controls">
+        <span class="glass-tuning-label">{{control.label}}</span>
+        <input type="range" [min]="control.min" [max]="control.max" [step]="control.step"
+          [value]="glassTuningService.value[control.key]"
+          (input)="updateGlassTuning(control, $event)">
+        <span class="glass-tuning-value">{{glassTuningService.displayValue(control)}}</span>
+      </label>
+    </section>
+  </div>
+</aside>
 <div class="layout-context-menu" *ngIf="contextMenu.visible"
   [ngStyle]="{'left.px':contextMenu.x,'top.px':contextMenu.y}"
   (mousedown)="$event.stopPropagation()" (click)="$event.stopPropagation()">
-  <button type="button" [disabled]="selectionCount!=1" (click)="editSelectedWidget()">
-    <i class="fal fa-pen"></i><span>编辑</span>
+  <button type="button" [disabled]="!hasSelection" (click)="editSelectedWidget()">
+    <i class="fal fa-pen"></i><span>{{selectionCount>1 ? '编辑相同属性' : '编辑'}}</span>
   </button>
   <button type="button" [disabled]="!hasSelection" (click)="copySelectedWidgets()">
     <i class="fal fa-copy"></i><span>复制</span>

@@ -1,6 +1,21 @@
-ion-toolbar {
-    --background: transparent !important;
-    --ion-color-base: transparent !important;
+:host {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    background: var(--blinker-page-background, #eef1f4);
+    container-name: home-page;
+    container-type: inline-size;
+}
+
+ion-content {
+    min-height: 0;
+}
+
+ion-header ion-buttons i {
+    font-size: 1.6rem;
+    font-size: clamp(25px, 6cqw, 32px) !important;
 }
 
 .app-connection-title {
@@ -14,14 +29,24 @@ ion-toolbar {
     }
 
     span {
-        font-size: 15px;
+        font-size: calc(15px * var(--blinker-font-scale, 1));
+        font-size: clamp(
+            calc(14px * var(--blinker-font-scale, 1)),
+            calc(3.5cqw * var(--blinker-font-scale, 1)),
+            calc(20px * var(--blinker-font-scale, 1))
+        );
         font-weight: 600;
     }
 
     small {
         margin-top: 2px;
         color: #777;
-        font-size: 10px;
+        font-size: calc(10px * var(--blinker-font-scale, 1));
+        font-size: clamp(
+            calc(9px * var(--blinker-font-scale, 1)),
+            calc(2.34cqw * var(--blinker-font-scale, 1)),
+            calc(13px * var(--blinker-font-scale, 1))
+        );
         font-weight: 400;
     }
 }
@@ -42,7 +67,12 @@ ion-toolbar {
     .text {
         margin-top: 5%;
         color: #999999;
-        font-size: 13px;
+        font-size: calc(13px * var(--blinker-font-scale, 1));
+        font-size: clamp(
+            calc(13px * var(--blinker-font-scale, 1)),
+            calc(3.25cqw * var(--blinker-font-scale, 1)),
+            calc(18px * var(--blinker-font-scale, 1))
+        );
     }
 
     button {
@@ -65,11 +95,10 @@ ion-toolbar {
 }
 
 .bg {
-    width: 100vw;
-    height: 100vh;
-    position: fixed;
-    top: 0;
-    left: 0;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     background-color: #eef1f4;
 }
 
@@ -81,19 +110,88 @@ ion-toolbar {
     position: relative;
     height: 100%;
     width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: hidden;
+
+    room-list {
+        display: block;
+        flex: 0 0 auto;
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+    }
 
     .deviceZone {
         flex: 1 1 auto;
         min-height: 0;
+        min-width: 0;
         width: 100%;
+        max-width: 100%;
         height: auto;
+        overflow: hidden;
     }
 
-    &.show-scene-button-group {
-        .deviceZone {
-            height: auto;
+    &.model-expanded .space-banner {
+        flex: 1 1 0;
+        min-height: 0;
+        cursor: grab;
+
+        &:active {
+            cursor: grabbing;
         }
     }
+}
+
+.home-devices {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    min-width: 0;
+
+    &[hidden] {
+        display: none;
+    }
+}
+
+.space-view-toolbar {
+    display: flex;
+    flex: 0 0 auto;
+    justify-content: center;
+    align-items: center;
+    width: 100%;
+    min-height: 76px;
+    padding: 8px 86px calc(12px + env(safe-area-inset-bottom, 0px)) 12px;
+    background: var(--blinker-page-background, #eef1f4);
+
+    button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 8px 16px;
+        background: transparent;
+        color: var(--blinker-text, #334f65);
+        font-size: 14px;
+
+        i { font-size: 20px; }
+
+        &:hover { background: rgba(56, 155, 238, 0.08); }
+        &:focus-visible { outline: 2px solid #389bee; outline-offset: -2px; }
+    }
+}
+
+.space-banner-error {
+    position: absolute;
+    inset: 12px 12px auto;
+    z-index: 3;
+    padding: 8px;
+    background: var(--blinker-surface, #ffffff);
+    color: #963128;
+    font-size: 14px;
 }
 
 .space-banner {
@@ -162,7 +260,7 @@ ion-toolbar {
     background: #eef2f5;
 
     i {
-        font-size: 48px;
+        font-size: clamp(42px, 11cqw, 64px);
     }
 }
 
@@ -197,15 +295,29 @@ ion-toolbar {
     }
 
     i {
-        font-size: 17px;
+        font-size: clamp(17px, 4.2cqw, 22px);
     }
 }
 
 .speech {
     position: fixed;
-    right: 15px;
-    bottom: 15px;
+    right: calc(15px + env(safe-area-inset-right, 0px));
+    bottom: calc(15px + env(safe-area-inset-bottom, 0px));
     z-index: 99;
+    // The tap target must not follow card/container or root-font scaling.
+    --home-speech-size: 56px;
+    --home-speech-icon-size: 30px;
+    width: 56px;
+    height: 56px;
+    min-width: 48px;
+    min-height: 48px;
+    line-height: 0;
+
+    speech-button {
+        display: block;
+        width: 100%;
+        height: 100%;
+    }
 }
 
 .speech.tab {

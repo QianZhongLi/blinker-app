@@ -3,6 +3,8 @@ import {
   Input,
   ChangeDetectorRef,
   NgZone,
+  ElementRef,
+  AfterViewInit,
   OnChanges,
   OnDestroy,
   SimpleChanges
@@ -18,7 +20,7 @@ import { AudioService } from 'src/app/core/services/audio.service';
   templateUrl: 'deviceblock.html',
   styleUrls: ['deviceblock.scss']
 })
-export class Deviceblock implements OnChanges, OnDestroy {
+export class Deviceblock implements OnChanges, OnDestroy, AfterViewInit {
 
   @Input() public device: BlinkerDevice;
   @Input() public embedded = false;
@@ -52,11 +54,33 @@ export class Deviceblock implements OnChanges, OnDestroy {
     public userService: UserService,
     private audio: AudioService,
     private cd: ChangeDetectorRef,
-    private zone: NgZone
+    private zone: NgZone,
+    private host: ElementRef<HTMLElement>
   ) { }
 
   private deviceStateSubscription: any;
   private destroyed = false;
+  private sizeObserver: ResizeObserver;
+
+  ngAfterViewInit() {
+    const element = this.host.nativeElement;
+    const resize = () => {
+      const width = element.clientWidth;
+      if (!width) return;
+      const bounded = (ratio: number, min: number, max: number) => Math.max(min, Math.min(max, width * ratio));
+      element.style.setProperty('--card-icon-size', bounded(0.32, 32, 72) + 'px');
+      element.style.setProperty('--card-switch-size', bounded(0.22, 28, 48) + 'px');
+      element.style.setProperty('--card-power-size', bounded(0.095, 14, 22) + 'px');
+      element.style.setProperty('--card-dot-size', bounded(0.048, 7, 11) + 'px');
+    };
+    this.zone.runOutsideAngular(() => {
+      resize();
+      if (typeof ResizeObserver !== 'undefined') {
+        this.sizeObserver = new ResizeObserver(resize);
+        this.sizeObserver.observe(element);
+      }
+    });
+  }
   switchWaiting = false;
   private pendingSwitchValue = '';
   private switchWaitTimer: any;
@@ -66,6 +90,7 @@ export class Deviceblock implements OnChanges, OnDestroy {
   }
 
   ngOnDestroy() {
+    this.sizeObserver?.disconnect();
     this.destroyed = true;
     this.deviceStateSubscription?.unsubscribe?.();
     clearTimeout(this.switchWaitTimer);
@@ -113,8 +138,9 @@ export class Deviceblock implements OnChanges, OnDestroy {
     } else {
       return;
     }
-    this.deviceService.pubMessage(this.device, message);
+    // A local reply can arrive synchronously while publishing.
     this.waiting(message.indexOf('"on"') >= 0 ? 'on' : 'off');
+    this.deviceService.pubMessage(this.device, message);
   }
 
   waiting(target: 'on' | 'off') {

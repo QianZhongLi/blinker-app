@@ -10,6 +10,8 @@ export class LayouterService {
   mode = Mode.Default;
   gridLength;
   gridMargin;
+  private activeDeviceName = '';
+  private activeDeviceOwner: any = null;
 
   updateConfig = new Subject();
 
@@ -20,37 +22,75 @@ export class LayouterService {
 
   }
 
+  setActiveDevice(deviceOrName: any, owner: any = null) {
+    this.activeDeviceName = typeof deviceOrName === 'string'
+      ? deviceOrName
+      : deviceOrName?.deviceName || '';
+    this.activeDeviceOwner = owner;
+  }
+
+  clearActiveDevice(deviceOrName: any, owner: any = null) {
+    if (owner != null && this.activeDeviceOwner !== owner) return;
+    const deviceName = typeof deviceOrName === 'string'
+      ? deviceOrName
+      : deviceOrName?.deviceName || '';
+    if (!deviceName || this.activeDeviceName === deviceName) {
+      this.activeDeviceName = '';
+      this.activeDeviceOwner = null;
+    }
+  }
+
+  isForDevice(action: any, deviceOrName: any): boolean {
+    const deviceName = typeof deviceOrName === 'string'
+      ? deviceOrName
+      : deviceOrName?.deviceName || '';
+    return !action?.deviceName || !deviceName || action.deviceName === deviceName;
+  }
+
+  private dispatch(name: string, data?: any, options?: any) {
+    this.action.next({
+      name,
+      data,
+      options,
+      deviceName: this.activeDeviceName || undefined
+    });
+  }
+
   changeWidget() {
-    this.action.next({ name: 'changeWidget' })
+    this.dispatch('changeWidget')
   }
 
   delWidget(widget) {
-    this.action.next({ name: 'delWidget', data: widget })
+    this.dispatch('delWidget', widget)
   }
 
   refreshWidget(widget) {
-    this.action.next({ name: 'refreshWidget', data: widget })
+    this.dispatch('refreshWidget', widget)
   }
 
   send(data, options?: { realtime?: boolean }) {
-    this.action.next({ name: 'send', data: data, options })
+    this.dispatch('send', data, options)
   }
 
   addWidget(data) {
-    this.action.next({ name: 'addWidget', data: data })
+    this.dispatch('addWidget', data)
   }
 
   changeMode(mode) {
     this.mode = mode
-    this.action.next({ name: 'changeMode', data: mode })
+    this.dispatch('changeMode', mode)
   }
 
   changeBackground(imgData) {
-    this.action.next({ name: 'changeBackground', data: imgData })
+    this.dispatch('changeBackground', imgData)
   }
 
   cleanWidgets() {
-    this.action.next({ name: 'cleanWidgets' })
+    this.dispatch('cleanWidgets')
+  }
+
+  requestSave() {
+    this.dispatch('saveLayout')
   }
 
 }

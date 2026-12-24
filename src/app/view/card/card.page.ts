@@ -1,5 +1,6 @@
-import { Component, Input, OnInit } from '@angular/core';
+import { Component, Input, OnDestroy, OnInit } from '@angular/core';
 import { Router } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { Platform } from '@ionic/angular';
 import { DataService } from 'src/app/core/services/data.service';
 import { DeviceService } from 'src/app/core/services/device.service';
@@ -11,7 +12,7 @@ import { ViewService } from 'src/app/core/services/view.service';
   templateUrl: './card.page.html',
   styleUrls: ['./card.page.scss'],
 })
-export class CardPage implements OnInit {
+export class CardPage implements OnInit, OnDestroy {
   refresherEnabled = true;
   slides;
   loaded;
@@ -26,6 +27,7 @@ export class CardPage implements OnInit {
   };
 
   cardList = []
+  private initSubscription?: Subscription;
 
   @Input() roomName;
 
@@ -45,7 +47,7 @@ export class CardPage implements OnInit {
   ) { }
 
   ngOnInit() {
-    this.dataService.initCompleted.subscribe(loaded => {
+    this.initSubscription = this.dataService.initCompleted.subscribe(loaded => {
       if (loaded) {
         this.loaded = loaded;
         // setTimeout(() => {
@@ -53,6 +55,10 @@ export class CardPage implements OnInit {
         // }, 100);
       }
     })
+  }
+
+  ngOnDestroy(): void {
+    this.initSubscription?.unsubscribe();
   }
   // 弹出视图模式菜单
   changeView() {

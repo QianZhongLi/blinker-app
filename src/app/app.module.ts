@@ -37,7 +37,6 @@ import { BlinkerDeviceManagerModule } from './sections/device/device-manager-rou
 import { BlinkerRoomManagerModule } from './sections/room/room-manager-routing.module';
 import { BlinkerShareManagerModule } from './sections/share/share.module';
 import { BlinkerSettingsModule } from './sections/settings/settings.module';
-import { BlinkerTimerModule } from './sections/timer/timer.module';
 import { BlinkerUserModule } from './sections/user/user.module';
 import { Brightness } from '@ionic-native/brightness/ngx';
 import { BlinkerMessageModule } from './sections/message/message.module';
@@ -76,10 +75,7 @@ import { OfflineService } from './core/services/offline.service';
 
 declare var Hammer: any;
 
-const enableServiceWorker = environment.production
-  && typeof window !== 'undefined'
-  && window.location.hostname !== 'localhost'
-  && window.location.hostname !== '127.0.0.1';
+const enableServiceWorker = environment.production;
 
 @Injectable()
 export class MyHammerConfig extends HammerGestureConfig {
@@ -116,7 +112,6 @@ export class MyHammerConfig extends HammerGestureConfig {
     BlinkerRoomManagerModule,
     BlinkerSceneManagerModule,
     BlinkerShareManagerModule,
-    BlinkerTimerModule,
     BlinkerMessageModule,
     BlinkerDevCenterModule,
     BlinkerAutoModule,

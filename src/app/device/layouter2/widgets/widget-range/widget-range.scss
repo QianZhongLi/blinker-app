@@ -28,7 +28,7 @@
     .textbox {
         position: absolute;
         top: 0.5rem;
-        font-size: 0.7rem;
+        font-size: var(--device-type-sm, 0.7rem);
         color: #959595;
         width: 90%;
         display: flex;

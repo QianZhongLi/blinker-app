@@ -1,4 +1,5 @@
-<div widget #button (tap)="tap($event)" (click)="click($event)" (press)="press($event)" (pressup)="pressup($event)">
+<div widget #button [style.--widget-accent]="color" (tap)="tap($event)" (click)="click($event)"
+  (press)="press($event)" (pressup)="pressup($event)">
 
   <div class="btnbox action" *ngIf="lstyle==0||lstyle==2" [ngStyle]="{'background': state=='on'?color:''}"
     [ngClass]="{'on':state=='on','off':state!='on'}">
@@ -7,8 +8,30 @@
   </div>
 
   <div class="btnbox" *ngIf="lstyle==1||lstyle==3">
-    <div class="toggle-box" [ngStyle]="{'background-color': state=='on'?color:''}">
-      <div class="toggle-inner" [ngClass]="{'on':state=='on','off':state!='on'}"></div>
+    <div class="toggle-box" [ngStyle]="{'background-color': toggleUiState=='on'?color:'', '--toggle-drag-translate':toggleDragTranslate+'px'}"
+      (pointerdown)="beginToggleInteraction($event)"
+      (pointermove)="moveToggleInteraction($event)"
+      (pointerup)="endToggleInteraction($event)"
+      (pointercancel)="endToggleInteraction($event, true)"
+      (click)="consumeToggleClick($event)"
+      [ngClass]="{
+        'toggle-on':toggleUiState=='on',
+        'toggle-off':toggleUiState!='on',
+        'toggle-animating':toggleVisualPhase!='idle',
+        'toggle-phase-outbound':toggleVisualPhase=='outbound',
+        'toggle-phase-awaiting':toggleVisualPhase=='awaiting',
+        'toggle-phase-returning':toggleVisualPhase=='returning',
+        'toggle-phase-landing':toggleVisualPhase=='landing',
+        'toggle-phase-dragging':toggleVisualPhase=='dragging',
+        'toggle-phase-drag-returning':toggleVisualPhase=='drag-returning',
+        'toggle-from-on':toggleVisualFrom=='on',
+        'toggle-from-off':toggleVisualFrom!='on',
+        'toggle-to-on':toggleVisualTo=='on',
+        'toggle-to-off':toggleVisualTo!='on'
+      }">
+      <div class="toggle-inner toggle-ui-dot" [ngClass]="{'on':toggleDotState=='on','off':toggleDotState!='on'}"></div>
+      <div class="toggle-glass-lens" aria-hidden="true"
+        [style.transform]="toggleVisualPhase=='dragging' ? 'translate3d('+toggleDragTranslate+'px,0,0) scale(1)' : null"></div>
     </div>
     <div class="content" overflow *ngIf="lstyle!=3">{{t0}}</div>
   </div>

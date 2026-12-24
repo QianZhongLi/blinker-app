@@ -1,4 +1,4 @@
-<div widget [ngClass]="{'flex-row-box': lstyle==2 || lstyle==3}">
+<div widget [style.--widget-accent]="color" [ngClass]="{'flex-row-box': lstyle==2 || lstyle==3}">
   <div class="jj-box jj-box2" *ngIf="lstyle==3">
     <div class="jj-btn" (click)="jian()">
       <i class="fal fa-minus"></i>

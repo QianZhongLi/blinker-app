@@ -1,10 +1,10 @@
 .speech-button {
     background: linear-gradient(#29c2f7, #389bee);
     margin: 0;
-    width: 45px;
-    height: 45px;
+    width: var(--home-speech-size, 45px);
+    height: var(--home-speech-size, 45px);
     border-radius: 50%;
-    font-size: 25px;
+    font-size: var(--home-speech-icon-size, 25px);
     font-weight: 200;
     padding: 0;
     color: #fff;

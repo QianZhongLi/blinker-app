@@ -1,4 +1,4 @@
-<ion-split-pane contentId="menu-content">
+<ion-split-pane contentId="menu-content" [when]="false">
   <ion-menu contentId="menu-content" type="overlay" swipeGesture="{{menuSwipeEnable}}" (ionDidOpen)="menuDidOpen()" (ionDidClose)="menuDidClose()">
     <blinker-menu></blinker-menu>
   </ion-menu>

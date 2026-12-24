@@ -1,21 +1,25 @@
-import { Component } from '@angular/core';
+import { Component, OnDestroy } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { TimerService } from './timer.service';
 import { DeviceConfigService } from 'src/app/core/services/device-config.service';
 import { DataService } from 'src/app/core/services/data.service';
 import { NoticeService } from 'src/app/core/services/notice.service';
 import { DeviceActionConfigService } from 'src/app/core/services/device-action-config.service';
+import { Subject } from 'rxjs';
+import { takeUntil } from 'rxjs/operators';
 
 @Component({
   selector: 'blinker-timer',
   templateUrl: 'timer.html',
   styleUrls: ['timer.scss']
 })
-export class TimerPage {
+export class TimerPage implements OnDestroy {
   selectedIndex = 0;
   deviceId;
 
   device;
+  private readonly destroy$ = new Subject<void>();
+  private offlineNoticeShown = false;
 
   get deviceDataDict() {
     return this.dataService.device.dict;
@@ -46,12 +50,13 @@ export class TimerPage {
   }
 
   ngOnInit(): void {
-    this.activatedRoute.params.subscribe(params => {
+    this.activatedRoute.params.pipe(takeUntil(this.destroy$)).subscribe(params => {
       this.deviceId = params['deviceId'];
       // console.log(this.deviceId);
-      this.dataService.userDataLoader.subscribe(loaded => {
+      this.dataService.userDataLoader.pipe(takeUntil(this.destroy$)).subscribe(loaded => {
         if (loaded) {
           this.device = this.deviceDataDict[this.deviceId];
+          if (!this.device) return;
           this.timerService.currentDevice = this.device;
           if (typeof this.device.data.timing == 'undefined') {
             this.device.data['timing'] = []
@@ -63,14 +68,28 @@ export class TimerPage {
             this.device.data['loop'] = false
           }
           if (this.device.data.state == 'offline' || this.device.data.state == 'disconnected') {
-            console.log('offline');
-            this.noticeService.showAlert('timingOffline')
+            if (!this.offlineNoticeShown) {
+              this.offlineNoticeShown = true;
+              void this.noticeService.showAlert('timingOffline');
+            }
             return;
           }
+          this.offlineNoticeShown = false;
           this.maybeGenerateLocalActions();
         }
       })
     })
+  }
+
+  ngOnDestroy() {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
+  ionViewWillLeave() {
+    this.offlineNoticeShown = false;
+    void this.noticeService.hideLoading();
+    void this.noticeService.hideAlert();
   }
 
   private async maybeGenerateLocalActions() {

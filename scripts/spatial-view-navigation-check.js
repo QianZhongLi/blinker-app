@@ -28,6 +28,8 @@ for (const label of labels) {
 }
 
 assert(settings.includes('class="spatial-source-panel"'), 'contextual spatial source panel is missing');
+assert(settings.includes('[routerLink]="[\'/floorplan-3d\']"'), 'settings 3D editor entry is missing');
+assert(settings.includes("{ edit: '1', return: '/settings' }"), '3D editor must unlock explicitly and return to settings');
 assert(settings.includes('[attr.aria-expanded]="spatialConfigExpanded"'), 'spatial source panel cannot collapse');
 assert(settings.includes('*ngSwitchCase="\'2d\'"'), '2D image source controls are missing');
 assert(settings.includes('*ngSwitchCase="\'3d\'"'), '3D model source controls are missing');
@@ -79,3 +81,4 @@ for (const relativePath of [
 }
 
 console.log('Spatial view navigation and horizontal scrolling checks passed.');
+require('./home3d-presentation-check');

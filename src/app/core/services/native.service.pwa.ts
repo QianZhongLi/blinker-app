@@ -48,13 +48,11 @@ export class NativeService {
   
   lastSendTime = 0;
   ahrsStart(device) {
+    this.ahrsStop();
     if (device.config.mode == "mqtt") return;
     
-    // 先停止之前的监听
-    this.ahrsStop();
-    
     // 创建一个新的事件处理函数
-    this.ahrsEventListener = (e: DeviceOrientationEvent) => {
+    const listener = (e: DeviceOrientationEvent) => {
       if (new Date().getTime() > this.lastSendTime) {
         this.lastSendTime = new Date().getTime() + 200;
         // 检查e是否有alpha、beta、gamma属性
@@ -65,6 +63,7 @@ export class NativeService {
         }
       }
     };
+    this.ahrsEventListener = listener;
     
     // 检查设备方向API是否可用
     if (typeof DeviceOrientationEvent !== 'undefined') {
@@ -72,16 +71,20 @@ export class NativeService {
       if (typeof (DeviceOrientationEvent as any).requestPermission === 'function') {
         (DeviceOrientationEvent as any).requestPermission()
           .then((permissionState: string) => {
-            if (permissionState === 'granted') {
-              window.addEventListener("deviceorientation", this.ahrsEventListener);
+            if (permissionState === 'granted' && this.ahrsEventListener === listener) {
+              window.addEventListener("deviceorientation", listener);
             } else {
+              if (this.ahrsEventListener === listener) this.ahrsEventListener = null;
               console.log('DeviceOrientation permission not granted');
             }
           })
-          .catch(console.error);
+          .catch(error => {
+            if (this.ahrsEventListener === listener) this.ahrsEventListener = null;
+            console.error(error);
+          });
       } else {
         // 对于不需要权限的浏览器
-        window.addEventListener("deviceorientation", this.ahrsEventListener);
+        window.addEventListener("deviceorientation", listener);
       }
     } else {
       console.log('DeviceOrientation not supported');

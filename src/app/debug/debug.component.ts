@@ -3,6 +3,7 @@ import { ModalController } from '@ionic/angular';
 import { DebugService } from './debug.service';
 import { DeviceService } from '../core/services/device.service';
 import { NativeService } from '../core/services/native.service';
+import { TrafficStatisticsComponent } from './traffic-statistics.component';
 
 @Component({
   selector: 'app-debug',
@@ -36,6 +37,10 @@ export class DebugComponent {
     return this.debugService.showTimestamp;
   }
 
+  get showLatency() {
+    return this.debugService.showLatency;
+  }
+
   get switch() {
     if (typeof this.device == 'undefined')
       return
@@ -58,6 +63,7 @@ export class DebugComponent {
   ) { }
 
   ngAfterViewInit() {
+    this.debugService.setAutoScroll(true);
     this.listenKeyboard();
     this.installScrollHandlers();
     this.debugServiceSubject = this.debugService.state.subscribe((event: any) => {
@@ -108,6 +114,11 @@ export class DebugComponent {
     this.debugService.setShowTimestamp(!this.showTimestamp);
   }
 
+  toggleLatency(event?: Event) {
+    event?.stopPropagation();
+    this.debugService.setShowLatency(!this.showLatency);
+  }
+
   onScroll() {
     const element = this.scrollContainer.nativeElement;
     if (this.isNearBottom(element)) {
@@ -151,7 +162,7 @@ export class DebugComponent {
 
   async copy(event?: Event) {
     event?.stopPropagation();
-    const text = this.debugService.getPlainText(this.device, this.showTimestamp);
+    const text = this.debugService.getPlainText(this.device, this.showTimestamp, this.showLatency);
     if (!text) return;
 
     try {
@@ -181,7 +192,8 @@ export class DebugComponent {
     this.scrollToBottom();
   }
 
-  tapSwitch() {
+  tapSwitch(event?: Event) {
+    event?.stopPropagation();
     if (this.device.config.mode != "mqtt") return;
     let message;
     if (this.device.data.switch == "on") {
@@ -192,8 +204,17 @@ export class DebugComponent {
     this.deviceService.pubMessage(this.device, message);
   }
 
-  sync() {
+  sync(event?: Event) {
+    event?.stopPropagation();
     this.deviceService.queryDevice(this.device, 'control');
+  }
+
+  async openTrafficStatistics(event?: Event) {
+    event?.stopPropagation();
+    const modal = await this.modalCtrl.create({
+      component: TrafficStatisticsComponent
+    });
+    await modal.present();
   }
 
   listenKeyboard() {

@@ -1,20 +1,89 @@
-<div class="speech-lay animated faster" [ngClass]="{'fadeInUp': !closeAnimate,'fadeOutDown':closeAnimate}">
-  <div *ngIf="!showSpeechCmdList" class="speech-text">{{speechContent}}</div>
-  <div *ngIf="!showSpeechCmdList" class="speech-svg">
+<div class="speech-lay animated faster" [class.xiaozhi-mode]="isXiaozhi"
+  [ngClass]="{'fadeInUp': !closeAnimate,'fadeOutDown':closeAnimate}">
+  <div class="speech-edge-glow" aria-hidden="true"
+    [class.is-off]="isXiaozhi && !xiaozhiGlowActive"
+    [class.is-listening]="isXiaozhi && xiaozhiGlowActive && xiaozhiState !== 'speaking'"
+    [class.is-speaking]="isXiaozhi && xiaozhiGlowActive && xiaozhiState === 'speaking'"
+    [class.is-paused]="pageHidden || showSpeechCmdList || closeAnimate">
+    <div class="speech-edge-aura"><div class="speech-edge-ring"></div></div>
+    <div class="speech-edge-bloom"><div class="speech-edge-ring"></div></div>
+    <div class="speech-edge-ring speech-edge-core"></div>
+  </div>
+  <header *ngIf="isXiaozhi" class="xiaozhi-header">
+    <div class="xiaozhi-header-emotion" [attr.aria-label]="speechEmotionName">{{speechEmotion}}</div>
+    <div class="xiaozhi-header-copy">
+      <strong>{{showSpeechCmdList ? '可用控制指令' : assistantLabel}}</strong>
+      <span aria-live="polite">{{speechContent}}</span>
+    </div>
+  </header>
+  <div *ngIf="!isXiaozhi" class="speech-assistant-label">{{assistantLabel}}</div>
+  <div *ngIf="!isXiaozhi && !showSpeechCmdList" class="speech-text">{{speechContent}}</div>
+  <div
+    *ngIf="isXiaozhi && !showSpeechCmdList"
+    #xiaozhiTranscript
+    class="xiaozhi-transcript"
+    (scroll)="onXiaozhiTranscriptScroll($event)"
+    aria-live="polite">
+    <div
+      *ngFor="let message of speechMessages; let i = index; trackBy: trackSpeechMessage"
+      class="xiaozhi-message-row"
+      [ngClass]="'xiaozhi-message-' + message.role">
+      <div *ngIf="message.role === 'assistant'" class="xiaozhi-avatar xiaozhi-avatar-assistant"
+        role="img" [attr.aria-label]="message.emotion?.name || 'neutral'">{{message.emotion?.glyph || '🙂'}}</div>
+      <div class="xiaozhi-bubble">{{message.text}}</div>
+      <img *ngIf="message.role === 'user'" class="xiaozhi-avatar xiaozhi-avatar-user"
+        [src]="userAvatar" alt="用户头像" (error)="onUserAvatarError($event)" />
+    </div>
+  </div>
+  <div *ngIf="!isXiaozhi && !showSpeechCmdList" class="speech-svg">
     <img src="assets/svg/speech.svg" />
   </div>
-  <div *ngIf="showSpeechCmdList" class="speech-cmdlist animated fadeIn">
+  <div *ngIf="showSpeechCmdList && !isXiaozhi" class="speech-cmdlist animated fadeIn">
     <button type="button" class="speech-cmd" *ngFor="let cmd of speechTextList" (click)="runCommand(cmd)">
       {{cmd}}
     </button>
   </div>
-  <button class="speech-button speech-help" ion-button color="light" outline (click)="help()">
-    <ion-icon name="help"></ion-icon>
+  <section *ngIf="showSpeechCmdList && isXiaozhi" class="speech-cmdlist command-tree" aria-label="本地设备功能列表">
+    <p *ngIf="commandGroupsLoading" role="status">正在更新设备配置…</p>
+    <p *ngIf="!commandGroupsLoading && !commandGroups.length">暂无设备</p>
+    <section *ngFor="let group of commandGroups" class="command-group">
+      <h2>{{group.devices.join('、')}}</h2>
+      <p *ngIf="!group.online" class="command-unavailable">设备不在线</p>
+      <p *ngIf="group.online && !group.commands.length" class="command-unavailable">未配置控制指令</p>
+      <ul *ngIf="group.online && group.commands.length">
+        <li *ngFor="let command of group.commands">{{command}}</li>
+      </ul>
+    </section>
+  </section>
+  <form *ngIf="isXiaozhi && !showSpeechCmdList" class="xiaozhi-text-composer" (submit)="sendXiaozhiText($event)">
+    <input
+      type="text"
+      maxlength="500"
+      autocomplete="off"
+      enterkeyhint="send"
+      aria-label="输入文字与小智对话"
+      placeholder="输入文字与小智对话"
+      [value]="xiaozhiTextInput"
+      (input)="onXiaozhiTextInput($event)"
+      (focus)="focusXiaozhiTextInput()" />
+    <button type="submit" class="xiaozhi-text-send" aria-label="发送文字"
+      [disabled]="!xiaozhiTextInput.trim() || xiaozhiRequestPending || xiaozhiStarting">
+      <ion-icon name="send"></ion-icon>
+    </button>
+  </form>
+  <button type="button" class="speech-button speech-help" ion-button color="light" outline
+    [attr.aria-label]="isXiaozhi && showSpeechCmdList ? '返回聊天' : '查看可用指令'"
+    [title]="isXiaozhi && showSpeechCmdList ? '返回聊天' : '查看可用指令'" (click)="help()">
+    <ion-icon [name]="isXiaozhi && showSpeechCmdList ? 'chatbubbles' : 'help'"></ion-icon>
   </button>
-  <button class="speech-button speech-button-center" ion-button color="light" outline (click)="start()">
-    <ion-icon name="mic"></ion-icon>
+  <button type="button" class="speech-button speech-button-center" ion-button color="light" outline
+    [attr.aria-label]="isXiaozhi && xiaozhiVoiceEnabled ? '暂停连续对话' : '开始语音'"
+    [title]="isXiaozhi && xiaozhiVoiceEnabled ? '暂停连续对话' : '开始语音'"
+    [attr.aria-pressed]="isXiaozhi ? xiaozhiVoiceEnabled : null"
+    [disabled]="isXiaozhi && !xiaozhiVoiceEnabled && (xiaozhiStarting || xiaozhiRequestPending)" (click)="start()">
+    <ion-icon [name]="isXiaozhi && !xiaozhiVoiceEnabled ? 'mic-off' : 'mic'"></ion-icon>
   </button>
-  <button class="speech-button speech-close" ion-button color="light" outline (click)="close()">
+  <button type="button" class="speech-button speech-close" ion-button color="light" outline aria-label="关闭" title="关闭" (click)="close()">
     <ion-icon name="close"></ion-icon>
   </button>
 </div>

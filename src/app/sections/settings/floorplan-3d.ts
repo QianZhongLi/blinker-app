@@ -1,6 +1,8 @@
 import {
   Component,
   ElementRef,
+  HostBinding,
+  HostListener,
   NgZone,
   OnDestroy,
   OnInit,
@@ -29,6 +31,7 @@ import {
   computeSpatialRobustBox,
   configureSpatialRenderer,
   configureSpatialScene,
+  createSpatialSampleCorners,
   convertSpatialGlbMaterials
 } from 'src/app/core/functions/spatial-3d-rendering';
 
@@ -110,6 +113,7 @@ interface CameraWaypoint {
   tz: number;
   fov?: number;
   durationMs?: number;
+  litDeviceIds?: string[];
 }
 
 interface CameraPathDeleteUndo {
@@ -129,6 +133,17 @@ interface CameraViewState {
   fov: number;
 }
 
+interface CameraWaypointTransition {
+  startedAt: number;
+  durationMs: number;
+  fromPosition: THREE.Vector3;
+  toPosition: THREE.Vector3;
+  fromTarget: THREE.Vector3;
+  toTarget: THREE.Vector3;
+  fromFov: number;
+  toFov: number;
+}
+
 interface StoredDeviceLayout {
   id: string;
   v: 1 | 2 | 3 | 4 | 5 | 6;
@@ -145,6 +160,8 @@ interface StoredDeviceLayout {
   styleUrls: ['./floorplan-3d.scss']
 })
 export class Floorplan3dPage implements OnInit, OnDestroy {
+  @HostBinding('class.compact-layout') compactLayout = true;
+  @HostBinding('class.narrow-layout') narrowLayout = true;
   @ViewChild('editorSvg') editorSvg: ElementRef<SVGSVGElement>;
   @ViewChild('previewWorkspace') previewWorkspace: ElementRef<HTMLElement>;
   @ViewChild('threeHost') threeHost: ElementRef<HTMLDivElement>;
@@ -182,6 +199,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   placementMode = false;
   selectedDeviceId = '';
   editUnlocked = false;
+  savingPlan = false;
   modelSettingsOpen = false;
   cameraPathOpen = false;
   autoRotate = false;
@@ -190,10 +208,10 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   cameraPath: CameraWaypoint[] = [];
   cameraPathPlaying = false;
   selectedCameraWaypointIndex = -1;
+  waypointCardPickMode = false;
   cameraWaypointDragIndex = -1;
   cameraPathDeleteUndo: CameraPathDeleteUndo = null;
-  showCenterModelAction = false;
-  tourFullscreenActive = false;
+  @HostBinding('class.tour-view') tourFullscreenActive = false;
   topViewMode = false;
   cameraPositionX = 0;
   cameraPositionY = 8;
@@ -219,6 +237,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   private modelVisualRoot: THREE.Group = null;
   private glbGroundObjects: THREE.Object3D[] = [];
   private glbSimplifyTimer: any = null;
+  private deviceLayoutWriteQueue: Promise<void> = Promise.resolve();
   private glbAppliedScale = 1;
   private modelJumpStartedAt = 0;
   private modelJumpBaseY = 0;
@@ -233,7 +252,12 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   private controls: OrbitControls = null;
   private animationFrame = 0;
   private resizeObserver: ResizeObserver = null;
+  private pageLayoutObserver: ResizeObserver = null;
   private resizeHandler = () => this.handleHostResize();
+  private manualCameraInteractionHandler = () => {
+    if (this.selectedCameraWaypointIndex < 0) return;
+    this.stopCameraMotion(false);
+  };
   private devicePlacements: { [deviceId: string]: DevicePlacement } = {};
   private deviceGlbModels = new Map<string, StoredGlbModel>();
   private deviceMeshes: THREE.Mesh[] = [];
@@ -246,14 +270,21 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   private readonly devicePointer = new THREE.Vector2();
   private focusDeviceId = '';
   private returnUrl = '';
+  private storageReadFailed = false;
   private pendingPlacementMode = false;
   private pendingTopViewMode = false;
   private cameraPathStartedAt = 0;
   private cameraPathDurationMs = 0;
   private cameraPathSegmentIndex = 0;
   private cameraPathSegmentStartedAt = 0;
+  private cameraPathStartSegment = 0;
+  private cameraPathStopAfterSegment = -1;
   private cameraPositionCurve: THREE.Curve<THREE.Vector3> = null;
   private cameraTargetCurve: THREE.Curve<THREE.Vector3> = null;
+  private cameraPathArcLuts: number[][] = [];
+  private cameraWaypointTransition: CameraWaypointTransition = null;
+  private waypointLitDeviceIds = new Set<string>();
+  private waypointLightingRestoreTimer: any = null;
   private restoredCameraView: CameraViewState = null;
   private restoredTopViewMode = false;
   private placedSwitchPending = new Map<string, { target: 'on' | 'off'; expiresAt: number }>();
@@ -274,10 +305,15 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     private imageService: ImageService,
     private deviceService: DeviceService,
     private spatialHomeService: SpatialHomeService,
-    private viewService: ViewService
+    private viewService: ViewService,
+    private hostElement: ElementRef<HTMLElement>
   ) { }
 
   async ngOnInit() {
+    if (typeof ResizeObserver !== 'undefined') {
+      this.pageLayoutObserver = new ResizeObserver(() => this.updatePageLayout());
+      this.pageLayoutObserver.observe(this.hostElement.nativeElement);
+    }
     document.addEventListener('fullscreenchange', this.fullscreenChangeHandler);
     document.addEventListener('webkitfullscreenchange', this.fullscreenChangeHandler as EventListener);
     const qaGlb = !environment.production && new URLSearchParams(window.location.search).get('qaGlb');
@@ -301,7 +337,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     });
     if (this.canPreview) {
       this.activeMode = 'preview';
-      this.editUnlocked = false;
+      this.editUnlocked = !this.planeCaptureMode && this.route.snapshot.queryParamMap.get('edit') === '1';
       setTimeout(() => this.buildScene());
     } else {
       this.activeMode = 'edit';
@@ -317,6 +353,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    this.pageLayoutObserver?.disconnect();
     document.removeEventListener('fullscreenchange', this.fullscreenChangeHandler);
     document.removeEventListener('webkitfullscreenchange', this.fullscreenChangeHandler as EventListener);
     if (this.scene && !this.planeCaptureMode) {
@@ -326,6 +363,20 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.deviceDataSubscription?.unsubscribe?.();
     this.placedSwitchPending.clear();
     this.destroyScene();
+  }
+
+  @HostListener('window:resize')
+  updatePageLayout() {
+    // Use logical page width, not the browser width or the scaled phone shell bounds.
+    const width = this.hostElement.nativeElement.clientWidth;
+    if (!width) return;
+    const compact = width <= 720;
+    const narrow = width <= 560;
+    if (this.compactLayout === compact && this.narrowLayout === narrow) return;
+    this.ngZone.run(() => {
+      this.compactLayout = compact;
+      this.narrowLayout = narrow;
+    });
   }
 
   get wallSegments(): WallSegmentView[] {
@@ -445,6 +496,10 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   async back() {
+    if (this.tourFullscreenActive) {
+      await this.exitCameraTourFullscreen();
+      return;
+    }
     if (this.planeCaptureMode) {
       this.navCtrl.navigateBack(this.returnUrl || '/home-2d');
       return;
@@ -508,6 +563,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   private async persistCurrentSpaceSilently() {
+    if (this.storageReadFailed) return;
     try {
       if (this.wallSegments.length > 0 || this.floorOutline.length >= 3) {
         await this.writeStoredPlan({
@@ -532,6 +588,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   private resetSpaceRuntime() {
+    this.storageReadFailed = false;
     this.imageDataUrl = '';
     this.glbBuffer = null;
     this.glbSpan = null;
@@ -541,7 +598,6 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.modelVisualRoot = null;
     this.glbGroundObjects = [];
     this.glbModelName = '';
-    this.showCenterModelAction = false;
     this.glbScale = 1;
     this.glbAppliedScale = 1;
     this.showTracedModel = false;
@@ -559,6 +615,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.cameraPath = [];
     this.cameraPathDeleteUndo = null;
     this.selectedCameraWaypointIndex = -1;
+    this.waypointCardPickMode = false;
     this.restoredCameraView = null;
     this.restoredTopViewMode = false;
     this.modelSettingsOpen = false;
@@ -573,6 +630,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   setActiveMode(mode: 'edit' | 'preview') {
+    if (mode !== this.activeMode) this.commitSelectedCameraWaypointBeforeAction();
     if (mode === 'edit' && !this.editUnlocked) {
       this.noticeService.showToast('请先解锁编辑');
       return;
@@ -611,14 +669,13 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     return !!this.glbBuffer && !(this.showTracedModel && this.hasTracedModel);
   }
 
-  toggleEditLock() {
+  async toggleEditLock() {
     if (!this.canPreview && this.editUnlocked) {
       this.noticeService.showToast('请先描画墙线或导入 GLB 模型');
       return;
     }
     if (this.editUnlocked) {
-      this.lockPreviewMode('展示模式已锁定');
-      void this.writeStoredDeviceLayout().catch(() => { });
+      await this.savePlan();
     } else {
       this.editUnlocked = true;
       this.modelSettingsOpen = false;
@@ -634,6 +691,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.editUnlocked = false;
     this.modelSettingsOpen = false;
     this.cameraPathOpen = false;
+    this.waypointCardPickMode = false;
     this.pendingPlacementMode = false;
     this.pendingTopViewMode = false;
     this.restoredTopViewMode = false;
@@ -942,7 +1000,6 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.glbBuffer = null;
     this.glbSpan = null;
     this.glbModelName = '';
-    this.showCenterModelAction = false;
     this.glbScale = 1;
     this.glbAppliedScale = 1;
     this.showTracedModel = false;
@@ -1002,7 +1059,6 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       this.validateGlbBuffer(buffer);
       this.glbBuffer = buffer;
       this.glbModelName = file.name;
-      this.showCenterModelAction = true;
       this.glbScale = 1;
       this.glbAppliedScale = 1;
       this.statusText = 'GLB 模型已导入，保存后生效于本机';
@@ -1018,7 +1074,6 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.glbBuffer = null;
     this.glbSpan = null;
     this.glbModelName = '';
-    this.showCenterModelAction = false;
     this.glbScale = 1;
     this.glbAppliedScale = 1;
     this.showTracedModel = false;
@@ -1036,13 +1091,19 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     }
   }
 
-  async savePlan() {
+  private async savePlan() {
+    if (this.savingPlan) return;
+    if (this.storageReadFailed) {
+      this.noticeService.showToast('本地配置读取失败，原记录已保留；请重新打开编辑器后再保存');
+      return;
+    }
     const hasOutline = this.wallSegments.length > 0 || this.floorOutline.length >= 3;
     if (!hasOutline && !this.glbBuffer) {
       this.noticeService.showToast('请先描画至少一段墙线，或导入 GLB 模型');
       return;
     }
     this.normalizeDimensions();
+    this.savingPlan = true;
     try {
       if (hasOutline) {
         const stored: StoredFloorPlan = {
@@ -1061,8 +1122,10 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
           updatedAt: Date.now()
         });
       }
-      this.lockPreviewMode('已保存到本机');
+      this.commitCameraWaypointFromView(this.selectedCameraWaypointIndex);
+      await this.deviceLayoutWriteQueue.catch(() => { });
       await this.writeStoredDeviceLayout();
+      this.lockPreviewMode('已保存到本机');
       try {
         localStorage.setItem('blinker.home3d.enabled', '1');
         localStorage.setItem('blinker.viewMode', '3d');
@@ -1074,10 +1137,13 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       });
     } catch (_error) {
       this.noticeService.showToast('本地存储失败');
+    } finally {
+      this.savingPlan = false;
     }
   }
 
   async copyPlanJson() {
+    this.commitSelectedCameraWaypointBeforeAction();
     this.normalizeDimensions();
     const text = JSON.stringify(this.createDocument());
     try {
@@ -1100,6 +1166,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   resetCamera() {
+    this.commitSelectedCameraWaypointBeforeAction();
     if (!this.camera || !this.controls) return;
     this.frameCamera();
     this.controls.update();
@@ -1115,13 +1182,16 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.controls?.target.set(0, this.glbSpan?.centerY || 0, 0);
     this.controls?.update();
     this.captureHomeBannerPreview();
-    this.showCenterModelAction = false;
     this.statusText = '模型与操作中心已归中';
   }
 
   async playCameraTourFullscreen() {
     if (this.cameraPath.length < 2) {
       this.noticeService.showToast('至少记录两个镜头位置');
+      return;
+    }
+    if (!this.camera || !this.controls) {
+      this.noticeService.showToast('模型尚未加载完成');
       return;
     }
     const workspace = this.previewWorkspace?.nativeElement as any;
@@ -1155,6 +1225,11 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     setTimeout(() => this.handleHostResize());
   }
 
+  @HostListener('document:keydown.escape')
+  onTourEscape() {
+    if (this.tourFullscreenActive) void this.exitCameraTourFullscreen();
+  }
+
   private onFullscreenChange() {
     const active = this.getFullscreenElement() === this.previewWorkspace?.nativeElement;
     this.ngZone.run(() => {
@@ -1170,6 +1245,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   toggleModelSettings() {
+    this.commitSelectedCameraWaypointBeforeAction();
     this.modelSettingsOpen = !this.modelSettingsOpen;
     if (this.modelSettingsOpen) {
       this.cameraPathOpen = false;
@@ -1203,6 +1279,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   toggleCameraPathPanel() {
+    if (this.cameraPathOpen) this.commitSelectedCameraWaypointBeforeAction();
     this.cameraPathOpen = !this.cameraPathOpen;
     if (this.cameraPathOpen) {
       this.modelSettingsOpen = false;
@@ -1215,6 +1292,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   toggleAutoRotate() {
     if (!this.modelVisualRoot || this.placementMode || this.editUnlocked) return;
     this.stopCameraPathOnly();
+    this.clearWaypointCardLighting();
     this.autoRotate = !this.autoRotate;
     this.lastAnimationAt = performance.now();
     if (this.controls) this.controls.autoRotate = false;
@@ -1236,10 +1314,12 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   togglePlacementMode() {
+    this.commitSelectedCameraWaypointBeforeAction();
     this.setPlacementMode(!this.placementMode);
   }
 
   toggleTopView() {
+    this.commitSelectedCameraWaypointBeforeAction();
     if (!this.camera || !this.controls) return;
     this.stopCameraMotion();
     this.pendingTopViewMode = false;
@@ -1425,6 +1505,9 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
 
   applyCameraSettings() {
     if (!this.camera || !this.controls) return;
+    // A manual adjustment owns the current view. Do not let the point-preview
+    // transition overwrite it when the user switches to another point.
+    this.stopCameraMotion(false);
     if (this.topViewMode) this.activatePerspectiveCamera(false);
     const camera = this.perspectiveCamera;
     if (!camera || !this.controls) return;
@@ -1488,7 +1571,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   private prepareManualCameraControl(): { camera: THREE.PerspectiveCamera; target: THREE.Vector3 } | null {
-    this.stopCameraMotion();
+    this.stopCameraMotion(false);
     if (this.camera !== this.perspectiveCamera) this.activatePerspectiveCamera(true);
     const camera = this.perspectiveCamera;
     if (!camera || !this.controls) return null;
@@ -1619,12 +1702,13 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   recordCameraWaypoint() {
+    this.commitSelectedCameraWaypointBeforeAction();
     const point = this.captureCameraWaypoint(`camera-${Date.now()}-${this.cameraPath.length}`);
     if (!point) return;
     this.cameraPath = this.cameraPath.concat(point);
-    this.selectedCameraWaypointIndex = this.cameraPath.length - 1;
+    this.selectedCameraWaypointIndex = -1;
     this.persistDeviceLayout();
-    this.statusText = `已记录镜头 ${this.cameraPath.length}`;
+    this.statusText = `已添加点位 ${this.cameraPath.length}，可继续移动镜头`;
   }
 
   moveCameraWaypoint(index: number, direction: -1 | 1) {
@@ -1634,38 +1718,96 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   previewCameraWaypoint(index: number) {
+    this.commitSelectedCameraWaypointBeforeAction();
     const point = this.cameraPath[index];
     if (!point) return;
     this.stopCameraMotion();
-    this.applyCameraWaypoint(point);
+    this.startCameraWaypointTransition(point);
     this.selectedCameraWaypointIndex = index;
+    this.applyWaypointCardLighting(point);
     this.statusText = `正在查看点位 ${index + 1}，调整镜头后可更新`;
   }
 
-  updateCameraWaypoint(index: number) {
+  private commitCameraWaypointFromView(index: number): boolean {
     const current = this.cameraPath[index];
-    if (!current) return;
-    const point = this.captureCameraWaypoint(current.id, current.durationMs);
-    if (!point) return;
+    if (!this.cameraPathOpen || !current) return false;
+    const point = this.captureCameraWaypoint(current.id, current.durationMs, current.litDeviceIds);
+    if (!point) return false;
     const next = this.cameraPath.slice();
     next[index] = point;
     this.cameraPath = next;
-    this.selectedCameraWaypointIndex = index;
-    this.stopCameraMotion();
+    return true;
+  }
+
+  commitSelectedCameraWaypointBeforeAction() {
+    const selectedIndex = this.selectedCameraWaypointIndex;
+    if (selectedIndex < 0) return;
+    if (this.cameraPathPlaying) {
+      this.stopCameraMotion();
+      this.selectedCameraWaypointIndex = -1;
+      this.waypointCardPickMode = false;
+      return;
+    }
+    if (this.cameraWaypointTransition) this.finishCameraWaypointTransition();
+    const committed = this.commitCameraWaypointFromView(selectedIndex);
+    this.selectedCameraWaypointIndex = -1;
+    this.waypointCardPickMode = false;
+    this.clearWaypointCardLighting();
+    if (committed) this.persistDeviceLayout();
+  }
+
+  get waypointCardDeviceIds(): string[] {
+    return Object.keys(this.devicePlacements)
+      .filter(deviceId => {
+        const style = this.normalizeDeviceStyle(this.devicePlacements[deviceId]?.style);
+        return (style === 'card' || style === 'switch') && !!this.dataService.device?.dict?.[deviceId];
+      })
+      .sort((left, right) => this.getDeviceName(left).localeCompare(this.getDeviceName(right), 'zh-CN'));
+  }
+
+  getWaypointLitCardCount(index: number): number {
+    return this.normalizeWaypointLitDeviceIds(this.cameraPath[index]?.litDeviceIds).length;
+  }
+
+  toggleWaypointCardPickMode(index: number) {
+    if (index !== this.selectedCameraWaypointIndex || !this.cameraPath[index]) return;
+    if (!this.waypointCardPickMode && !this.waypointCardDeviceIds.length) {
+      this.noticeService.showToast('请先把设备显示形式设为卡片式或卡片带开关');
+      return;
+    }
+    this.waypointCardPickMode = !this.waypointCardPickMode;
+    this.statusText = this.waypointCardPickMode
+      ? '选择卡片：请直接点击 3D 模型中的设备卡片'
+      : `点位 ${index + 1} 的点亮卡片已保存`;
+  }
+
+  private toggleWaypointCardLighting(index: number, deviceId: string) {
+    const point = this.cameraPath[index];
+    if (!point || !this.waypointCardDeviceIds.includes(deviceId)) return;
+    const selected = new Set(this.normalizeWaypointLitDeviceIds(point.litDeviceIds));
+    if (selected.has(deviceId)) selected.delete(deviceId);
+    else selected.add(deviceId);
+    const next = this.cameraPath.slice();
+    next[index] = { ...point, litDeviceIds: Array.from(selected) };
+    this.cameraPath = next;
+    this.applyWaypointCardLighting(next[index]);
     this.persistDeviceLayout();
-    this.statusText = `点位 ${index + 1} 已更新为当前视角`;
+    this.statusText = selected.has(deviceId)
+      ? `${this.getDeviceName(deviceId)} 将在点位 ${index + 1} 点亮`
+      : `${this.getDeviceName(deviceId)} 已取消动画点亮`;
   }
 
   insertCameraWaypointAfter(index: number) {
+    this.commitSelectedCameraWaypointBeforeAction();
     const point = this.captureCameraWaypoint(`camera-${Date.now()}-${index + 1}`);
     if (!point || index < -1 || index >= this.cameraPath.length) return;
     const next = this.cameraPath.slice();
     next.splice(index + 1, 0, point);
     this.cameraPath = next;
-    this.selectedCameraWaypointIndex = index + 1;
+    this.selectedCameraWaypointIndex = -1;
     this.stopCameraMotion();
     this.persistDeviceLayout();
-    this.statusText = `已插入点位 ${index + 2}`;
+    this.statusText = `已插入点位 ${index + 2}，可继续移动镜头`;
   }
 
   getCameraSegmentSeconds(index: number): number {
@@ -1679,7 +1821,14 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.persistDeviceLayout();
   }
 
+  selectCameraWaypointFromDuration(event: MouseEvent, index: number) {
+    if ((event.target as HTMLElement)?.closest('input')) return;
+    event.preventDefault();
+    this.previewCameraWaypoint(index);
+  }
+
   onCameraWaypointDragStart(event: DragEvent, index: number) {
+    this.commitSelectedCameraWaypointBeforeAction();
     this.cameraWaypointDragIndex = index;
     if (!event.dataTransfer) return;
     event.dataTransfer.effectAllowed = 'move';
@@ -1707,6 +1856,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     if (event.pointerType === 'mouse') return;
     event.preventDefault();
     event.stopPropagation();
+    this.commitSelectedCameraWaypointBeforeAction();
     this.cameraWaypointDragIndex = index;
     let currentIndex = index;
     let moved = false;
@@ -1733,11 +1883,12 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   removeCameraWaypoint(index: number) {
+    this.commitSelectedCameraWaypointBeforeAction();
     const point = this.cameraPath[index];
     if (!point) return;
     this.cameraPathDeleteUndo = {
       kind: 'point',
-      points: [{ ...point }],
+      points: [{ ...point, litDeviceIds: this.normalizeWaypointLitDeviceIds(point.litDeviceIds) }],
       index,
       selectedIndex: this.selectedCameraWaypointIndex
     };
@@ -1750,10 +1901,14 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   clearCameraPath() {
+    this.commitSelectedCameraWaypointBeforeAction();
     if (!this.cameraPath.length) return;
     this.cameraPathDeleteUndo = {
       kind: 'all',
-      points: this.cameraPath.map(point => ({ ...point })),
+      points: this.cameraPath.map(point => ({
+        ...point,
+        litDeviceIds: this.normalizeWaypointLitDeviceIds(point.litDeviceIds)
+      })),
       index: 0,
       selectedIndex: this.selectedCameraWaypointIndex
     };
@@ -1765,10 +1920,14 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   undoCameraPathDelete() {
+    this.commitSelectedCameraWaypointBeforeAction();
     const undo = this.cameraPathDeleteUndo;
     if (!undo || !undo.points.length) return;
     if (undo.kind === 'all') {
-      this.cameraPath = undo.points.map(point => ({ ...point }));
+      this.cameraPath = undo.points.map(point => ({
+        ...point,
+        litDeviceIds: this.normalizeWaypointLitDeviceIds(point.litDeviceIds)
+      }));
       this.selectedCameraWaypointIndex = undo.selectedIndex >= 0
         ? Math.min(undo.selectedIndex, this.cameraPath.length - 1)
         : -1;
@@ -1776,7 +1935,10 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     } else {
       const insertAt = Math.min(Math.max(0, undo.index), this.cameraPath.length);
       const next = this.cameraPath.slice();
-      next.splice(insertAt, 0, { ...undo.points[0] });
+      next.splice(insertAt, 0, {
+        ...undo.points[0],
+        litDeviceIds: this.normalizeWaypointLitDeviceIds(undo.points[0].litDeviceIds)
+      });
       this.cameraPath = next;
       this.selectedCameraWaypointIndex = undo.selectedIndex >= 0
         ? Math.min(undo.selectedIndex, this.cameraPath.length - 1)
@@ -1789,10 +1951,22 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   previewCameraPath() {
+    this.commitSelectedCameraWaypointBeforeAction();
     if (!this.camera || !this.controls || this.cameraPath.length < 2) {
       this.noticeService.showToast('至少记录两个镜头位置');
       return;
     }
+    this.startCameraPathPlayback(0, this.cameraPath.length - 2);
+  }
+
+  previewCameraSegment(index: number) {
+    this.commitSelectedCameraWaypointBeforeAction();
+    if (!Number.isInteger(index) || index < 0 || index >= this.cameraPath.length - 1) return;
+    this.startCameraPathPlayback(index, index);
+  }
+
+  private startCameraPathPlayback(startSegment: number, stopAfterSegment: number) {
+    this.stopCameraMotion();
     if (this.topViewMode) this.activatePerspectiveCamera(true);
     this.autoRotate = false;
     if (this.modelJumping && this.glbModelRoot) this.glbModelRoot.position.y = this.modelJumpBaseY;
@@ -1803,18 +1977,28 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     const targets = this.cameraPath.map(point => new THREE.Vector3(point.tx, point.ty, point.tz));
     this.cameraPositionCurve = this.createCameraCurve(positions);
     this.cameraTargetCurve = this.createCameraCurve(targets);
-    this.cameraPathDurationMs = this.cameraPath.slice(0, -1)
+    this.cameraPathArcLuts = this.createCameraPathArcLuts(
+      this.cameraPositionCurve,
+      this.cameraTargetCurve,
+      this.cameraPath.length - 1
+    );
+    this.cameraPathStartSegment = startSegment;
+    this.cameraPathStopAfterSegment = stopAfterSegment;
+    this.cameraPathDurationMs = this.cameraPath.slice(startSegment, stopAfterSegment + 1)
       .reduce((total, point) => total + this.normalizeCameraSegmentDuration(point.durationMs), 0);
-    this.applyCameraWaypoint(this.cameraPath[0]);
-    this.selectedCameraWaypointIndex = 0;
+    this.applyCameraWaypoint(this.cameraPath[startSegment]);
+    this.applyWaypointCardLighting(this.cameraPath[startSegment]);
+    this.selectedCameraWaypointIndex = startSegment;
     this.cameraPathPlaying = true;
     this.cameraPathStartedAt = performance.now();
     this.cameraPathSegmentStartedAt = this.cameraPathStartedAt;
-    this.cameraPathSegmentIndex = 0;
-    this.statusText = '正在预览镜头路径';
+    this.cameraPathSegmentIndex = startSegment;
+    this.statusText = startSegment === 0 && stopAfterSegment === this.cameraPath.length - 2
+      ? '正在预览镜头路径'
+      : `正在播放点位 ${startSegment + 1} → ${startSegment + 2}`;
   }
 
-  private captureCameraWaypoint(id: string, durationMs?: number): CameraWaypoint | null {
+  private captureCameraWaypoint(id: string, durationMs?: number, litDeviceIds?: string[]): CameraWaypoint | null {
     if (!this.camera || !this.controls) return null;
     if (this.camera !== this.perspectiveCamera) this.activatePerspectiveCamera(false);
     const camera = this.perspectiveCamera;
@@ -1828,7 +2012,8 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       ty: this.controls.target.y,
       tz: this.controls.target.z,
       fov: camera.fov,
-      durationMs: this.normalizeCameraSegmentDuration(durationMs)
+      durationMs: this.normalizeCameraSegmentDuration(durationMs),
+      litDeviceIds: this.normalizeWaypointLitDeviceIds(litDeviceIds)
     };
   }
 
@@ -1842,6 +2027,61 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     camera.updateProjectionMatrix();
     this.perspectiveTarget.copy(this.controls.target);
     this.controls.update();
+    this.syncCameraSettingFields();
+  }
+
+  private startCameraWaypointTransition(point: CameraWaypoint) {
+    if (this.camera !== this.perspectiveCamera) this.activatePerspectiveCamera(false);
+    const camera = this.perspectiveCamera;
+    if (!camera || !this.controls) return;
+    const toPosition = new THREE.Vector3(point.px, point.py, point.pz);
+    const toTarget = new THREE.Vector3(point.tx, point.ty, point.tz);
+    const travel = camera.position.distanceTo(toPosition)
+      + this.controls.target.distanceTo(toTarget) * 0.35;
+    this.cameraWaypointTransition = {
+      startedAt: performance.now(),
+      durationMs: this.clampNumber(travel * 95, 750, 450, 1400),
+      fromPosition: camera.position.clone(),
+      toPosition,
+      fromTarget: this.controls.target.clone(),
+      toTarget,
+      fromFov: camera.fov,
+      toFov: this.clampNumber(point.fov, 36, 20, 90)
+    };
+  }
+
+  private updateCameraWaypointTransition(now: number) {
+    const transition = this.cameraWaypointTransition;
+    const camera = this.perspectiveCamera;
+    if (!transition || !camera || this.camera !== camera || !this.controls) {
+      this.cameraWaypointTransition = null;
+      return;
+    }
+    const progress = Math.min(1, Math.max(0, now - transition.startedAt) / transition.durationMs);
+    const smooth = progress * progress * progress * (progress * (progress * 6 - 15) + 10);
+    camera.position.lerpVectors(transition.fromPosition, transition.toPosition, smooth);
+    this.controls.target.lerpVectors(transition.fromTarget, transition.toTarget, smooth);
+    camera.fov = THREE.MathUtils.lerp(transition.fromFov, transition.toFov, smooth);
+    camera.updateProjectionMatrix();
+    this.perspectiveTarget.copy(this.controls.target);
+    if (progress < 1) return;
+    this.finishCameraWaypointTransition();
+  }
+
+  private finishCameraWaypointTransition() {
+    const transition = this.cameraWaypointTransition;
+    const camera = this.perspectiveCamera;
+    if (!transition || !camera || this.camera !== camera || !this.controls) {
+      this.cameraWaypointTransition = null;
+      return;
+    }
+    camera.position.copy(transition.toPosition);
+    this.controls.target.copy(transition.toTarget);
+    camera.fov = transition.toFov;
+    camera.updateProjectionMatrix();
+    this.perspectiveTarget.copy(this.controls.target);
+    this.controls.update();
+    this.cameraWaypointTransition = null;
     this.syncCameraSettingFields();
   }
 
@@ -1868,6 +2108,56 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     return points.length === 2
       ? new THREE.LineCurve3(points[0], points[1])
       : new THREE.CatmullRomCurve3(points, false, 'centripetal', 0.5);
+  }
+
+  private createCameraPathArcLuts(
+    positionCurve: THREE.Curve<THREE.Vector3>,
+    targetCurve: THREE.Curve<THREE.Vector3>,
+    segmentCount: number
+  ): number[][] {
+    const samplesPerSegment = 48;
+    const luts: number[][] = [];
+    for (let segment = 0; segment < segmentCount; segment++) {
+      const cumulative = [0];
+      let previousPosition = positionCurve.getPoint(segment / segmentCount);
+      let previousTarget = targetCurve.getPoint(segment / segmentCount);
+      let total = 0;
+      for (let sample = 1; sample <= samplesPerSegment; sample++) {
+        const curveProgress = (segment + sample / samplesPerSegment) / segmentCount;
+        const position = positionCurve.getPoint(curveProgress);
+        const target = targetCurve.getPoint(curveProgress);
+        total += previousPosition.distanceTo(position) + previousTarget.distanceTo(target) * 0.35;
+        cumulative.push(total);
+        previousPosition = position;
+        previousTarget = target;
+      }
+      luts.push(cumulative);
+    }
+    return luts;
+  }
+
+  private getCameraCurveProgress(segmentIndex: number, segmentProgress: number): number {
+    const segmentCount = Math.max(1, this.cameraPath.length - 1);
+    const progress = Math.min(1, Math.max(0, segmentProgress));
+    const lut = this.cameraPathArcLuts[segmentIndex];
+    const total = lut?.[lut.length - 1] || 0;
+    if (!lut || lut.length < 2 || total <= 1e-6) {
+      return (segmentIndex + progress) / segmentCount;
+    }
+    const targetDistance = total * progress;
+    let low = 1;
+    let high = lut.length - 1;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (lut[middle] < targetDistance) low = middle + 1;
+      else high = middle;
+    }
+    const upper = low;
+    const lower = Math.max(0, upper - 1);
+    const span = lut[upper] - lut[lower];
+    const fraction = span > 1e-6 ? (targetDistance - lut[lower]) / span : 0;
+    const localProgress = (lower + fraction) / (lut.length - 1);
+    return (segmentIndex + localProgress) / segmentCount;
   }
 
   openSelectedDevice() {
@@ -2122,6 +2412,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.controls.maxZoom = 8;
     this.controls.enableRotate = !this.topViewMode;
     this.controls.target.copy(nextTarget);
+    this.controls.addEventListener('start', this.manualCameraInteractionHandler);
     this.controls.update();
   }
 
@@ -2379,6 +2670,9 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       this.glbAppliedScale = this.glbScale;
       modelRoot.updateMatrixWorld(true);
       // 增量平移贴地居中，不覆盖模型自带的根节点位置
+      // Every import/load starts from a deterministic model orientation, then
+      // aligns the model, floor and OrbitControls target around one center.
+      this.resetModelRotation();
       this.recenterGlbRoot(true);
       // 缩放/距离限制必须跟随模型实际尺寸，固定 2~80 只适用于米级白模
       // 布局/字体/分屏可能晚于模型加载完成，多兜底几次重取景，避免首帧取景拿到错误尺寸
@@ -2968,6 +3262,19 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       }
       return;
     }
+    if (this.waypointCardPickMode && this.selectedCameraWaypointIndex >= 0) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const deviceId = String(hit.mesh.userData?.deviceId || '');
+      const style = this.normalizeDeviceStyle(this.devicePlacements[deviceId]?.style);
+      if (style !== 'card' && style !== 'switch') {
+        this.statusText = '该设备不是卡片形式，请点击卡片式设备';
+        return;
+      }
+      this.stopCameraMotion(false);
+      this.toggleWaypointCardLighting(this.selectedCameraWaypointIndex, deviceId);
+      return;
+    }
     event.preventDefault();
     event.stopImmediatePropagation();
     this.stopCameraMotion();
@@ -2985,7 +3292,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     if (this.backgroundPointerStart
       && Math.hypot(event.clientX - this.backgroundPointerStart.x, event.clientY - this.backgroundPointerStart.y) > 5) {
       this.backgroundPointerStart = null;
-      this.stopCameraMotion();
+      this.stopCameraMotion(!this.waypointCardPickMode);
     }
     if (!this.draggingDeviceMesh) return;
     if (Math.hypot(event.clientX - this.devicePointerStart.x, event.clientY - this.devicePointerStart.y) > 3) {
@@ -3094,9 +3401,12 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   private persistDeviceLayout() {
-    void this.writeStoredDeviceLayout().catch(() => {
-      this.ngZone.run(() => this.noticeService.showToast('设备位置保存失败'));
-    });
+    this.deviceLayoutWriteQueue = this.deviceLayoutWriteQueue
+      .catch(() => { })
+      .then(() => this.writeStoredDeviceLayout())
+      .catch(() => {
+        this.ngZone.run(() => this.noticeService.showToast('设备位置保存失败'));
+      });
   }
 
   private clearDeviceSprites() {
@@ -3365,6 +3675,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       ? Math.min(0.05, Math.max(0, now - this.lastAnimationAt) / 1000)
       : 0;
     this.lastAnimationAt = now;
+    if (this.cameraWaypointTransition) this.updateCameraWaypointTransition(now);
     if (this.cameraPathPlaying) this.updateCameraPath(now);
     if (this.autoRotate && this.modelVisualRoot) {
       this.modelRotationY = this.normalizeAngle(this.modelRotationY + deltaSeconds * 1.24);
@@ -3390,13 +3701,15 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
 
   private refreshPlacedSwitchTextures(now: number) {
     this.deviceMeshes.forEach(mesh => {
-      if (mesh.userData?.style !== 'switch') return;
+      const style = this.normalizeDeviceStyle(mesh.userData?.style);
+      if (style !== 'card' && style !== 'switch') return;
       const deviceId = String(mesh.userData?.deviceId || '');
       const device = this.dataService.device?.dict?.[deviceId];
       if (!device) return;
 
       const switchState = this.deviceService.getDeviceSwitchValue(device) || '';
-      let pending = this.placedSwitchPending.get(deviceId);
+      const visuallyLit = this.waypointLitDeviceIds.has(deviceId);
+      let pending = style === 'switch' && !visuallyLit ? this.placedSwitchPending.get(deviceId) : undefined;
       if (pending && switchState === pending.target) {
         this.placedSwitchPending.delete(deviceId);
         pending = undefined;
@@ -3408,17 +3721,18 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
         });
       }
 
+      const renderedSwitchState = visuallyLit || switchState === 'on' ? 'on' : 'off';
       const phase = pending ? Math.floor(now / 16) % 60 : -1;
-      if (mesh.userData.switchState === switchState
+      if (mesh.userData.switchState === renderedSwitchState
         && mesh.userData.switchPending === !!pending
         && mesh.userData.switchPendingPhase === phase) return;
 
-      mesh.userData.switchState = switchState;
+      mesh.userData.switchState = renderedSwitchState;
       mesh.userData.switchPending = !!pending;
       mesh.userData.switchPendingPhase = phase;
       const material = mesh.material as THREE.MeshBasicMaterial;
       const texture = material?.map as THREE.CanvasTexture;
-      (texture?.userData as any)?.redraw?.(switchState === 'on', !!pending, Math.max(0, phase));
+      (texture?.userData as any)?.redraw?.(renderedSwitchState === 'on', !!pending, Math.max(0, phase));
     });
   }
 
@@ -3432,7 +3746,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     const segmentIndex = Math.min(this.cameraPath.length - 2, this.cameraPathSegmentIndex);
     const durationMs = this.normalizeCameraSegmentDuration(this.cameraPath[segmentIndex].durationMs);
     const segmentProgress = Math.min(1, Math.max(0, now - this.cameraPathSegmentStartedAt) / durationMs);
-    const curveProgress = (segmentIndex + segmentProgress) / (this.cameraPath.length - 1);
+    const curveProgress = this.getCameraCurveProgress(segmentIndex, segmentProgress);
     camera.position.copy(this.cameraPositionCurve.getPoint(curveProgress));
     this.controls.target.copy(this.cameraTargetCurve.getPoint(curveProgress));
     camera.fov = THREE.MathUtils.lerp(
@@ -3444,14 +3758,26 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.perspectiveTarget.copy(this.controls.target);
     if (segmentProgress < 1) return;
 
-    // Render every waypoint exactly once before advancing, even on a slow frame.
+    // Land on the saved waypoint exactly before advancing, even on a slow frame.
+    const destination = this.cameraPath[segmentIndex + 1];
+    camera.position.set(destination.px, destination.py, destination.pz);
+    this.controls.target.set(destination.tx, destination.ty, destination.tz);
+    camera.fov = this.clampNumber(destination.fov, 36, 20, 90);
+    camera.updateProjectionMatrix();
+    this.perspectiveTarget.copy(this.controls.target);
+    this.applyWaypointCardLighting(destination);
     this.ngZone.run(() => {
       this.selectedCameraWaypointIndex = segmentIndex + 1;
     });
-    if (segmentIndex >= this.cameraPath.length - 2) {
+    if (segmentIndex >= this.cameraPathStopAfterSegment || segmentIndex >= this.cameraPath.length - 2) {
+      const previewStart = this.cameraPathStartSegment;
+      const isSingleSegment = this.cameraPathStopAfterSegment === previewStart;
       this.stopCameraMotion();
+      this.applyWaypointCardLighting(destination, 900);
       this.ngZone.run(() => {
-        this.statusText = '镜头路径预览完成';
+        this.statusText = isSingleSegment
+          ? `点位 ${previewStart + 1} → ${previewStart + 2} 播放完成`
+          : '镜头路径预览完成';
       });
       return;
     }
@@ -3465,14 +3791,47 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.cameraPathDurationMs = 0;
     this.cameraPathSegmentIndex = 0;
     this.cameraPathSegmentStartedAt = 0;
+    this.cameraPathStartSegment = 0;
+    this.cameraPathStopAfterSegment = -1;
     this.cameraPositionCurve = null;
     this.cameraTargetCurve = null;
+    this.cameraPathArcLuts = [];
   }
 
-  private stopCameraMotion() {
+  private stopCameraMotion(clearWaypointLighting = true) {
     this.stopCameraPathOnly();
+    this.cameraWaypointTransition = null;
     this.autoRotate = false;
     if (this.controls) this.controls.autoRotate = false;
+    if (clearWaypointLighting) this.clearWaypointCardLighting();
+  }
+
+  private normalizeWaypointLitDeviceIds(value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    return Array.from(new Set(value.map(item => String(item || '')).filter(Boolean)));
+  }
+
+  private applyWaypointCardLighting(point: CameraWaypoint, restoreAfterMs = 0) {
+    if (this.waypointLightingRestoreTimer) {
+      clearTimeout(this.waypointLightingRestoreTimer);
+      this.waypointLightingRestoreTimer = null;
+    }
+    this.waypointLitDeviceIds = new Set(this.normalizeWaypointLitDeviceIds(point?.litDeviceIds));
+    this.refreshPlacedSwitchTextures(performance.now());
+    if (restoreAfterMs > 0) {
+      this.waypointLightingRestoreTimer = setTimeout(() => this.clearWaypointCardLighting(), restoreAfterMs);
+    }
+  }
+
+  private clearWaypointCardLighting() {
+    if (this.waypointLightingRestoreTimer) {
+      clearTimeout(this.waypointLightingRestoreTimer);
+      this.waypointLightingRestoreTimer = null;
+    }
+    if (!this.waypointLitDeviceIds.size) return;
+    this.waypointLitDeviceIds.clear();
+    this.waypointCardPickMode = false;
+    this.refreshPlacedSwitchTextures(performance.now());
   }
 
   private resetModelRotation() {
@@ -3483,6 +3842,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   private captureHomeBannerPreview() {
+    if (this.storageReadFailed) return;
     if (!this.renderer || !this.scene || !this.camera) return;
     try {
       this.renderer.render(this.scene, this.camera);
@@ -3541,6 +3901,11 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       clearTimeout(this.glbSimplifyTimer);
       this.glbSimplifyTimer = null;
     }
+    if (this.waypointLightingRestoreTimer) {
+      clearTimeout(this.waypointLightingRestoreTimer);
+      this.waypointLightingRestoreTimer = null;
+    }
+    this.waypointLitDeviceIds.clear();
     this.glbMeshes = [];
     this.glbModelRoot = null;
     this.modelVisualRoot = null;
@@ -3556,8 +3921,12 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
     this.cameraPathDurationMs = 0;
     this.cameraPathSegmentIndex = 0;
     this.cameraPathSegmentStartedAt = 0;
+    this.cameraPathStartSegment = 0;
+    this.cameraPathStopAfterSegment = -1;
     this.cameraPositionCurve = null;
     this.cameraTargetCurve = null;
+    this.cameraPathArcLuts = [];
+    this.cameraWaypointTransition = null;
     this.autoRotate = false;
     this.modelRotationY = 0;
     this.lastAnimationAt = 0;
@@ -3637,10 +4006,13 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
           restoredOutline = true;
         }
       }
-    } catch (_error) { }
+    } catch (_error) {
+      this.storageReadFailed = true;
+      this.noticeService.showToast('户型读取失败，原配置已保留');
+    }
     try {
       const glb = await this.readStoredGlb();
-      if (glb?.buffer && glb.buffer.byteLength > 12) {
+      if (glb) {
         this.validateGlbBuffer(glb.buffer);
         this.glbBuffer = glb.buffer;
         this.glbModelName = glb.name || 'model.glb';
@@ -3648,9 +4020,8 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
         this.glbAppliedScale = this.glbScale;
       }
     } catch (_error) {
-      try {
-        await this.deleteStoredGlb();
-      } catch (_deleteError) { }
+      this.storageReadFailed = true;
+      this.noticeService.showToast('模型读取失败，原模型和配置已保留');
     }
     if (restoredOutline || this.glbBuffer) {
       this.statusText = '已载入本机户型';
@@ -3715,30 +4086,39 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
       this.cameraPath = hasPlacementData && Array.isArray(stored?.cameraPath)
         ? stored.cameraPath.filter(item => this.isValidCameraWaypoint(item)).map(item => ({
           ...item,
-          durationMs: this.normalizeCameraSegmentDuration(item.durationMs)
+          durationMs: this.normalizeCameraSegmentDuration(item.durationMs),
+          litDeviceIds: this.normalizeWaypointLitDeviceIds(item.litDeviceIds)
         }))
         : [];
       this.cameraPathDeleteUndo = null;
       this.selectedCameraWaypointIndex = -1;
+      this.waypointCardPickMode = false;
       this.restoredCameraView = (stored?.v === 3 || stored?.v === 4 || stored?.v === 5 || stored?.v === 6)
         && this.isValidCameraView(stored.cameraView)
         ? { ...stored.cameraView }
         : null;
       this.restoredTopViewMode = stored?.v === 6 && stored.viewMode === 'top';
     } catch (_error) {
+      this.storageReadFailed = true;
+      this.noticeService.showToast('设备位置与镜头读取失败，原配置已保留');
       this.devicePlacements = {};
       this.cameraPath = [];
       this.cameraPathDeleteUndo = null;
       this.selectedCameraWaypointIndex = -1;
+      this.waypointCardPickMode = false;
     }
   }
 
   private async writeStoredDeviceLayout() {
+    if (this.storageReadFailed) return;
     const stored: StoredDeviceLayout = {
       id: this.deviceLayoutStorageId,
       v: 6,
       placements: Object.keys(this.devicePlacements).map(id => ({ ...this.devicePlacements[id] })),
-      cameraPath: this.cameraPath.map(item => ({ ...item })),
+      cameraPath: this.cameraPath.map(item => ({
+        ...item,
+        litDeviceIds: this.normalizeWaypointLitDeviceIds(item.litDeviceIds)
+      })),
       cameraView: this.getCurrentCameraView(),
       viewMode: this.topViewMode ? 'top' : 'perspective',
       updatedAt: Date.now()
@@ -3949,16 +4329,7 @@ export class Floorplan3dPage implements OnInit, OnDestroy {
   }
 
   private createSampleCorners(): PlanPoint[] {
-    return [
-      { x: 120, y: 90 },
-      { x: 880, y: 90 },
-      { x: 880, y: 310 },
-      { x: 700, y: 310 },
-      { x: 700, y: 610 },
-      { x: 390, y: 610 },
-      { x: 390, y: 505 },
-      { x: 120, y: 505 }
-    ];
+    return createSpatialSampleCorners();
   }
 
   private getWallPaths(): PlanPoint[][] {

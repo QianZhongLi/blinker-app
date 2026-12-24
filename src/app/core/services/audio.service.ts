@@ -1,32 +1,44 @@
 import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
 
 @Injectable({
     providedIn: 'root'
 })
 export class AudioService {
 
-    audioEl;
+    private audioEl: HTMLAudioElement;
+    private pendingSource = '';
 
-    constructor(
-        private http: HttpClient,
-    ) { }
+    constructor() { }
 
-    init(el) {
-        this.audioEl = el
+    init(el: HTMLAudioElement) {
+        this.audioEl = el;
+        if (this.pendingSource) {
+            const source = this.pendingSource;
+            this.pendingSource = '';
+            this.playSource(source);
+        }
     }
 
     switch(state) {
-        if (state == 'on')
-            this.audioEl.src = `assets/aac/Switch_On.aac`;
-        else
-            this.audioEl.src = `assets/aac/Switch_Off.aac`;
-        this.audioEl.play();
+        const name = state == 'on' ? 'Switch_On' : 'Switch_Off';
+        this.playSource(`assets/aac/${name}.aac`);
     }
 
     play(audioName) {
-        this.audioEl.src = `assets/aac/Speech_${audioName}.aac`;
-        this.audioEl.play();
+        this.playSource(`assets/aac/Speech_${audioName}.aac`);
+    }
+
+    private playSource(source: string) {
+        if (!this.audioEl) {
+            this.pendingSource = source;
+            return;
+        }
+
+        this.audioEl.src = source;
+        const playTask = this.audioEl.play();
+        if (playTask && typeof playTask.catch === 'function') {
+            playTask.catch(() => undefined);
+        }
     }
 
 }

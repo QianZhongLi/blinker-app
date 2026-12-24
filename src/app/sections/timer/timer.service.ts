@@ -17,11 +17,20 @@ export class TimerService {
   ) { }
 
   loadTask(task = 'timing') {
+    const state = this.currentDevice && this.currentDevice.data
+      ? this.currentDevice.data.state
+      : undefined;
+    if (!this.currentDevice || state === 'offline' || state === 'disconnected') {
+      void this.notice.hideLoading();
+      return false;
+    }
+
     this.notice.showLoading('loadingTiming')
     window.setTimeout(() => {
       this.notice.hideLoading()
     }, 1000);
     this.deviceService.sendData(this.currentDevice, `{"get":"${task}"}`)
+    return true;
   }
 
 }

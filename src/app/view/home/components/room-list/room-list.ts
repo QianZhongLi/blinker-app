@@ -1,5 +1,6 @@
-import { Component, EventEmitter, Output, Input, ViewChild, ElementRef } from '@angular/core';
+import { Component, EventEmitter, Output, Input, ViewChild, ElementRef, OnDestroy } from '@angular/core';
 import { DataService } from 'src/app/core/services/data.service';
+import { Subscription } from 'rxjs';
 
 
 @Component({
@@ -7,7 +8,7 @@ import { DataService } from 'src/app/core/services/data.service';
   templateUrl: 'room-list.html',
   styleUrls: ['room-list.scss']
 })
-export class RoomListComponent {
+export class RoomListComponent implements OnDestroy {
 
   _roomid = -1;
   @Input()
@@ -23,6 +24,7 @@ export class RoomListComponent {
   }
 
   loaded = false;
+  private initSubscription?: Subscription;
 
   @Output() roomidChange: EventEmitter<number> = new EventEmitter<number>();
   // @Output() refresherEnabled: EventEmitter<boolean> = new EventEmitter<boolean>();
@@ -35,11 +37,15 @@ export class RoomListComponent {
   }
 
   ngOnInit(): void {
-    this.dataService.initCompleted.subscribe(loaded => {
+    this.initSubscription = this.dataService.initCompleted.subscribe(loaded => {
       if (loaded) {
         this.loaded = loaded
       }
     })
+  }
+
+  ngOnDestroy(): void {
+    this.initSubscription?.unsubscribe();
   }
 
   selectRoom(index) {

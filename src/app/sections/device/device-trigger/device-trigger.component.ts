@@ -20,6 +20,9 @@ export class DeviceTriggerComponent implements OnInit {
   configData;
   layouterData;
   private baseline = '';
+  private baselineReady = false;
+  private binding = false;
+  private bound = false;
   private loaderSub: Subscription;
 
   constructor(
@@ -65,34 +68,42 @@ export class DeviceTriggerComponent implements OnInit {
   }
 
   canDeactivate(): Observable<boolean> | Promise<boolean> | boolean {
-    if (this.configData === this.baseline) return true;
+    if (!this.baselineReady || this.configData === this.baseline) return true;
     return this.noticeService.confirmUnsavedChanges(() => this.saveData(true));
   }
 
   private setConfigData(value: string) {
     this.configData = value;
     this.baseline = value;
+    this.baselineReady = true;
   }
 
   private async bindDevice() {
+    if (this.binding || this.bound) return;
     const device = this.dataService.device?.dict?.[this.id];
     if (!device) return;
     this.device = device;
 
-    const loadedConfig = await this.deviceService.loadDeviceConfig(this.device);
-    if (loadedConfig && typeof loadedConfig === 'object') {
-      Object.assign(this.device.config, loadedConfig);
-    }
-    await this.deviceActionConfigService.ensureLocalActions(this.device);
+    this.binding = true;
+    try {
+      const loadedConfig = await this.deviceService.loadDeviceConfig(this.device);
+      if (loadedConfig && typeof loadedConfig === 'object') {
+        Object.assign(this.device.config, loadedConfig);
+      }
+      await this.deviceActionConfigService.ensureLocalActions(this.device);
 
-    this.layouterData = this.deviceActionConfigService.getLayouter(this.device);
-    if (!this.layouterData || typeof this.layouterData !== 'object') {
-      this.layouterData = {};
+      this.layouterData = this.deviceActionConfigService.getLayouter(this.device);
+      if (!this.layouterData || typeof this.layouterData !== 'object') {
+        this.layouterData = {};
+      }
+      const triggers = Array.isArray(this.layouterData.triggers)
+        ? this.layouterData.triggers
+        : [];
+      this.setConfigData(JSON.stringify(triggers));
+      this.bound = true;
+    } finally {
+      this.binding = false;
     }
-    const triggers = Array.isArray(this.layouterData.triggers)
-      ? this.layouterData.triggers
-      : [];
-    this.setConfigData(JSON.stringify(triggers));
   }
 
 }

@@ -21,6 +21,9 @@ export class DeviceActionComponent implements OnInit {
   configData;
   layouterData;
   private baseline = '';
+  private baselineReady = false;
+  private binding = false;
+  private bound = false;
 
   get dashboard() {
     return this.layouterData['dashboard']
@@ -71,30 +74,38 @@ export class DeviceActionComponent implements OnInit {
   }
 
   canDeactivate(): Observable<boolean> | Promise<boolean> | boolean {
-    if (this.configData === this.baseline) return true;
+    if (!this.baselineReady || this.configData === this.baseline) return true;
     return this.noticeService.confirmUnsavedChanges(() => this.saveData(true));
   }
 
   private setConfigData(value: string) {
     this.configData = value;
     this.baseline = value;
+    this.baselineReady = true;
   }
 
   private async bindDevice() {
+    if (this.binding || this.bound) return;
     this.id = this.activatedRoute.snapshot.params['id'];
     this.device = this.dataService.device.dict[this.id];
     if (!this.device) return;
 
-    const loadedConfig = await this.deviceService.loadDeviceConfig(this.device);
-    if (loadedConfig && typeof loadedConfig === 'object') {
-      Object.assign(this.device.config, loadedConfig);
+    this.binding = true;
+    try {
+      const loadedConfig = await this.deviceService.loadDeviceConfig(this.device);
+      if (loadedConfig && typeof loadedConfig === 'object') {
+        Object.assign(this.device.config, loadedConfig);
+      }
+      await this.deviceActionConfigService.ensureLocalActions(this.device);
+      this.layouterData = this.deviceActionConfigService.getLayouter(this.device);
+      if (!this.layouterData || !Array.isArray(this.layouterData.actions)) {
+        this.setConfigData(`[\n]`);
+      } else {
+        this.setConfigData(JSON.stringify(this.layouterData.actions));
+      }
+      this.bound = true;
+    } finally {
+      this.binding = false;
     }
-    await this.deviceActionConfigService.ensureLocalActions(this.device);
-    this.layouterData = this.deviceActionConfigService.getLayouter(this.device);
-    if (!this.layouterData || !Array.isArray(this.layouterData.actions)) {
-      this.setConfigData(`[\n]`);
-      return;
-    }
-    this.setConfigData(JSON.stringify(this.layouterData.actions));
   }
 }

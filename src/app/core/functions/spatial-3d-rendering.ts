@@ -1,3 +1,19 @@
+export function createSpatialSampleCorners(): Array<{ x: number; y: number }> {
+  return [
+    { x: 120, y: 90 }, { x: 880, y: 90 },
+    { x: 880, y: 310 }, { x: 700, y: 310 },
+    { x: 700, y: 610 }, { x: 390, y: 610 },
+    { x: 390, y: 505 }, { x: 120, y: 505 }
+  ];
+}
+
+export function spatialViewportFov(baseFov: number, width: number, height: number): number {
+  // Keep the field of view on the shorter edge. A tall host must not crop
+  // the model horizontally or require resetting the user's orbit/zoom.
+  const aspect = Math.max(1, width) / Math.max(1, height);
+  return 2 * Math.atan(Math.tan(baseFov * Math.PI / 360) / Math.min(1, aspect)) * 180 / Math.PI;
+}
+
 export function configureSpatialRenderer(THREE: any, renderer: any) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;

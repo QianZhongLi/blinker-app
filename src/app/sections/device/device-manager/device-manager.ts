@@ -2,6 +2,7 @@ import { Component } from '@angular/core';
 import { AlertController } from '@ionic/angular';
 import { DataService } from 'src/app/core/services/data.service';
 import { DeviceService } from 'src/app/core/services/device.service';
+import { Subscription } from 'rxjs';
 
 
 @Component({
@@ -14,6 +15,7 @@ export class DeviceManagerPage {
   loaded = false;
   confirm;
   showAuthKeys = false;
+  private userDataSubscription?: Subscription;
 
   get deviceDataList() {
     return this.dataService.device.list
@@ -31,12 +33,13 @@ export class DeviceManagerPage {
 
 
   ngOnInit(): void {
-    this.dataService.userDataLoader.subscribe(loaded => {
+    this.userDataSubscription = this.dataService.userDataLoader.subscribe(loaded => {
       if (loaded) this.loaded = loaded
     })
   }
 
   ngOnDestroy() {
+    this.userDataSubscription?.unsubscribe();
     if (this.confirm)
       this.confirm.dismiss();
   }

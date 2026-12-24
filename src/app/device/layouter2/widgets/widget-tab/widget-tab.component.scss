@@ -17,7 +17,7 @@
         .content{
             margin-top: 5px;
             color: #999999;
-            font-size: 0.8rem;
+            font-size: var(--device-type-sm, 0.8rem);
         }
     }
 

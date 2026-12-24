@@ -83,6 +83,7 @@ export class TrafficStatisticsComponent implements OnInit, OnDestroy {
     const labels = {
       'alias': 'Alias 配置',
       'schema': 'Schema',
+      'online': '账号在线快照',
       'online-status': '在线状态',
       'history': '历史数据',
       'notify': '通知',

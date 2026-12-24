@@ -1,3 +1,22 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+:host(.tour-view) > ion-header,
+:host(.tour-view) .space-band,
+:host(.tour-view) .mode-band {
+  display: none;
+}
+
+ion-content {
+  min-height: 0;
+}
+
 .floorplan-toolbar {
   --background: #389bee;
   --color: #fff;
@@ -529,15 +548,22 @@
 .preview-workspace.tour-fullscreen,
 .preview-workspace:fullscreen,
 .preview-workspace:-webkit-full-screen {
-  width: 100vw;
-  height: 100vh;
-  min-height: 100vh;
-  position: fixed;
-  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  position: relative;
   z-index: 1000;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   background: #f1f3f5;
+}
+
+.preview-workspace:fullscreen,
+.preview-workspace:-webkit-full-screen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
 }
 
 .preview-workspace.tour-fullscreen .three-host,
@@ -832,17 +858,42 @@
 
 .camera-path-panel {
   width: auto;
+  min-width: 0;
+  min-height: 0;
   max-height: min(42vh, 370px);
   padding: 12px;
   grid-column: 1;
   grid-row: 2;
   position: relative;
   z-index: 2;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border: 1px solid #d5dce1;
   border-width: 1px 0 0;
   border-radius: 0;
   background: #fff;
+}
+
+.camera-path-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.camera-path-panel > .panel-heading,
+.camera-path-panel > .path-commands {
+  flex: 0 0 auto;
+}
+
+.camera-panel-close {
+  flex: 0 0 32px;
+  height: 32px;
+  border: 0;
+  color: #287fbd;
+  background: transparent;
 }
 
 .panel-heading {
@@ -971,7 +1022,7 @@
   min-height: 32px;
   padding: 2px 3px;
   display: grid;
-  grid-template-columns: 24px minmax(52px, auto) minmax(92px, 1fr) repeat(3, 26px);
+  grid-template-columns: 24px minmax(62px, 1fr) auto minmax(92px, auto) repeat(2, 26px);
   align-items: center;
   border: 1px solid #e0e5e8;
   border-radius: 5px;
@@ -988,10 +1039,14 @@
   opacity: 0.52;
 }
 
-.camera-waypoint .waypoint-label {
-  width: auto;
+.camera-waypoint button.waypoint-label {
+  width: 100%;
+  height: 28px;
   padding: 0 4px;
-  justify-self: start;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
   white-space: nowrap;
   color: #53616a;
   font-size: 11px;
@@ -1000,6 +1055,61 @@
 
 .camera-waypoint.active .waypoint-label {
   color: #2387cf;
+}
+
+.waypoint-card-lighting {
+  grid-column: 1 / -1;
+  margin: 3px 3px 4px;
+  padding: 7px 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid #d8e8f4;
+}
+
+.waypoint-card-lighting small {
+  margin: 0;
+  min-width: 0;
+  color: #8a969e;
+  font-size: 9px;
+}
+
+.camera-waypoint button.waypoint-light-pick {
+  width: auto;
+  min-width: max-content;
+  height: 28px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #c8d8e3;
+  border-radius: 5px;
+  color: #63727c;
+  background: #fff;
+  font-size: 9px;
+}
+
+.camera-waypoint button.waypoint-light-pick.active {
+  border-color: #389bee;
+  color: #fff;
+  background: #389bee;
+}
+
+.waypoint-light-pick b {
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  color: #389bee;
+  background: #e8f4fd;
+  font-size: 9px;
+}
+
+.waypoint-card-picking .three-host canvas {
+  cursor: pointer;
 }
 
 .camera-waypoint button {
@@ -1021,6 +1131,26 @@
   cursor: grabbing;
 }
 
+.camera-waypoint button.waypoint-segment-play {
+  width: auto;
+  min-width: 46px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px solid #9ecdf0;
+  border-radius: 4px;
+  color: #2387cf;
+  background: #fff;
+  white-space: nowrap;
+  font-size: 9px;
+}
+
+.waypoint-segment-play i {
+  font-size: 9px;
+}
+
 .waypoint-duration {
   min-width: 0;
   display: grid;
@@ -1039,6 +1169,10 @@
   font-style: normal;
 }
 
+.waypoint-duration span {
+  cursor: pointer;
+}
+
 .waypoint-duration input {
   width: 44px;
   height: 24px;
@@ -1052,6 +1186,7 @@
 }
 
 .waypoint-end {
+  grid-column: 3 / 5;
   justify-self: end;
   padding-right: 5px;
   color: #8a969e;
@@ -1278,14 +1413,14 @@
   margin-right: 7px;
 }
 
-@media (min-width: 721px) {
-  .preview-workspace.placement-open,
-  .preview-workspace.camera-open {
+:host(:not(.compact-layout)) {
+  .preview-workspace.placement-open:not(.tour-fullscreen),
+  .preview-workspace.camera-open:not(.tour-fullscreen) {
     grid-template-columns: minmax(320px, 390px) minmax(0, 1fr);
   }
 
-  .preview-workspace.placement-open .three-host,
-  .preview-workspace.camera-open .three-host {
+  .preview-workspace.placement-open:not(.tour-fullscreen) .three-host,
+  .preview-workspace.camera-open:not(.tour-fullscreen) .three-host {
     grid-column: 2;
   }
 
@@ -1324,17 +1459,17 @@
     grid-column: 1;
     grid-row: 1;
     position: relative;
-    overflow-y: auto;
+    overflow: hidden;
     border-width: 0 1px 0 0;
     border-radius: 0;
     box-shadow: none;
   }
 }
 
-@media (max-width: 720px) {
-  .preview-workspace.placement-open,
-  .preview-workspace.camera-open {
-    grid-template-rows: minmax(220px, 1fr) minmax(0, auto) auto auto;
+:host(.compact-layout) {
+  .preview-workspace.placement-open:not(.tour-fullscreen),
+  .preview-workspace.camera-open:not(.tour-fullscreen) {
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr) auto auto;
   }
 
   .preview-workspace.placement-open .three-host,
@@ -1358,7 +1493,8 @@
 
   .preview-workspace .placement-panel {
     width: auto;
-    max-height: min(42vh, 360px);
+    min-height: 0;
+    max-height: 100%;
     grid-column: 1;
     grid-row: 2;
     position: relative;
@@ -1373,11 +1509,11 @@
 
   .preview-workspace .camera-path-panel {
     width: auto;
-    max-height: min(42vh, 370px);
+    max-height: 100%;
     grid-column: 1;
     grid-row: 2;
     position: relative;
-    overflow-y: auto;
+    overflow: hidden;
     border-width: 1px 0 0;
     border-radius: 0;
     box-shadow: none;
@@ -1394,7 +1530,7 @@
   }
 }
 
-@media (max-width: 560px) {
+:host(.narrow-layout) {
   .space-band {
     min-height: 78px;
     padding: 6px 9px;

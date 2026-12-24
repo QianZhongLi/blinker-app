@@ -5,23 +5,23 @@
       <div class="content" overflow>{{tab.txt}}</div>
     </div>
   </ng-container> -->
-  <div *ngIf="ico" class="tab" (click)="selectTab(0)">
+  <div *ngIf="ico" class="tab" [class.selected]="val" (click)="selectTab(0)">
     <i class="{{ico}}" [ngStyle]="{'color': val?color:''}"></i>
     <div class="content" overflow>{{t0}}</div>
   </div>
-  <div *ngIf="ico1" class="tab" (click)="selectTab(1)">
+  <div *ngIf="ico1" class="tab" [class.selected]="val1" (click)="selectTab(1)">
     <i class="{{ico1}}" [ngStyle]="{'color': val1?color:''}"></i>
     <div class="content" overflow>{{t1}}</div>
   </div>
-  <div *ngIf="ico2" class="tab" (click)="selectTab(2)">
+  <div *ngIf="ico2" class="tab" [class.selected]="val2" (click)="selectTab(2)">
     <i class="{{ico2}}" [ngStyle]="{'color': val2?color:''}"></i>
     <div class="content" overflow>{{t2}}</div>
   </div>
-  <div *ngIf="ico3" class="tab" (click)="selectTab(3)">
+  <div *ngIf="ico3" class="tab" [class.selected]="val3" (click)="selectTab(3)">
     <i class="{{ico3}}" [ngStyle]="{'color': val3?color:''}"></i>
     <div class="content" overflow>{{t3}}</div>
   </div>
-  <div *ngIf="ico4" class="tab" (click)="selectTab(4)">
+  <div *ngIf="ico4" class="tab" [class.selected]="val4" (click)="selectTab(4)">
     <i class="{{ico4}}" [ngStyle]="{'color': val4?color:''}"></i>
     <div class="content" overflow>{{t4}}</div>
   </div>

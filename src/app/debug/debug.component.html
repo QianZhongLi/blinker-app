@@ -2,17 +2,29 @@
   <div class="box" [ngStyle]="{'height': boxHeight}" #box>
     <div class="header">
       <span>Monitor</span>
-      <button type="button" class="monitor-tool" [class.active]="autoScroll" title="自动滚动"
-        (click)="toggleAutoScroll($event)"><i class="fal fa-angle-double-down"></i></button>
-      <button type="button" class="monitor-tool" [class.active]="showTimestamp" title="时间戳"
-        (click)="toggleTimestamp($event)"><i class="fal fa-clock"></i></button>
-      <i class="fal fa-copy" title="复制全部" (click)="copy($event)"></i>
-      <i class="fal fa-power-off" title="开关" (click)="tapSwitch()"></i>
-      <i class="fal fa-sync" title="刷新" (click)="sync()"></i>
-      <i class="fal fa-trash-alt" title="清空" (click)="clear($event)"></i>
-      <i class="fal fa-times-circle" title="关闭" (click)="close($event)"></i>
+      <div class="monitor-tools">
+        <button type="button" class="monitor-tool" [class.active]="autoScroll" title="自动滚动"
+          (click)="toggleAutoScroll($event)"><i class="fal fa-angle-double-down"></i></button>
+        <button type="button" class="monitor-tool" [class.active]="showTimestamp" title="时间戳"
+          (click)="toggleTimestamp($event)"><i class="fal fa-clock"></i></button>
+        <button type="button" class="monitor-tool" [class.active]="showLatency" title="反馈延迟"
+          (click)="toggleLatency($event)"><i class="fal fa-stopwatch"></i></button>
+        <button type="button" class="monitor-tool" title="复制全部" (click)="copy($event)">
+          <i class="fal fa-copy"></i></button>
+        <button type="button" class="monitor-tool" title="通信流量统计" (click)="openTrafficStatistics($event)">
+          <i class="fal fa-chart-bar"></i></button>
+        <button type="button" class="monitor-tool" [class.active]="switch" title="设备总开关" (click)="tapSwitch($event)">
+          <i class="fal fa-power-off"></i></button>
+        <button type="button" class="monitor-tool" title="刷新" (click)="sync($event)">
+          <i class="fal fa-sync"></i></button>
+        <button type="button" class="monitor-tool" title="清空" (click)="clear($event)">
+          <i class="fal fa-trash-alt"></i></button>
+        <button type="button" class="monitor-tool" title="关闭" (click)="close($event)">
+          <i class="fal fa-times-circle"></i></button>
+      </div>
     </div>
-    <div class="display" [class.hide-timestamp]="!showTimestamp" #scrollContainer (scroll)="onScroll()">
+    <div class="display" [class.hide-timestamp]="!showTimestamp" [class.hide-latency]="!showLatency"
+      #scrollContainer (scroll)="onScroll()">
       <div class="textzone" *ngIf="data" [innerHTML]="data | html">
       </div>
     </div>

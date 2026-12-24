@@ -23,9 +23,6 @@
   <!-- loader.css -->
   <link rel="stylesheet" type="text/css" href="assets/lib/loader.css/loaders.min.css">
   
-  <!-- MQTT client -->
-  <script src="https://unpkg.com/mqtt@3.0.0/dist/mqtt.min.js"></script>
-  
   <!-- PWA support -->
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#1976d2">
@@ -40,43 +37,6 @@
   <meta name="msapplication-TileImage" content="assets/icons/icon-144x144.png">
   <meta name="msapplication-TileColor" content="#1976d2">
 
-  <!-- 清理本地调试 Service Worker，避免 localhost 继续吃旧缓存 -->
-  <script>
-    (function () {
-      var host = window.location && window.location.hostname;
-      if (host !== 'localhost' && host !== '127.0.0.1') return;
-
-      var tasks = [];
-      if ('serviceWorker' in navigator) {
-        tasks.push(navigator.serviceWorker.getRegistrations().then(function (registrations) {
-          return Promise.all(registrations.map(function (registration) {
-            console.log('[SW] unregister local service worker');
-            return registration.unregister();
-          }));
-        }));
-      }
-
-      if ('caches' in window) {
-        tasks.push(caches.keys().then(function (names) {
-          return Promise.all(names
-            .filter(function (name) {
-              return name.indexOf('ngsw') > -1 || name.indexOf('blinker') > -1;
-            })
-            .map(function (name) {
-              console.log('[SW] delete local cache', name);
-              return caches.delete(name);
-            }));
-        }));
-      }
-
-      if (tasks.length && !sessionStorage.getItem('blinker-local-cache-cleaned')) {
-        sessionStorage.setItem('blinker-local-cache-cleaned', '1');
-        Promise.all(tasks).then(function () {
-          window.location.reload();
-        });
-      }
-    })();
-  </script>
 </head>
 
 <body>

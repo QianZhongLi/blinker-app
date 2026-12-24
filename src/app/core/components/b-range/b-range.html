@@ -1,4 +1,6 @@
-<div class="slider" [ngClass]="{'slider':direction == 'x' , 'slider-y':direction == 'y'}">
+<div class="slider"
+  [style.--lens-scale]="lensScale"
+  [ngClass]="{'slider':direction == 'x', 'slider-y':direction == 'y', 'dragging':isMoving, 'dragging-left':isMoving && dragDirection < 0, 'dragging-right':isMoving && dragDirection > 0, 'settling':isSettling}">
   <div class="bar" #bar>
     <div [ngClass]="{'activebar': activebar}" #barActive>
       <ng-content></ng-content>

@@ -5,7 +5,7 @@
         <i class="fal fa-times"></i>
       </ion-button>
     </ion-buttons>
-    <ion-title>组件编辑</ion-title>
+    <ion-title>{{editorTitle}}</ion-title>
     <ion-buttons slot="end">
       <ion-button (click)="save()" style="margin-left: 15px">
         <i class="fal fa-check"></i>
@@ -15,8 +15,12 @@
 </ion-header>
 <ion-content>
   <div class="setting-content">
+    <div class="batch-edit-note" *ngIf="isBatchMode">
+      <i class="fal fa-layer-group"></i>
+      <span>键名和位置保持不变；其余属性均可批量修改。原值不一致的属性会在保存时再次确认。</span>
+    </div>
     <!-- 效果预览 -->
-    <div class="setting-box0">
+    <div class="setting-box0" [class.batch-locked]="batchPropertyLocked('lstyle', 'cols', 'rows')">
       <div class="setting-title">
         <div>样式设置</div>
         <div class="h-line"></div>
@@ -43,13 +47,15 @@
         <div>参数设置</div>
         <div class="h-line"></div>
       </div>
-      <div setting-item *ngIf="!(widget.type=='deb'|| widget.type=='vid' || widget.type=='tim')">
+      <div setting-item class="batch-key-row" [class.batch-locked]="isBatchMode"
+        *ngIf="!(widget.type=='deb'|| widget.type=='vid' || widget.type=='tim')">
         <div item-name>组件键名</div>
         <div input-box>
-          <input type="text" placeholder={{widget.key}} [(ngModel)]="widget.key">
+          <input type="text" placeholder={{widget.key}} [(ngModel)]="widget.key" [disabled]="isBatchMode"
+            [title]="isBatchMode ? '批量编辑时保留每个组件自己的键名' : ''">
         </div>
       </div>
-      <div setting-item *ngIf="widget.type=='btn'">
+      <div setting-item [class.batch-locked]="batchPropertyLocked('mode')" *ngIf="widget.type=='btn'">
         <div item-name>按键类型</div>
         <div item-item class="btnmode">
           <div class="button-mode-choice" [ngClass]="{'selected':widget.mode==1}" (click)="choseBtnMode(1)">
@@ -64,53 +70,54 @@
           </div>
         </div>
       </div>
-      <div class="button-mode-help" *ngIf="widget.type=='btn'">
+      <div class="button-mode-help" [class.batch-locked]="batchPropertyLocked('mode')" *ngIf="widget.type=='btn'">
         自复位按下后发送 tap，设备单次执行某操作后自行停止；自锁按下后一直执行某操作直到手动关闭。两种模式下均支持长按，点击后设备必须回复才能显示为打开，否则保持关闭状态。<a href="https://diandeng.tech" target="_blank" rel="noopener">详见官网说明</a>
       </div>
-      <div setting-item *ngIf="widget.type=='btn'&&widget.special=='custom'">
+      <div setting-item [class.batch-locked]="batchPropertyLocked('cus')"
+        *ngIf="widget.type=='btn'&&widget.special=='custom'">
         <div item-name>发送键值</div>
         <div input-box>
           <input type="text" placeholder={{widget.cus}} [(ngModel)]="widget.cus">
         </div>
       </div>
-      <div setting-item
+      <div setting-item [class.batch-locked]="batchPropertyLocked('t0')"
         *ngIf="widget.type=='tex'||widget.type=='btn'||widget.type=='ran'||widget.type=='col'||widget.type=='num'||widget.type=='tim'||widget.type=='inp'">
         <div item-name>显示文本1</div>
         <div input-box>
           <input type="text" placeholder={{widget.t0}} [(ngModel)]="widget.t0">
         </div>
       </div>
-      <div setting-item *ngIf="widget.type=='tex'">
+      <div setting-item [class.batch-locked]="batchPropertyLocked('size')" *ngIf="widget.type=='tex'">
         <div item-name>文本1字号</div>
         <div input-box>
           <input type="text" placeholder={{widget.size}} [(ngModel)]="widget.size">
         </div>
       </div>
-      <div setting-item *ngIf="widget.type=='tex'">
+      <div setting-item [class.batch-locked]="batchPropertyLocked('t1')" *ngIf="widget.type=='tex'">
         <div item-name>显示文本2</div>
         <div input-box>
           <input type="text" placeholder={{widget.t1}} [(ngModel)]="widget.t1">
         </div>
       </div>
-      <div setting-item *ngIf="widget.type=='num'">
+      <div setting-item [class.batch-locked]="batchPropertyLocked('uni')" *ngIf="widget.type=='num'">
         <div item-name>数据单位</div>
         <div input-box>
           <input type="text" placeholder={{widget.uni}} [(ngModel)]="widget.uni">
         </div>
       </div>
-      <div setting-item *ngIf="widget.type=='ran'">
+      <div setting-item [class.batch-locked]="batchPropertyLocked('min')" *ngIf="widget.type=='ran'">
         <div item-name>最小值</div>
         <div input-box>
           <input type="number" placeholder={{widget.min}} [(ngModel)]="widget.min">
         </div>
       </div>
-      <div setting-item *ngIf="widget.type=='ran'||widget.type=='num'">
+      <div setting-item [class.batch-locked]="batchPropertyLocked('max')" *ngIf="widget.type=='ran'||widget.type=='num'">
         <div item-name>最大值</div>
         <div input-box>
           <input type="number" placeholder={{widget.max}} [(ngModel)]="widget.max">
         </div>
       </div>
-      <div setting-item *ngIf="widget.type=='ran'||widget.type=='num'">
+      <div setting-item [class.batch-locked]="batchPropertyLocked('rt')" *ngIf="widget.type=='ran'||widget.type=='num'">
         <div item-name>实时数据</div>
         <div item-item class="btnmode">
           <div [ngClass]="{'selected':widget.rt}" (click)="turnRealtime()">
@@ -124,13 +131,15 @@
           </div> -->
         </div>
       </div>
-      <div setting-item *ngIf="widget.type=='tex' || widget.type=='btn' || widget.type=='num'">
+      <div setting-item [class.batch-locked]="batchPropertyLocked('ico')"
+        *ngIf="widget.type=='tex' || widget.type=='btn' || widget.type=='num'">
         <div item-name>显示图标</div>
         <div class="icon-box">
           <div class="btn" (click)="changeIcon()">修改图标</div>
         </div>
       </div>
-      <div setting-item *ngIf="widget.type=='tex' || widget.type=='btn'||widget.type=='ran'|| widget.type=='num'">
+      <div setting-item [class.batch-locked]="batchPropertyLocked('clr')"
+        *ngIf="widget.type=='tex' || widget.type=='btn'||widget.type=='ran'|| widget.type=='num'">
         <div item-name *ngIf="widget.type=='tex'">文本1颜色</div>
         <div item-name *ngIf="widget.type=='btn'|| widget.type=='num'">颜色</div>
         <div item-name *ngIf="widget.type=='ran'">滑动条颜色</div>
@@ -140,7 +149,8 @@
         </div>
       </div>
       <!-- 图表配置项 begin -->
-      <ng-container *ngIf="widget.type=='cha'">
+      <div class="batch-property-group" [class.batch-locked]="batchPropertyLocked('series')"
+        *ngIf="widget.type=='cha'">
         <div class="dynamic-list-row" *ngFor="let series of chartSeries; index as i">
           <input class="label-input" type="text" placeholder="标签文字" [(ngModel)]="series.label"
             (ngModelChange)="changeChartLabel()">
@@ -165,9 +175,9 @@
         <button type="button" class="add-row" (click)="addChartSeries()">
           <i class="fal fa-plus-circle"></i><span>添加数据</span>
         </button>
-      </ng-container>
+      </div>
       <!-- 调试配置项 end -->
-      <div setting-item *ngIf="widget.type=='deb'">
+      <div setting-item [class.batch-locked]="batchPropertyLocked('mode')" *ngIf="widget.type=='deb'">
         <div item-name>显示内容</div>
         <div item-item class="btnmode">
           <div [ngClass]="{'selected':widget.mode==0}" (click)="choseBtnMode(0)">
@@ -184,13 +194,13 @@
       </div>
       <!-- 视频配置项 -->
       <ng-container *ngIf="widget.type=='vid'">
-        <div setting-item>
+        <div setting-item [class.batch-locked]="batchPropertyLocked('url')">
           <div item-name>URL</div>
           <div input-box>
             <input type="text" placeholder={{widget.url}} [(ngModel)]="widget.url">
           </div>
         </div>
-        <div setting-item>
+        <div setting-item [class.batch-locked]="batchPropertyLocked('str')">
           <div item-name>视频流</div>
           <div item-item class="btnmode player">
             <div [ngClass]="{'selected':widget.str=='mjpg'}" (click)="choseStream('mjpg')">
@@ -205,7 +215,7 @@
             </div>
           </div>
         </div>
-        <div setting-item *ngIf="widget.str=='hls'">
+        <div setting-item [class.batch-locked]="batchPropertyLocked('mode')" *ngIf="widget.str=='hls'">
           <div item-name>自动播放</div>
           <div item-item class="btnmode player">
             <div [ngClass]="{'selected':widget.mode==0}" (click)="chosePlayMode(0)">
@@ -222,7 +232,8 @@
         </div>
       </ng-container>
       <!-- 图片配置项 -->
-      <ng-container *ngIf="widget.type=='img'">
+      <div class="batch-property-group" [class.batch-locked]="batchPropertyLocked('list')"
+        *ngIf="widget.type=='img'">
         <div class="dynamic-list-row" *ngFor="let item of widget.list; index as i">
           <span class="url-index">URL {{i}}</span>
           <input class="url-input" type="url" placeholder="https://" [(ngModel)]="item.url">
@@ -233,10 +244,10 @@
         <button type="button" class="add-row" (click)="addImageUrl()">
           <i class="fal fa-plus-circle"></i><span>添加 URL</span>
         </button>
-      </ng-container>
+      </div>
       <!-- 地图配置项 -->
       <ng-container *ngIf="widget.type=='map'">
-        <div setting-item>
+        <div setting-item [class.batch-locked]="batchPropertyLocked('api')">
           <div item-name>地图 API</div>
           <div input-box>
             <select [(ngModel)]="widget.api">
@@ -244,7 +255,7 @@
             </select>
           </div>
         </div>
-        <div setting-item>
+        <div setting-item [class.batch-locked]="batchPropertyLocked('mapKey')">
           <div item-name>地图 Key</div>
           <div input-box>
             <input type="text" [(ngModel)]="widget.mapKey">
@@ -253,7 +264,7 @@
       </ng-container>
       <!-- 输入框配置项 -->
       <ng-container *ngIf="widget.type=='inp'">
-        <div setting-item>
+        <div setting-item [class.batch-locked]="batchPropertyLocked('inputMode')">
           <div item-name>输入模式</div>
           <div item-item class="btnmode">
             <div [ngClass]="{'selected':widget.inputMode=='text'}" (click)="chooseInputMode('text')">
@@ -265,12 +276,12 @@
           </div>
         </div>
         <ng-container *ngIf="widget.inputMode=='number'">
-          <div setting-item><div item-name>最小值</div><div input-box><input type="number" [(ngModel)]="widget.min"></div></div>
-          <div setting-item><div item-name>最大值</div><div input-box><input type="number" [(ngModel)]="widget.max"></div></div>
-          <div setting-item><div item-name>步进值</div><div input-box><input type="number" min="0.000001" [(ngModel)]="widget.step"></div></div>
+          <div setting-item [class.batch-locked]="batchPropertyLocked('min')"><div item-name>最小值</div><div input-box><input type="number" [(ngModel)]="widget.min"></div></div>
+          <div setting-item [class.batch-locked]="batchPropertyLocked('max')"><div item-name>最大值</div><div input-box><input type="number" [(ngModel)]="widget.max"></div></div>
+          <div setting-item [class.batch-locked]="batchPropertyLocked('step')"><div item-name>步进值</div><div input-box><input type="number" min="0.000001" [(ngModel)]="widget.step"></div></div>
         </ng-container>
       </ng-container>
-      <div setting-item *ngIf="widget.type!='deb'">
+      <div setting-item [class.batch-locked]="batchPropertyLocked('bg')" *ngIf="widget.type!='deb'">
         <div item-name>背景设置</div>
         <div item-item class="btnmode">
           <div [ngClass]="{'selected':widget.bg==0}" (click)="choseBgMode(0)">
@@ -296,7 +307,7 @@
           </div>
         </div>
       </div>
-      <div setting-item *ngIf="widget.type!='deb' && widget.bg==2">
+      <div setting-item *ngIf="!isBatchMode && widget.type!='deb' && widget.bg==2">
         <div item-name></div>
         <div item-item class="btnmode apply-all">
           <div [ngClass]="{'selected':applyTransparentToAll}" (click)="toggleApplyTransparentToAll()">
@@ -326,7 +337,7 @@
           </div>
         </div>
       </div>
-      <button type="button" class="data-config-link" *ngIf="widget.type=='cha'" (click)="openDataConfig()">
+      <button type="button" class="data-config-link" *ngIf="widget.type=='cha' && !isBatchMode" (click)="openDataConfig()">
         进入数据配置查看全部存储情况→
       </button>
     </div>
@@ -365,6 +376,6 @@
     <button type="button" class="dialog-confirm" (click)="confirmChartStorageDialog()">确认</button>
   </div>
 </div>
-<b-bottom-btn (click)="delete()">
+<b-bottom-btn *ngIf="!isBatchMode" (click)="delete()">
   删除组件
 </b-bottom-btn>

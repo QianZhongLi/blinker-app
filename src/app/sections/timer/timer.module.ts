@@ -18,7 +18,7 @@ import { ModalsModule } from 'src/app/core/modals/modals.module';
 
 const routes: Routes = [
   {
-    path: 'timer/:deviceId',
+    path: ':deviceId',
     component: TimerPage,
     children: [
       {

@@ -3,12 +3,14 @@ import { Injectable } from '@angular/core';
 import { sha256 } from '../functions/func';
 import { NoticeService } from './notice.service';
 import { BlinkerResponse } from '../model/response.model';
-import { API } from 'src/app/configs/api.config';
+import { API, API_BASE } from 'src/app/configs/api.config';
 import { DataService } from './data.service';
 import { BackendAdapterService } from './backend-adapter.service';
 import { environment } from 'src/environments/environment';
 import { Storage } from '@ionic/storage';
 import { clearDeviceConfigCacheEntries } from './revisioned-device-config';
+import { BLINKER_DEMO_ENABLED, createDemoAccount } from './demo-mode';
+import { timeout } from 'rxjs/operators';
 
 export interface DeviceAuthorizationRecoveryDetail {
   uuid: string;
@@ -22,6 +24,7 @@ export interface DeviceAuthorizationRecoveryDetail {
   providedIn: 'root'
 })
 export class UserService {
+  private demoInfoLoaded = false;
   private allInfoInFlight: Promise<boolean> | null = null;
   private lastAllInfoAt = 0;
   private lastAllInfoResult = false;
@@ -44,6 +47,7 @@ export class UserService {
   ) { }
 
   async getAllInfo(): Promise<boolean> {
+    if (BLINKER_DEMO_ENABLED) return this.loadDemoInfo();
     if (this.allInfoInFlight) {
       return this.allInfoInFlight;
     }
@@ -84,7 +88,15 @@ export class UserService {
   }
 
   saveUserConfig(userConfig): Promise<boolean> {
-    return Promise.resolve(true);
+    if (BLINKER_DEMO_ENABLED) return Promise.resolve(true);
+    if (!Array.isArray(userConfig?.deviceList)) {
+      return Promise.resolve(true);
+    }
+
+    return this.storage
+      .set(this.getDeviceOrderStorageKey(), userConfig.deviceList.slice())
+      .then(() => true)
+      .catch(this.handleError);
   }
 
   delDevice(device) {
@@ -220,6 +232,7 @@ export class UserService {
       await this.loadDeviceConnections(pendingDevices, brokers);
 
       this.dataService.load(adapted.detail);
+      await this.restoreDeviceOrder();
       this.restoreOfflineSharedState(offlineSharedState);
       this.lastAllInfoResult = true;
       return true;
@@ -228,6 +241,52 @@ export class UserService {
       return false;
     } finally {
       await this.noticeService.hideLoading();
+    }
+  }
+
+  private getDeviceOrderStorageKey(): string {
+    return `homeDeviceOrderV2:${this.uuid || 'local-user'}`;
+  }
+
+  private async loadDemoInfo(): Promise<boolean> {
+    if (this.demoInfoLoaded) return true;
+    this.demoInfoLoaded = true;
+    if (!this.dataService.device?.list?.length) this.dataService.load(createDemoAccount());
+    try {
+      // Read the existing list without obtaining MQTT credentials. An
+      // unavailable server leaves the bundled boards ready for local use.
+      const response = await this.http.get(API.USER.ALL, {
+        headers: { 'X-Silent-Error': '1' }, params: { view: 'compact-v1' }
+      }).pipe(timeout(2000)).toPromise();
+      const adapted = this.adapter.adaptDeviceList(response);
+      if (adapted.message === 1000 && adapted.detail?.devices?.length) {
+        adapted.detail.brokers = [];
+        this.dataService.load(adapted.detail);
+      }
+    } catch (_) {
+      // The demo is intentionally usable without a server or login.
+    }
+    return true;
+  }
+
+  private async restoreDeviceOrder(): Promise<void> {
+    const currentOrder = this.dataService.device?.list;
+    if (!Array.isArray(currentOrder)) return;
+
+    try {
+      const savedOrder = await this.storage.get(this.getDeviceOrderStorageKey());
+      if (!Array.isArray(savedOrder)) return;
+
+      const availableIds = new Set(currentOrder);
+      const restoredOrder = savedOrder.filter(deviceId => availableIds.has(deviceId));
+      const restoredIds = new Set(restoredOrder);
+      currentOrder.forEach(deviceId => {
+        if (!restoredIds.has(deviceId)) restoredOrder.push(deviceId);
+      });
+
+      this.dataService.device.list = restoredOrder;
+    } catch (error) {
+      console.warn('restore home device order failed', error);
     }
   }
 
@@ -252,9 +311,10 @@ export class UserService {
   private async loadDeviceConnectionsBatch(devices: any[], brokers: any[]): Promise<Set<string>> {
     const resolved = new Set<string>();
     try {
-      const url = `${environment.apiBase}/user/device/connections`;
+      const url = `${API_BASE}/user/device/connections`;
       const preferredClientId = this.getAccountMqttClientId();
       const response = await this.http.get<BlinkerResponse>(url, {
+        headers: { 'X-Silent-Error': '1' },
         params: preferredClientId
           ? { clientId: preferredClientId, mode: 'account-v1' }
           : { mode: 'account-v1' }
@@ -341,13 +401,15 @@ export class UserService {
   }
 
   private async loadDeviceConnection(device: any, brokers: any[]) {
-    const url = `${environment.apiBase}/user/device/${device.deviceName}/connection`;
+    const url = `${API_BASE}/user/device/${device.deviceName}/connection`;
     const retryDelays = this.getConnectionRetryDelays();
     let lastError: any = null;
 
     for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
       try {
-        const connResp = await this.http.get<BlinkerResponse>(url).toPromise();
+        const connResp = await this.http.get<BlinkerResponse>(url, {
+          headers: { 'X-Silent-Error': '1' }
+        }).toPromise();
         if (connResp.message == 1000) {
           this.applyDeviceConnection(device, brokers, connResp.detail || {});
           return true;

@@ -314,10 +314,6 @@
     --background: transparent;
   }
 
-  ion-modal {
-    --background: rgba(0, 0, 0, 0.3);
-  }
-
   [widget] {
     width: 100%;
     height: 100%;
@@ -385,10 +381,6 @@
     }
   }
 
-  .alert-wrapper {
-    bottom: 50vh;
-    position: absolute;
-  }
 }
 
 .scannerMode {

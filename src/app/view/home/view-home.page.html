@@ -4,11 +4,11 @@
             <ion-menu-button><i class="iconfont icon-menu"></i></ion-menu-button>
         </ion-buttons>
         <ion-title class="app-connection-title">
-            <span>BlinkerAPP</span>
+            <span>{{ demoMode && !screenshotMode ? 'Blinker Demo' : 'BlinkerAPP' }}</span>
             <small>{{ appMqttStatusText }}</small>
         </ion-title>
         <ion-buttons slot="end">
-            <ion-button [routerLink]="['/adddevice']">
+            <ion-button *ngIf="!demoMode" [routerLink]="['/adddevice']">
                 <i class="iconfont icon-add-circle"></i>
             </ion-button>
             <ion-button title="APP 设置" [routerLink]="['/settings']">
@@ -17,12 +17,15 @@
         </ion-buttons>
     </ion-toolbar>
 </ion-header>
-<ion-content fullscreen=true scrollY=false (pointerdown)="onHomeInteraction()">
+<ion-content [fullscreen]="false" [scrollY]="false" (pointerdown)="onHomeInteraction()">
     <div class="bg"></div>
-    <div class="contentbox" *ngIf="loaded" [ngClass]="{'show-scene-button-group': sceneDataList.length>0}">
-        <section *ngIf="showSpaceBanner" class="space-banner" role="button" tabindex="0"
+    <div class="contentbox" *ngIf="loaded" [class.model-expanded]="isHome3dExpanded">
+        <section *ngIf="showSpaceBanner" class="space-banner" tabindex="0"
+            [attr.role]="isHome3dExpanded ? 'region' : 'button'"
+            [attr.aria-expanded]="viewService.viewMode==='3d' ? isHome3dExpanded : null"
             [style.--space-banner-height]="viewService.spaceBannerHeight + 'px'"
-            [attr.aria-label]="'打开' + spaceBannerTitle" (click)="onSpaceBannerClick($event)"
+            [attr.aria-label]="isHome3dExpanded ? spaceBannerTitle : '打开' + spaceBannerTitle"
+            (click)="onSpaceBannerClick($event)"
             (pointerdown)="onSpaceBannerPointerDown($event)"
             (pointermove)="onSpaceBannerPointerMove($event)"
             (pointerup)="onSpaceBannerPointerUp($event)"
@@ -37,35 +40,42 @@
                 <div #home3dHost class="space-banner-three" [class.ready]="home3dInteractiveReady"></div>
                 <ion-spinner *ngIf="home3dPreviewLoading && !home3dInteractiveReady" name="crescent"></ion-spinner>
                 <i *ngIf="!home3dPreview && !home3dPreviewLoading && !home3dInteractiveReady" class="fal fa-cube"></i>
+                <span *ngIf="home3dError" class="space-banner-error" role="status">{{ home3dError }}</span>
             </div>
-            <div class="space-banner-caption">
+            <div class="space-banner-caption" *ngIf="!isHome3dExpanded">
                 <strong>{{ spaceBannerTitle }}</strong>
                 <span>{{ spaceBannerHint }}</span>
                 <i class="fal fa-expand"></i>
             </div>
         </section>
-        <scene-button-group *ngIf="sceneDataList.length>0"></scene-button-group>
-        <ng-container *ngIf="deviceNum>0;else nodevice">
-            <room-list [(roomid)]=" roomid">
-            </room-list>
-            <div class="deviceZone animated fadeIn">
-                <deviceblock-zone [(roomid)]="roomid">
-                </deviceblock-zone>
-            </div>
-        </ng-container>
-        <ng-template #nodevice>
-            <div class="nodevice">
-                <img src="assets/img/nodevice.svg">
-                <div class="text">{{'HOME.WELCOME' | translate}}</div>
-                <button [routerLink]="['/adddevice']">
-                    <i class="fal fa-plus"></i><span>{{'HOME.ADD_DEVICE' | translate}}</span>
-                </button>
-            </div>
-        </ng-template>
-    </div>
-    <div class="speech">
-        <div class="speech-button">
-            <speech-button></speech-button>
+        <div id="home-device-list" class="home-devices" [hidden]="isHome3dExpanded">
+            <scene-button-group *ngIf="sceneDataList.length>0"></scene-button-group>
+            <ng-container *ngIf="deviceNum>0;else nodevice">
+                <room-list [(roomid)]="roomid"></room-list>
+                <div class="deviceZone animated fadeIn">
+                    <deviceblock-zone [(roomid)]="roomid"></deviceblock-zone>
+                </div>
+            </ng-container>
+            <ng-template #nodevice>
+                <div class="nodevice">
+                    <img src="assets/img/nodevice.svg">
+                    <div class="text">{{'HOME.WELCOME' | translate}}</div>
+                    <button [routerLink]="['/adddevice']">
+                        <i class="fal fa-plus"></i><span>{{'HOME.ADD_DEVICE' | translate}}</span>
+                    </button>
+                </div>
+            </ng-template>
         </div>
+        <footer class="space-view-toolbar" *ngIf="viewService.viewMode==='3d'">
+            <button type="button" (click)="toggleHomeDeviceList()" aria-controls="home-device-list"
+                [attr.aria-expanded]="!isHome3dExpanded"
+                [attr.title]="isHome3dExpanded ? '显示设备列表' : '收起设备列表'">
+                <i class="fal" [class.fa-list]="isHome3dExpanded" [class.fa-expand]="!isHome3dExpanded" aria-hidden="true"></i>
+                <span>{{ isHome3dExpanded ? '设备列表' : '收起列表' }}</span>
+            </button>
+        </footer>
+    </div>
+    <div class="speech" slot="fixed">
+        <speech-button title="打开语音助手"></speech-button>
     </div>
 </ion-content>

@@ -1,6 +1,7 @@
 <div class="devicebox" #sortbox (scroll)="isScrollTop($event)">
   <ng-container *ngFor="let deviceId of deviceDataList">
-    <deviceblock class="deviceblock" [device]="deviceDataDict[deviceId]" data-id="{{deviceId}}">
+    <deviceblock class="deviceblock swiper-no-swiping" [device]="deviceDataDict[deviceId]"
+      [attr.data-device-id]="deviceId">
     </deviceblock>
   </ng-container>
   <div class="device-space device-space0"></div>

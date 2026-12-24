@@ -11,10 +11,13 @@ import { ComponentsModule } from 'src/app/core/components/components.module';
 import { DirectivesModule } from 'src/app/core/directives/directives.module';
 import { TranslateModule } from '@ngx-translate/core';
 import { PasteConfigModule } from './paste-config/paste-config.module';
+import { DemoProvisioningGuard } from 'src/app/core/guard/demo-provisioning.guard';
 
 const routes: Routes = [
   {
     path: 'adddevice',
+    canActivate: [DemoProvisioningGuard],
+    canActivateChild: [DemoProvisioningGuard],
     children: [
       { path: '', component: AddDevicePage, },
       { path: 'qrscanner', loadChildren: () => import('./qrscanner/qrscanner.module').then(m => m.QrscannerPageModule) },

@@ -1,11 +1,17 @@
 .block {
   position: relative;
-  width: calc(50vw - 15px);
-  height: 29vw;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1.6 / 1;
   border-radius: 8px;
   box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
   background: #fff;
-  font-size: 13px;
+  font-size: calc(13px * var(--blinker-font-scale, 1));
+  font-size: clamp(
+    calc(13px * var(--blinker-font-scale, 1)),
+    calc(6.4cqw * var(--blinker-font-scale, 1)),
+    calc(18px * var(--blinker-font-scale, 1))
+  );
   color: #666666;
 
   .status-indicator {
@@ -13,24 +19,29 @@
     top: 8%;
     right: 8%;
     max-width: 72%;
-    min-height: 18px;
+    min-height: 1.4em;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     justify-content: flex-start;
-    gap: 1px;
-    font-size: 13px;
-    line-height: 16px;
+    gap: 0.08em;
+    font-size: inherit;
+    line-height: 1.22;
     text-align: left;
     z-index: 2;
 
+    .device-status-dot {
+      width: var(--card-dot-size, 9px);
+      height: var(--card-dot-size, 9px);
+    }
+
     .status-line {
       max-width: 100%;
-      min-height: 16px;
+      min-height: 1.22em;
       display: flex;
       align-items: center;
       justify-content: flex-start;
-      gap: 5px;
+      gap: 0.38em;
     }
 
     .status-label {
@@ -43,8 +54,8 @@
     }
 
     &.detailed .status-label {
-      font-size: 13px;
-      line-height: 16px;
+      font-size: inherit;
+      line-height: inherit;
     }
   }
 
@@ -57,8 +68,10 @@
     b-device-img {
       ::ng-deep {
         img {
-          max-width: 70px;
-          max-height: 70px;
+          width: var(--card-icon-size, 48px);
+          height: var(--card-icon-size, 48px);
+          max-width: 100%;
+          object-fit: contain;
         }
       }
     }
@@ -71,8 +84,8 @@
     left: 7%;
     display: flex;
     align-items: center;
-    gap: 6px;
-    width: calc(100% - 14%);
+    gap: 0.46em;
+    width: calc(100% - 14% - max(44px, var(--card-switch-size, 34px)));
 
     .device-name-text {
       min-width: 0;
@@ -87,15 +100,20 @@
     right: 0;
     bottom: 0;
     padding: 3% 6% 6% 3%;
+    min-width: 44px;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .switch {
     position: relative;
-    height: 9vw;
-    width: 9vw;
+    height: var(--card-switch-size, 34px);
+    width: var(--card-switch-size, 34px);
     border-radius: 50%;
     background-color: #f4f4f4;
-    font-size: 1rem;
+    font-size: var(--card-power-size, 16px);
     color: #389bee;
     display: flex;
     align-items: center;
@@ -183,5 +201,5 @@
 
 .dev {
   color: #cccccc;
-  font-size: 12px;
+  font-size: 0.92em;
 }

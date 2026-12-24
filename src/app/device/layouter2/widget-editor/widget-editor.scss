@@ -2,6 +2,46 @@
   height: 95%;
 }
 
+.batch-edit-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 15px;
+  padding: 0 2px;
+  color: #4f6573;
+  font-size: 12px;
+  line-height: 1.55;
+
+  i {
+    flex: 0 0 auto;
+    margin-top: 2px;
+    color: #147fc4;
+  }
+}
+
+.batch-locked {
+  opacity: 0.38;
+  filter: grayscale(1);
+  pointer-events: none;
+  user-select: none;
+}
+
+[setting-item].batch-locked {
+  [input-box] {
+    background: #f2f4f5;
+    border-color: #d6dce0;
+  }
+
+  input,
+  select {
+    color: #74818a;
+  }
+}
+
+.batch-property-group {
+  position: relative;
+}
+
 .scrollHeight {
   height: 20vh;
   position: relative;

@@ -1,5 +1,6 @@
-﻿import { Component } from '@angular/core';
+﻿import { Component, OnDestroy } from '@angular/core';
 import { DeviceConfigService } from 'src/app/core/services/device-config.service';
+import { Subscription } from 'rxjs';
 import { Router } from '@angular/router';
 import { AdddeviceService } from './adddevice.service';
 import { DataService } from 'src/app/core/services/data.service';
@@ -11,11 +12,12 @@ import { PasteConfigComponent } from './paste-config/paste-config.component';
   templateUrl: 'adddevice.html',
   styleUrls: ['adddevice.scss'],
 })
-export class AddDevicePage {
+export class AddDevicePage implements OnDestroy {
   searchQuery: string = '';
 
   _items;
   _originalItems;
+  private loadedSubscription?: Subscription;
   get items() {
     if (typeof this._items != 'undefined') return this._items;
     if (typeof this._originalItems != 'undefined') return this._originalItems;
@@ -47,13 +49,17 @@ export class AddDevicePage {
   }
 
   ngAfterViewInit(): void {
-    this.deviceConfigService.loaded.subscribe(loaded => {
+    this.loadedSubscription = this.deviceConfigService.loaded.subscribe(loaded => {
       if (loaded) {
         this._originalItems = this.transformDeviceList(this.deviceConfigService.addDeviceList);
         this._items = this._originalItems;
         console.log(this.items);
       }
     })
+  }
+
+  ngOnDestroy(): void {
+    this.loadedSubscription?.unsubscribe();
   }
 
   transformDeviceList(list) {

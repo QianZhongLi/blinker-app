@@ -3,7 +3,13 @@
     <ion-buttons slot="start">
       <ion-back-button text=""></ion-back-button>
     </ion-buttons>
-    <ion-title (click)="enterDebug()">
+    <ion-title (click)="enterDebug()"
+      (pointerdown)="onTitlePointerDown($event)"
+      (pointermove)="onTitlePointerMove($event)"
+      (pointerup)="onTitlePointerEnd()"
+      (pointercancel)="onTitlePointerEnd()"
+      (pointerleave)="onTitlePointerEnd()"
+      (contextmenu)="$event.preventDefault()">
       <div class="device-title">
         <div class="device-title-row">
           <span

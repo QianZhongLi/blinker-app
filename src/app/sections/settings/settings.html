@@ -8,7 +8,7 @@
 </ion-header>
 
 <ion-content class="settings-page">
-  <div class="app-info">
+  <div class="app-info liquid-glass-surface">
     <div class="app-icon"><i class="fal fa-cloud"></i></div>
     <div class="app-copy">
       <strong>BlinkerAPP</strong>
@@ -20,7 +20,73 @@
     </button>
   </div>
 
-  <section class="settings-band">
+  <section class="settings-band appearance-settings liquid-glass-surface" aria-label="显示与外观">
+    <div class="setting-row stacked">
+      <div class="setting-title">字体大小</div>
+      <div class="segmented four font-size-options" role="radiogroup" aria-label="字体大小">
+        <button type="button" *ngFor="let option of appearanceService.fontSizes"
+          [class.active]="appearanceService.fontSize===option.id"
+          [attr.aria-checked]="appearanceService.fontSize===option.id"
+          (click)="setFontSize(option.id)">
+          {{option.label}}
+        </button>
+      </div>
+      <div class="setting-subtitle">调整标题、设置项、表单与弹窗文字；组件预览保持原设计比例。</div>
+    </div>
+    <div class="setting-row stacked">
+      <div class="setting-title">界面风格</div>
+      <div class="theme-options" role="radiogroup" aria-label="界面风格">
+        <button type="button" class="liquid-glass-control" *ngFor="let theme of appearanceService.themes"
+          [class.active]="appearanceService.theme===theme.id"
+          [attr.aria-checked]="appearanceService.theme===theme.id"
+          (click)="setAppearanceTheme(theme.id)">
+          <span class="theme-preview" [attr.data-preview-theme]="theme.id" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </span>
+          <span class="theme-copy">
+            <strong><i class="fal" [ngClass]="theme.icon"></i>{{theme.label}}</strong>
+            <small>{{theme.description}}</small>
+          </span>
+          <i class="fas fa-check-circle selected-mark" aria-hidden="true"></i>
+        </button>
+      </div>
+      <div class="setting-subtitle">玻璃主题仅改变外观并自动降级，不改设备通信与页面数据。</div>
+    </div>
+  </section>
+
+  <section class="settings-band voice-assistant-settings liquid-glass-surface" aria-label="语音助手">
+    <div class="setting-row stacked">
+      <div class="setting-title">语音助手</div>
+      <div class="segmented two" role="radiogroup" aria-label="语音助手">
+        <button type="button" *ngFor="let assistant of voiceAssistant.assistants"
+          [class.active]="voiceAssistant.assistant===assistant.id"
+          [attr.aria-checked]="voiceAssistant.assistant===assistant.id"
+          (click)="setVoiceAssistant(assistant.id)">
+          {{assistant.label}}
+        </button>
+      </div>
+      <div class="setting-subtitle">
+        {{ voiceAssistant.assistant==='xiaozhi'
+          ? '使用小智语音会话与 MCP 控制当前账户的点灯设备'
+          : '使用 APP 内置语音识别执行界面动作' }}
+      </div>
+
+      <div class="voice-bridge-panel" *ngIf="voiceAssistant.assistant==='xiaozhi' && !voiceAssistant.nativeXiaozhi">
+        <label for="xiaozhi-bridge-url">桥接地址</label>
+        <input id="xiaozhi-bridge-url" type="url" [(ngModel)]="xiaozhiBridgeUrl"
+          autocomplete="url" spellcheck="false" [placeholder]="voiceAssistant.pageBridgeUrl"
+          (change)="saveXiaozhiBridgeUrl()">
+        <button type="button" class="source-command" [disabled]="xiaozhiBridgeChecking"
+          (click)="testXiaozhiBridge()">
+          <i class="fal" [class.fa-spinner-third]="xiaozhiBridgeChecking"
+            [class.fa-link]="!xiaozhiBridgeChecking"></i>
+          <span>{{xiaozhiBridgeChecking ? '检测中' : '检测'}}</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section class="settings-band liquid-glass-surface">
     <div class="setting-row stacked">
       <div class="setting-title">设备状态显示</div>
       <div class="segmented four">
@@ -43,6 +109,12 @@
         <button [class.active]="viewService.viewMode=='3d'" (click)="setViewMode('3d')">3D</button>
         <button [class.active]="viewService.viewMode=='gis'" (click)="setViewMode('gis')">地图</button>
       </div>
+      <button type="button" class="setting-row command model-editor-entry" [routerLink]="['/floorplan-3d']"
+        [queryParams]="{ edit: '1', return: '/settings' }">
+        <i class="fal fa-pencil-ruler" aria-hidden="true"></i>
+        <span>3D 模型编辑</span>
+        <i class="fal fa-angle-right arrow" aria-hidden="true"></i>
+      </button>
       <section class="spatial-source-panel" *ngIf="viewService.viewMode!=='home'"
         [class.expanded]="spatialConfigExpanded">
         <button type="button" class="spatial-source-header" [attr.aria-expanded]="spatialConfigExpanded"
@@ -64,7 +136,7 @@
           <div class="source-row" *ngSwitchCase="'3d'">
             <label for="home-3d-source">GLB 模型</label>
             <input id="home-3d-source" type="text" readonly
-              [value]="home3dModelName || '尚未导入模型'">
+              [value]="home3dModelReadError ? '读取失败，原配置已保留' : (home3dModelName || '尚未导入模型')">
             <button type="button" class="source-command" [disabled]="home3dModelImporting"
               (click)="openHome3dModelPicker()">
               <i class="fal fa-folder-open"></i><span>{{ home3dModelImporting ? '导入中' : '选择' }}</span>
@@ -103,6 +175,9 @@
             </div>
           </div>
         </div>
+        <div class="spatial-storage-location" *ngIf="viewService.viewMode==='3d'">
+          <span>{{ spatialStorageOrigin }}</span><span>{{ spatialStorageRoom }}</span>
+        </div>
       </section>
       <label class="banner-height-setting" *ngIf="viewService.viewMode!=='home'">
         <span>首页空间卡片高度 {{ viewService.spaceBannerHeight }} px</span>
@@ -112,7 +187,7 @@
     </div>
   </section>
 
-  <section class="settings-band planned-settings" aria-label="设备与界面迁移">
+  <section class="settings-band planned-settings liquid-glass-surface" aria-label="设备与界面迁移">
     <button type="button" class="setting-row command" disabled>
       <i class="fal fa-file-import"></i>
       <span>一键导入旧版 APP 设备</span>
@@ -128,14 +203,9 @@
       <span>不常用设备界面存档</span>
       <small>待开放</small>
     </button>
-    <button type="button" class="setting-row command" disabled>
-      <i class="fal fa-palette"></i>
-      <span>界面风格</span>
-      <small>待确定</small>
-    </button>
   </section>
 
-  <section class="settings-band">
+  <section class="settings-band liquid-glass-surface">
     <div class="setting-row notification-row">
       <i class="fal fa-bell"></i>
       <div class="setting-copy">

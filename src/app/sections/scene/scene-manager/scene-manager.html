@@ -4,12 +4,10 @@
       <ion-back-button text=""></ion-back-button>
     </ion-buttons>
     <ion-title>{{'MENU.SCENE_MANAGER' | translate}}</ion-title>
-    <ion-buttons *ngIf="loaded" slot="end" (click)="switchMode()">
-      <ion-button *ngIf="editMode">
-        完成
-      </ion-button>
-      <ion-button *ngIf="!editMode">
-        编辑
+    <ion-buttons *ngIf="loaded" slot="end">
+      <ion-button [title]="editMode ? '完成编辑' : '编辑'" [attr.aria-label]="editMode ? '完成编辑' : '编辑'"
+        (click)="switchMode()">
+        <i class="iconfont" [ngClass]="editMode ? 'icon-lock' : 'icon-edit'"></i>
       </ion-button>
     </ion-buttons>
   </ion-toolbar>

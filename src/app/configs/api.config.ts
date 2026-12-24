@@ -1,12 +1,36 @@
 import { environment } from 'src/environments/environment';
 
-// MQTT over WebSocket (browser mqtt client only supports ws/wss)
-export const BROKER_HOST = environment.mqttHost || 'ws://localhost:1884';
+function resolveLoopbackEndpoint(configuredEndpoint: string): string {
+    const endpoint = String(configuredEndpoint || '').trim();
+    if (!endpoint || typeof window === 'undefined') return endpoint;
 
-const SERVER_URL_BASE = environment.apiBase || 'http://localhost:3001';
-const SERVER_URL = SERVER_URL_BASE;
-const SERVER_URL2 = SERVER_URL_BASE;
-const AUTH_SERVER_URL = environment.authApiBase || SERVER_URL_BASE;
+    const pageHost = String(window.location.hostname || '').trim();
+    const normalizedPageHost = pageHost.toLowerCase();
+    if (!pageHost || ['localhost', '127.0.0.1', '::1'].indexOf(normalizedPageHost) >= 0) {
+        return endpoint;
+    }
+
+    try {
+        const url = new URL(endpoint);
+        const configuredHost = url.hostname.toLowerCase();
+        if (['localhost', '127.0.0.1', '::1'].indexOf(configuredHost) < 0) {
+            return endpoint;
+        }
+        url.hostname = pageHost;
+        const resolved = url.toString();
+        return endpoint.endsWith('/') ? resolved : resolved.replace(/\/$/, '');
+    } catch (_error) {
+        return endpoint;
+    }
+}
+
+// MQTT over WebSocket (browser mqtt client only supports ws/wss)
+export const BROKER_HOST = resolveLoopbackEndpoint(environment.mqttHost || 'ws://localhost:1884');
+
+export const API_BASE = resolveLoopbackEndpoint(environment.apiBase || 'http://localhost:3001');
+const SERVER_URL = API_BASE;
+const SERVER_URL2 = API_BASE;
+const AUTH_SERVER_URL = resolveLoopbackEndpoint(environment.authApiBase || API_BASE);
 const AUTH_API_V1 = AUTH_SERVER_URL + '/api/v1';
 
 export const API = {
@@ -32,7 +56,7 @@ export const API = {
         DEVICE: SERVER_URL + '/user/devices',
         INFO: SERVER_URL + '/user/profile/get',
         SAVE_CONFIG: SERVER_URL + '/user/config/save',
-        AVATAR: SERVER_URL_BASE + '/avatar',
+        AVATAR: API_BASE + '/avatar',
         UPLOAD_AVATAR: SERVER_URL + '/user/avatar/upload',
         CHANGE_PASSWORD: SERVER_URL + '/user/password/change',
         CHANGE_PROFILE: SERVER_URL + '/user/profile/modify',

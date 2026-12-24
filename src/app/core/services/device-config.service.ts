@@ -9,6 +9,7 @@ import { API } from 'src/app/configs/api.config';
 import { BehaviorSubject } from 'rxjs';
 import { BlinkerDeviceConfig } from '../model/device-config.model';
 import { BlinkerDevice } from '../model/device.model';
+import { BLINKER_DEMO_ENABLED } from './demo-mode';
 
 declare var window;
 
@@ -107,6 +108,11 @@ export class DeviceConfigService {
   ) { }
 
   async init() {
+    if (BLINKER_DEMO_ENABLED) {
+      this._localDeviceConfig = deviceTypes;
+      this.loaded.next(true);
+      return;
+    }
     this.dataService.initCompleted.subscribe(async (state) => {
       if (state) {
         this._addDevDeviceList = await this.storage.get('addDevDeviceList')

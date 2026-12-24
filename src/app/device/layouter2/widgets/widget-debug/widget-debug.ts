@@ -36,6 +36,14 @@ export class WidgetDebugComponent implements Layouter2Widget {
     return this.debugService.showTimestamp;
   }
 
+  get showLatency() {
+    return this.debugService.showLatency;
+  }
+
+  get switch() {
+    return this.device?.data?.switch == 'on';
+  }
+
   @ViewChild("scrollContainer", { read: ElementRef, static: true }) scrollContainer: ElementRef;
 
   constructor(
@@ -47,6 +55,7 @@ export class WidgetDebugComponent implements Layouter2Widget {
   ) { }
 
   ngAfterViewInit() {
+    this.debugService.setAutoScroll(true);
     this.installScrollHandlers();
     this.debugServiceSubject = this.debugService.state.subscribe((event: any) => {
       if (event?.deviceName && event.deviceName !== this.device?.deviceName) return;
@@ -90,6 +99,11 @@ export class WidgetDebugComponent implements Layouter2Widget {
   toggleTimestamp(event?: Event) {
     event?.stopPropagation();
     this.debugService.setShowTimestamp(!this.showTimestamp);
+  }
+
+  toggleLatency(event?: Event) {
+    event?.stopPropagation();
+    this.debugService.setShowLatency(!this.showLatency);
   }
 
   onScroll() {
@@ -153,9 +167,16 @@ export class WidgetDebugComponent implements Layouter2Widget {
     await modal.present();
   }
 
+  tapSwitch(event?: Event) {
+    event?.stopPropagation();
+    if (this.device?.config?.mode != 'mqtt') return;
+    const next = this.device?.data?.switch == 'on' ? 'off' : 'on';
+    this.deviceService.pubMessage(this.device, JSON.stringify({ switch: next }));
+  }
+
   async copy(event?: Event) {
     event?.stopPropagation();
-    const text = this.debugService.getPlainText(this.device, this.showTimestamp);
+    const text = this.debugService.getPlainText(this.device, this.showTimestamp, this.showLatency);
     if (!text) return;
 
     try {

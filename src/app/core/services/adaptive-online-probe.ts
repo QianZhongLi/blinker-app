@@ -68,6 +68,18 @@ export function isPendingProbeGraceActive(status: any, now: number = Date.now())
     && now < status.pendingGreenUntil;
 }
 
+export function isSameProbePending(
+  pending: { scope?: string; requestAt?: number } | null | undefined,
+  scope: string,
+  now: number,
+  replyTimeoutMs: number
+): boolean {
+  if (!pending || pending.scope !== scope) return false;
+  const requestAt = Number(pending.requestAt) || 0;
+  const timeoutMs = Math.max(0, Number(replyTimeoutMs) || 0);
+  return requestAt > 0 && timeoutMs > 0 && now - requestAt < timeoutMs;
+}
+
 export function canRetryDeviceProbe(attempt: number): boolean {
   return Math.max(0, Math.floor(Number(attempt) || 0)) < MAX_PROBE_RETRIES;
 }

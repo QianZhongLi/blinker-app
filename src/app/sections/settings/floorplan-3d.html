@@ -10,11 +10,10 @@
       <button type="button" class="header-icon" title="复制户型 JSON" (click)="copyPlanJson()">
         <i class="fal fa-copy"></i>
       </button>
-      <button type="button" class="header-icon" [title]="editUnlocked ? '锁定展示' : '解锁编辑'" (click)="toggleEditLock()">
-        <i class="fal" [class.fa-lock-open]="editUnlocked" [class.fa-lock]="!editUnlocked"></i>
-      </button>
-      <button type="button" class="header-icon" title="保存到本机" *ngIf="editUnlocked" (click)="savePlan()">
-        <i class="fal fa-save"></i>
+      <button type="button" class="header-icon" [disabled]="savingPlan"
+        [title]="savingPlan ? '正在保存' : (editUnlocked ? '保存并锁定' : '解锁编辑')" (click)="toggleEditLock()">
+        <i class="fal" [class.fa-spinner]="savingPlan" [class.fa-spin]="savingPlan"
+          [class.fa-lock-open]="!savingPlan && editUnlocked" [class.fa-lock]="!savingPlan && !editUnlocked"></i>
       </button>
     </ion-buttons>
   </ion-toolbar>
@@ -220,6 +219,7 @@
     <section #previewWorkspace class="preview-workspace" *ngIf="activeMode==='preview'"
       [class.placement-open]="placementMode"
       [class.camera-open]="cameraPathOpen && editUnlocked"
+      [class.waypoint-card-picking]="waypointCardPickMode"
       [class.has-device-dock]="unplacedDeviceIds.length > 0 && !planeCaptureMode"
       [class.capture-mode]="planeCaptureMode"
       [class.tour-fullscreen]="tourFullscreenActive">
@@ -250,16 +250,12 @@
           (ionChange)="onGlbScaleChange()"></ion-range>
         <button type="button" class="restore-model" (click)="resetGlbScale()">恢复原大小</button>
       </div>
-      <div class="preview-sidebar" aria-label="3D 视图工具" *ngIf="!planeCaptureMode">
-        <button type="button" class="sidebar-item" [class.active]="editUnlocked" (click)="toggleEditLock()">
-          <i class="fal" [class.fa-lock-open]="editUnlocked" [class.fa-lock]="!editUnlocked"></i>
-          <span>{{ editUnlocked ? '锁定' : '编辑' }}</span>
-        </button>
-        <div class="h-line"></div>
+      <div class="preview-sidebar" aria-label="3D 视图工具" *ngIf="!planeCaptureMode"
+        (pointerdown)="commitSelectedCameraWaypointBeforeAction()">
         <button type="button" class="sidebar-item" (click)="resetCamera()">
           <i class="fal fa-crosshairs"></i><span>视角</span>
         </button>
-        <button type="button" class="sidebar-item" *ngIf="showCenterModelAction" (click)="centerModel()">
+        <button type="button" class="sidebar-item" *ngIf="glbModelName" (click)="centerModel()">
           <i class="fal fa-compress-arrows-alt"></i><span>归中</span>
         </button>
         <button type="button" class="sidebar-item" [class.active]="topViewMode"
@@ -357,10 +353,13 @@
           </div>
         </div>
       </section>
-      <section class="camera-path-panel" *ngIf="cameraPathOpen && editUnlocked && !planeCaptureMode">
+      <section class="camera-path-panel" aria-label="拍摄镜头" *ngIf="cameraPathOpen && editUnlocked && !planeCaptureMode">
         <div class="panel-heading">
           <strong>拍摄镜头</strong><small>逐点平滑航拍，每个点位必达</small>
+          <button type="button" class="camera-panel-close" title="收起拍摄面板" aria-label="收起拍摄面板"
+            (click)="toggleCameraPathPanel()"><i class="fal fa-chevron-down" aria-hidden="true"></i></button>
         </div>
+        <div class="camera-path-scroll" tabindex="0" aria-label="镜头控制与点位列表">
         <div class="camera-control-deck">
           <div class="camera-control-group">
             <span>移动</span>
@@ -403,7 +402,14 @@
             </button>
             <button type="button" class="waypoint-label" title="预览并编辑此视角"
               (click)="previewCameraWaypoint(i)">点位{{ i + 1 }}</button>
-            <label class="waypoint-duration" *ngIf="i < cameraPath.length - 1">
+            <button type="button" class="waypoint-segment-play" *ngIf="i < cameraPath.length - 1"
+              [title]="'播放点位 ' + (i + 1) + ' 到 ' + (i + 2)"
+              [attr.aria-label]="'播放点位 ' + (i + 1) + ' 到 ' + (i + 2)"
+              (click)="previewCameraSegment(i)">
+              <i class="fal fa-play"></i><span>{{ i + 1 }}→{{ i + 2 }}</span>
+            </button>
+            <label class="waypoint-duration" *ngIf="i < cameraPath.length - 1"
+              (click)="selectCameraWaypointFromDuration($event,i)">
               <span>到下一点</span>
               <input type="number" min="0.5" max="30" step="0.5"
                 [ngModel]="getCameraSegmentSeconds(i)"
@@ -411,15 +417,25 @@
               <em>秒</em>
             </label>
             <span class="waypoint-end" *ngIf="i === cameraPath.length - 1">终点</span>
-            <button type="button" title="用当前视角更新" [attr.aria-label]="'更新点位' + (i + 1)" (click)="updateCameraWaypoint(i)"><i class="fal fa-save"></i></button>
             <button type="button" title="在此后插入当前视角" [attr.aria-label]="'在点位' + (i + 1) + '后插入'" (click)="insertCameraWaypointAfter(i)"><i class="fal fa-plus"></i></button>
             <button type="button" title="删除" [attr.aria-label]="'删除点位' + (i + 1)" class="danger" (click)="removeCameraWaypoint(i)"><i class="fal fa-times"></i></button>
+            <div class="waypoint-card-lighting" *ngIf="selectedCameraWaypointIndex===i">
+              <button type="button" class="waypoint-light-pick" [class.active]="waypointCardPickMode"
+                (click)="toggleWaypointCardPickMode(i)">
+                <i class="fal" [class.fa-check]="waypointCardPickMode"
+                  [class.fa-lightbulb-on]="!waypointCardPickMode"></i>
+                <span>{{ waypointCardPickMode ? '完成选择' : '选择点亮卡片' }}</span>
+                <b *ngIf="getWaypointLitCardCount(i)">{{ getWaypointLitCardCount(i) }}</b>
+              </button>
+              <small>{{ waypointCardPickMode ? '请到模型中直接点击卡片，可连续选择' : '仅漫游展示，不向设备发送消息' }}</small>
+            </div>
           </div>
         </div>
         <ng-template #emptyCameraPath><p>尚未记录镜头位置</p></ng-template>
+        </div>
         <div class="path-commands">
           <button type="button" (click)="recordCameraWaypoint()"><i class="fal fa-plus"></i>追加当前</button>
-          <button type="button" [disabled]="cameraPath.length<2" (click)="previewCameraPath()"><i class="fal fa-play"></i>预览</button>
+          <button type="button" title="全屏预览" [disabled]="cameraPath.length<2" (click)="playCameraTourFullscreen()"><i class="fal fa-expand" aria-hidden="true"></i>全屏预览</button>
           <button type="button" [disabled]="!cameraPath.length" (click)="clearCameraPath()"><i class="fal fa-trash"></i>清空</button>
           <button type="button" [disabled]="!cameraPathDeleteUndo" (click)="undoCameraPathDelete()"><i class="fal fa-undo"></i>撤销删除</button>
         </div>

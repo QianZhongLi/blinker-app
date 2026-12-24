@@ -17,7 +17,9 @@ export class NoticeService {
   loading;
   loadTimer;
   loadingSeq = 0;
+  alertSeq = 0;
   routeCleanupBound = false;
+  private hideLoadingPromise?: Promise<void>;
 
   toastCodeList = [
     -1,
@@ -60,26 +62,52 @@ export class NoticeService {
     this.router.events.subscribe(event => {
       if (event instanceof NavigationStart) {
         this.hideLoading();
+        this.hideAlert();
       }
     });
   }
 
   lastTime = 0;
   lastCode = 0;
+  private readonly duplicateToastWindowMs = 4000;
 
 
   async showToast(code, delay = 5000) {
+    const now = Date.now();
+    const normalizedCode = String(code);
+    if (String(this.lastCode) === normalizedCode && now - this.lastTime < this.duplicateToastWindowMs) {
+      return;
+    }
+    this.lastCode = code;
+    this.lastTime = now;
     await this.hideLoading();
-    if (typeof this.mess[code.toString()] != 'undefined')
-      this.tipService.show(this.mess[code.toString()])
+    if (typeof this.mess[normalizedCode] != 'undefined')
+      this.tipService.show(this.mess[normalizedCode])
     else
-      this.tipService.show({ message: code.toString(), delay: delay })
+      this.tipService.show({ message: normalizedCode, delay: delay })
   }
 
   async showAlert(code) {
+    const seq = ++this.alertSeq;
     await this.hideLoading();
-    await this.hideAlert();
-    const alert = await this.alertCtrl.create(this.mess[code.toString()]);
+    await this.dismissAllAlerts();
+    if (seq !== this.alertSeq) return;
+
+    const source = this.mess[code.toString()] || {
+      header: '提示',
+      message: String(code),
+      buttons: ['确认']
+    };
+    const alert = await this.alertCtrl.create({
+      ...source,
+      backdropDismiss: true,
+      keyboardClose: true,
+      cssClass: this.mergeAlertCssClass(source.cssClass, 'blinker-notice-alert')
+    });
+    if (seq !== this.alertSeq) {
+      await this.dismissOverlay(alert);
+      return;
+    }
     this.alert = alert;
     await alert.present();
     alert.onDidDismiss().then(() => {
@@ -130,14 +158,22 @@ export class NoticeService {
     header: string,
     buttons: Array<{ text: string; role: string }>
   ): Promise<string> {
+    await this.hideAlert();
+    const seq = ++this.alertSeq;
     const alert = await this.alertCtrl.create({
       header,
       backdropDismiss: false,
       cssClass: 'blinker-confirm-alert',
       buttons
     });
+    if (seq !== this.alertSeq) {
+      await this.dismissOverlay(alert);
+      return 'cancel';
+    }
+    this.alert = alert;
     await alert.present();
     const result = await alert.onDidDismiss();
+    if (this.alert === alert) this.alert = undefined;
     return result?.role || 'cancel';
   }
 
@@ -161,33 +197,60 @@ export class NoticeService {
   }
 
   async hideLoading() {
+    this.loadingSeq++;
     this.clearLoadingTimer();
 
     const activeLoading = this.loading;
     this.loading = undefined;
 
-    if (typeof activeLoading != 'undefined') {
+    if (activeLoading) {
       await this.dismissOverlay(activeLoading);
     }
 
-    let top = await this.loadingCtrl.getTop();
-    while (typeof top != 'undefined') {
-      await this.dismissOverlay(top);
-      top = await this.loadingCtrl.getTop();
+    if (!this.hideLoadingPromise) {
+      this.hideLoadingPromise = this.dismissRemainingLoadings().finally(() => {
+        this.hideLoadingPromise = undefined;
+      });
     }
-    return;
+
+    return this.hideLoadingPromise;
   }
 
   async hideAlert() {
-    if (this.alert) {
-      try {
-        await this.alert.dismiss();
-      } catch (error) {
-        console.warn('hide alert failed', error);
-      } finally {
-        this.alert = undefined;
-      }
+    this.alertSeq++;
+    await this.dismissAllAlerts();
+  }
+
+  private async dismissAllAlerts() {
+    const activeAlert = this.alert;
+    this.alert = undefined;
+    if (activeAlert) await this.dismissOverlay(activeAlert);
+
+    let previousTop;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const top = await this.alertCtrl.getTop();
+      if (!top || top === previousTop) break;
+      previousTop = top;
+      const dismissed = await this.dismissOverlay(top);
+      if (!dismissed) break;
     }
+  }
+
+  private async dismissRemainingLoadings() {
+    let previousTop;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const top = await this.loadingCtrl.getTop();
+      if (!top || top === previousTop) break;
+      previousTop = top;
+      const dismissed = await this.dismissOverlay(top);
+      if (!dismissed) break;
+    }
+  }
+
+  private mergeAlertCssClass(cssClass, requiredClass: string) {
+    if (!cssClass) return requiredClass;
+    if (Array.isArray(cssClass)) return [...cssClass, requiredClass];
+    return [cssClass, requiredClass];
   }
 
   private mergeLoadingCssClass(cssClass) {
@@ -273,12 +336,14 @@ export class NoticeService {
     }, 16);
   }
 
-  private async dismissOverlay(overlay) {
-    if (!overlay) return;
+  private async dismissOverlay(overlay): Promise<boolean> {
+    if (!overlay) return false;
     try {
-      await overlay.dismiss();
+      const dismissed = await overlay.dismiss();
+      return dismissed !== false;
     } catch (error) {
       console.warn('dismiss overlay failed', error);
+      return false;
     }
   }
 

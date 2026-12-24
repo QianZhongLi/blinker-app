@@ -4,8 +4,10 @@ import {
   ChangeDetectorRef,
   ElementRef,
   ViewChild,
+  NgZone,
 } from '@angular/core';
 import { DeviceService } from 'src/app/core/services/device.service';
+import { BLINKER_DEMO_ENABLED, BLINKER_DEMO_SCREENSHOT } from 'src/app/core/services/demo-mode';
 import { NavigationEnd, Router } from '@angular/router';
 import { Platform } from '@ionic/angular';
 import { ViewService } from '../../core/services/view.service';
@@ -16,7 +18,9 @@ import {
   computeSpatialRobustBox,
   configureSpatialRenderer,
   configureSpatialScene,
-  convertSpatialGlbMaterials
+  convertSpatialGlbMaterials,
+  createSpatialSampleCorners,
+  spatialViewportFov
 } from 'src/app/core/functions/spatial-3d-rendering';
 
 declare var L;
@@ -28,6 +32,8 @@ declare var L;
 })
 
 export class ViewHomePage {
+  readonly demoMode = BLINKER_DEMO_ENABLED;
+  readonly screenshotMode = BLINKER_DEMO_SCREENSHOT;
 
   private homeMapView: ElementRef;
   @ViewChild('homeMap', { read: ElementRef })
@@ -50,6 +56,8 @@ export class ViewHomePage {
   home3dPreview = '';
   home3dPreviewLoading = false;
   home3dInteractiveReady = false;
+  home3dExpanded = false;
+  home3dError = '';
   private home3dPreviewRequest = 0;
   private home3dInteractiveRequest = 0;
   private home3dRenderer: any = null;
@@ -124,7 +132,8 @@ export class ViewHomePage {
     private dataService: DataService,
     private geolocationService: GeolocationService,
     private spatialHomeService: SpatialHomeService,
-    private cd: ChangeDetectorRef
+    private cd: ChangeDetectorRef,
+    private ngZone: NgZone
   ) { }
 
   get is2dView() {
@@ -133,6 +142,10 @@ export class ViewHomePage {
 
   get showSpaceBanner() {
     return this.viewService.viewMode !== 'home';
+  }
+
+  get isHome3dExpanded() {
+    return this.viewService.viewMode === '3d' && this.home3dExpanded;
   }
 
   get spaceBannerTitle() {
@@ -277,11 +290,20 @@ export class ViewHomePage {
     } else if (this.viewService.viewMode === '2d') {
       this.router.navigate(['/home-2d']);
     } else if (this.viewService.viewMode === '3d') {
-      this.router.navigate(['/floorplan-3d']);
+      this.home3dExpanded = true;
     }
   }
 
+  toggleHomeDeviceList() {
+    this.home3dExpanded = !this.isHome3dExpanded;
+  }
+
   onSpaceBannerKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape' && this.isHome3dExpanded) {
+      event.preventDefault();
+      this.home3dExpanded = false;
+      return;
+    }
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
     this.openSpaceView();
@@ -517,6 +539,7 @@ export class ViewHomePage {
     let pendingScene: any = null;
     let pendingControls: any = null;
     this.home3dPreviewLoading = true;
+    this.home3dError = '';
     this.cd.detectChanges();
     try {
       const storage = this.spatialHomeService.getStorageIds();
@@ -529,14 +552,19 @@ export class ViewHomePage {
         import('three/examples/jsm/controls/OrbitControls')
       ]);
       if (request !== this.home3dInteractiveRequest || !host.isConnected) return;
-      const plan = storedPlan?.plan;
+      const plan = storedPlan?.plan || (!storedGlb?.buffer ? {
+        corners: createSpatialSampleCorners().map(point => [point.x, point.y]),
+        height: 2.8, wallThickness: 0.12, scaleMetersPerPixel: 0.008, closed: true
+      } : null);
       const hasPlan = !!plan && (
         (Array.isArray(plan.paths) && plan.paths.some(path => Array.isArray(path) && path.length >= 2))
         || (Array.isArray(plan.corners) && plan.corners.length >= 2)
         || (Array.isArray(plan.floor) && plan.floor.length >= 3)
       );
       const usePlan = hasPlan && (plan.showTracedModel === true || !storedGlb?.buffer);
-      if (!usePlan && (!storedGlb?.buffer || storedGlb.buffer.byteLength < 20)) return;
+      if (!usePlan && (!storedGlb?.buffer || storedGlb.buffer.byteLength < 20)) {
+        throw new Error('No renderable spatial model');
+      }
 
       const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
       pendingRenderer = renderer;
@@ -576,13 +604,14 @@ export class ViewHomePage {
           root.scale.multiplyScalar(Math.max(0.25, Math.min(3, Number(storedGlb.scale) || 1)));
         }
       }
-      if (!root || request !== this.home3dInteractiveRequest) return;
+      if (request !== this.home3dInteractiveRequest) return;
+      if (!root) throw new Error('Empty spatial model');
       scene.add(root);
       root.updateMatrixWorld(true);
       let bounds = usePlan
         ? new THREE.Box3().setFromObject(root)
         : computeSpatialRobustBox(THREE, root);
-      if (bounds.isEmpty()) return;
+      if (bounds.isEmpty()) throw new Error('Empty spatial bounds');
       const center = bounds.getCenter(new THREE.Vector3());
       root.position.x -= center.x;
       root.position.y -= bounds.min.y;
@@ -602,13 +631,20 @@ export class ViewHomePage {
       ground.position.y = -0.03;
       ground.receiveShadow = true;
       scene.add(ground);
+      if (usePlan) {
+        const gridSize = Math.max(10, Math.ceil(radius + 6));
+        const grid = new THREE.GridHelper(gridSize, Math.min(40, gridSize * 2), 0xaebbc4, 0xcbd4da);
+        grid.position.y = -0.01;
+        scene.add(grid);
+      }
 
       const cameraView = storedLayout?.cameraView;
       const validCameraView = cameraView && ['px', 'py', 'pz', 'tx', 'ty', 'tz', 'fov']
         .every(key => Number.isFinite(Number(cameraView[key])));
       const savedTopView = storedLayout?.viewMode === 'top';
+      const baseFov = validCameraView ? Math.max(20, Math.min(90, Number(cameraView.fov))) : 34;
       const camera = new THREE.PerspectiveCamera(
-        validCameraView ? Math.max(20, Math.min(90, Number(cameraView.fov))) : 34,
+        baseFov,
         1,
         0.01,
         Math.max(500, radius * 30)
@@ -625,7 +661,10 @@ export class ViewHomePage {
           Number(cameraView.pz) - Number(cameraView.tz)
         );
       } else {
-        camera.position.set(radius * 0.95, radius * 1.15, radius * 1.2);
+        const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+        const fitRadius = sphere.radius + sphere.center.distanceTo(target);
+        const distance = fitRadius / Math.sin(baseFov * Math.PI / 360) * 1.08;
+        camera.position.set(0.95, 1.15, 1.2).normalize().multiplyScalar(distance).add(target);
       }
       camera.lookAt(target);
       const controls = new controlsModule.OrbitControls(camera, renderer.domElement);
@@ -654,6 +693,7 @@ export class ViewHomePage {
         const height = Math.max(1, host.clientHeight);
         renderer.setSize(width, height, false);
         camera.aspect = width / height;
+        camera.fov = spatialViewportFov(baseFov, width, height);
         camera.updateProjectionMatrix();
       };
       resize();
@@ -667,10 +707,13 @@ export class ViewHomePage {
         controls.update();
         renderer.render(scene, camera);
       };
-      animate();
+      this.ngZone.runOutsideAngular(animate);
       this.home3dInteractiveReady = true;
     } catch (_error) {
-      this.home3dInteractiveReady = false;
+      if (request === this.home3dInteractiveRequest) {
+        this.home3dInteractiveReady = false;
+        this.home3dError = '无法加载立体模型，请在设置中检查模型或重新加载';
+      }
     } finally {
       pendingControls?.dispose?.();
       if (pendingScene) {
@@ -712,6 +755,7 @@ export class ViewHomePage {
       z: ((Number(point[1]) || 0) - originY) * scale
     });
     const wallMaterial = new THREE.MeshStandardMaterial({ color: 0xf3f5f6, roughness: 0.88 });
+    const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x667985, transparent: true, opacity: 0.82 });
     paths.forEach((path, pathIndex) => {
       const points = path.map(convert);
       const pairs: any[] = [];
@@ -727,6 +771,9 @@ export class ViewHomePage {
         const wall = new THREE.Mesh(new THREE.BoxGeometry(length, height, thickness), wallMaterial);
         wall.position.set((pair[0].x + pair[1].x) / 2, height / 2, (pair[0].z + pair[1].z) / 2);
         wall.rotation.y = -Math.atan2(dz, dx);
+        wall.castShadow = true;
+        wall.receiveShadow = true;
+        wall.add(new THREE.LineSegments(new THREE.EdgesGeometry(wall.geometry, 24), edgeMaterial));
         group.add(wall);
       });
     });

@@ -7,6 +7,7 @@ import {
   Output,
   EventEmitter
 } from '@angular/core';
+import { Ios261GlassTuningService } from '../../services/ios261-glass-tuning.service';
 
 @Component({
   selector: 'b-range',
@@ -36,7 +37,14 @@ export class BRangeComponent {
   }
   moveX;
 
-  isMoving = false
+  isMoving = false;
+  isSettling = false;
+  dragDirection = 0;
+  lensScale = 1;
+  private lastMovePosition: number = null;
+  private lastMoveTime = 0;
+  private speedDecayTimer;
+  private settleTimer;
 
   oldInputValue;
   _value;
@@ -91,6 +99,7 @@ export class BRangeComponent {
 
   constructor(
     private renderer: Renderer2,
+    private glassTuningService: Ios261GlassTuningService,
   ) { }
 
   timer;
@@ -103,7 +112,9 @@ export class BRangeComponent {
   }
 
   ngOnDestroy() {
-    clearInterval(this.timer)
+    clearInterval(this.timer);
+    clearTimeout(this.speedDecayTimer);
+    clearTimeout(this.settleTimer);
   }
 
   processValue() {
@@ -127,8 +138,10 @@ export class BRangeComponent {
   }
 
   moveSlider(move) {
+    this.moveX = move;
     let barActiveScale = (move / this.length * 100);
-    let knobScale = (move / (this.length + 20) * 100);
+    const knobWidth = this.knob.nativeElement.offsetWidth || 20;
+    let knobScale = (move / (this.length + knobWidth) * 100);
     if (this.direction == 'x') {
       this.renderer.setStyle(this.knob.nativeElement, 'left', `${knobScale.toString()}%`);
       if (this.activebar)
@@ -148,9 +161,12 @@ export class BRangeComponent {
     let move;
     if (this.direction == 'x') {
       let p = e.target.getBoundingClientRect().left;
-      move = e.center.x - p - 10;
+      move = e.center.x - p - this.getKnobHalfWidth();
     }
     move = this.checkLimit(move);
+    const previousMove = typeof this.moveX === 'number' ? this.moveX : move;
+    this.dragDirection = move === previousMove ? 0 : (move > previousMove ? 1 : -1);
+    this.beginSettle();
     this.moveSlider(move);
     this.pick('tap');
   }
@@ -161,13 +177,18 @@ export class BRangeComponent {
       this.renderer.removeStyle(this.activeBar.nativeElement, 'transition');
     if (this.activebar2)
       this.renderer.removeStyle(this.activeBar2.nativeElement, 'transition');
+    this.stopSettle();
     this.isMoving = true;
     let move;
     if (this.direction == 'x') {
       let p = e.target.getBoundingClientRect().left;
-      move = e.center.x - p - 10;
+      move = e.center.x - p - this.getKnobHalfWidth();
     }
-    move = this.checkLimit(move)
+    move = this.checkLimit(move);
+    this.lastMovePosition = move;
+    this.lastMoveTime = Date.now();
+    this.dragDirection = 0;
+    this.lensScale = 1;
     this.moveSlider(move);
   }
 
@@ -176,16 +197,61 @@ export class BRangeComponent {
     let move;
     if (this.direction == 'x') {
       let p = e.target.getBoundingClientRect().left;
-      move = e.center.x - p - 10;
+      move = e.center.x - p - this.getKnobHalfWidth();
     }
-    move = this.checkLimit(move)
+    move = this.checkLimit(move);
+    this.updateDragDirection(move);
     this.moveSlider(move);
     this.pick();
   }
 
   panendEvent(e) {
     this.isMoving = false;
+    this.lastMovePosition = null;
+    this.lastMoveTime = 0;
+    this.lensScale = 1;
+    clearTimeout(this.speedDecayTimer);
+    this.beginSettle();
     this.pick('end');
+  }
+
+  private updateDragDirection(move: number) {
+    const now = Date.now();
+    if (this.lastMovePosition !== null && move !== this.lastMovePosition) {
+      this.dragDirection = move > this.lastMovePosition ? 1 : -1;
+      const elapsed = Math.max(8, now - this.lastMoveTime);
+      const pixelsPerMs = Math.abs(move - this.lastMovePosition) / elapsed;
+      const normalizedSpeed = Math.min(1, pixelsPerMs / 0.85);
+      const targetScale = 1 + normalizedSpeed * 0.1;
+      this.lensScale += (targetScale - this.lensScale) * 0.55;
+    }
+    this.lastMovePosition = move;
+    this.lastMoveTime = now;
+
+    clearTimeout(this.speedDecayTimer);
+    this.speedDecayTimer = setTimeout(() => {
+      this.lensScale = 1;
+    }, 80);
+  }
+
+  private getKnobHalfWidth(): number {
+    return (this.knob.nativeElement.offsetWidth || 20) / 2;
+  }
+
+  private beginSettle() {
+    clearTimeout(this.settleTimer);
+    this.isSettling = true;
+    this.settleTimer = setTimeout(() => {
+      this.isSettling = false;
+      this.dragDirection = 0;
+    }, this.glassTuningService.getAnimationDuration('slider', 420));
+  }
+
+  private stopSettle() {
+    clearTimeout(this.settleTimer);
+    clearTimeout(this.speedDecayTimer);
+    this.isSettling = false;
+    this.lensScale = 1;
   }
 
   oldValue: number;

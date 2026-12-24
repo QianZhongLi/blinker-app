@@ -6,6 +6,7 @@ import { Router } from '@angular/router';
 import { ViewService } from '../../core/services/view.service';
 import { DataService } from 'src/app/core/services/data.service';
 import { NoticeService } from 'src/app/core/services/notice.service';
+import { Subscription } from 'rxjs';
 
 declare var L;
 declare var HeatmapOverlay;
@@ -47,6 +48,7 @@ export class ViewGisPage {
   amapSecurityKey = '';
   apiKeyVisible = false;
   securityKeyVisible = false;
+  private initSubscription?: Subscription;
 
   @ViewChild('mapView', { read: ElementRef, static: true }) mapView: ElementRef
 
@@ -95,7 +97,7 @@ export class ViewGisPage {
     setTimeout(() => {
       if (this.mymap) this.mymap.invalidateSize();
     }, 300);
-    this.dataService.initCompleted.subscribe(state => {
+    this.initSubscription = this.dataService.initCompleted.subscribe(state => {
       if (state) {
         this.renderDeviceLayers();
         setTimeout(() => {
@@ -111,6 +113,7 @@ export class ViewGisPage {
   }
 
   ngOnDestroy(): void {
+    this.initSubscription?.unsubscribe();
     if (typeof this.mymap != 'undefined')
       this.mymap.remove();
   }

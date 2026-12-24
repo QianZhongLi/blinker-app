@@ -9,6 +9,7 @@ import { Platform } from '@ionic/angular';
   providedIn: 'root'
 })
 export class NativeService {
+  private ahrsEventListener?: (event: DeviceOrientationEvent) => void;
 
   constructor(
     // private deviceService: DeviceService,
@@ -31,17 +32,22 @@ export class NativeService {
 
   //AHRS
   ahrsStop() {
-    window.removeEventListener("deviceorientation", this.updateAhrs)
+    if (!this.ahrsEventListener) return;
+    window.removeEventListener("deviceorientation", this.ahrsEventListener);
+    this.ahrsEventListener = undefined;
   }
   lastSendTime = 0;
   ahrsStart(device) {
+    this.ahrsStop();
     if (device.config.mode == "mqtt") return;
-    window.addEventListener("deviceorientation", this.updateAhrs.bind(this, device))
+    this.ahrsEventListener = (event: DeviceOrientationEvent) => this.updateAhrs(event);
+    window.addEventListener("deviceorientation", this.ahrsEventListener);
   }
 
-  updateAhrs = (e) => {
+  updateAhrs = (e: DeviceOrientationEvent) => {
     if (new Date().getTime() > this.lastSendTime) {
       this.lastSendTime = new Date().getTime() + 200;
+      if (e.alpha == null || e.beta == null || e.gamma == null) return;
       let ahrsData = `{"ahrs":[${e.alpha.toFixed(0)},${e.beta.toFixed(0)},${e.gamma.toFixed(0)}]}\n`;
       // this.deviceService.sendData(device, ahrsData);
     }

@@ -22,6 +22,72 @@ export interface SelectionRect {
   bottom: number;
 }
 
+export type LayouterKeyboardCommand =
+  | 'undo'
+  | 'redo'
+  | 'cut'
+  | 'copy'
+  | 'paste'
+  | 'select-all'
+  | 'save'
+  | null;
+
+export interface ClientBounds {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+const BATCH_IMMUTABLE_WIDGET_KEYS = new Set([
+  'key',
+  'type',
+  'x',
+  'y',
+  'layerIndex',
+  'dragEnabled',
+  'resizeEnabled'
+]);
+
+export function widgetValuesEqual(first: any, second: any): boolean {
+  if (first === second) return true;
+  if (Number.isNaN(first) && Number.isNaN(second)) return true;
+  if (first == null || second == null || typeof first !== typeof second) return false;
+
+  if (Array.isArray(first) || Array.isArray(second)) {
+    if (!Array.isArray(first) || !Array.isArray(second) || first.length !== second.length) return false;
+    return first.every((value, index) => widgetValuesEqual(value, second[index]));
+  }
+
+  if (typeof first === 'object') {
+    const firstKeys = Object.keys(first).sort();
+    const secondKeys = Object.keys(second).sort();
+    if (firstKeys.length !== secondKeys.length) return false;
+    return firstKeys.every((key, index) => (
+      key === secondKeys[index] && widgetValuesEqual(first[key], second[key])
+    ));
+  }
+
+  return false;
+}
+
+export function getCommonEditableWidgetKeys(widgets: GridsterItem[]): string[] {
+  if (widgets.length < 2) return [];
+  const type = widgets[0]?.type;
+  if (!type || widgets.some(widget => widget?.type !== type)) return [];
+
+  const candidateKeys = new Set<string>();
+  widgets.forEach(widget => Object.keys(widget || {}).forEach(key => candidateKeys.add(key)));
+  return Array.from(candidateKeys).filter(key => isCommonEditableWidgetKey(widgets, key));
+}
+
+export function isCommonEditableWidgetKey(widgets: GridsterItem[], key: string): boolean {
+  if (widgets.length < 2 || BATCH_IMMUTABLE_WIDGET_KEYS.has(key) || key.startsWith('__')) return false;
+  const type = widgets[0]?.type;
+  if (!type || widgets.some(widget => widget?.type !== type)) return false;
+  return widgets.every(widget => widgetValuesEqual(widgets[0]?.[key], widget?.[key]));
+}
+
 export function normalizeSelectionRect(start: GridDelta, end: GridDelta): SelectionRect {
   return {
     left: Math.min(start.x, end.x),
@@ -29,6 +95,51 @@ export function normalizeSelectionRect(start: GridDelta, end: GridDelta): Select
     right: Math.max(start.x, end.x),
     bottom: Math.max(start.y, end.y)
   };
+}
+
+export function clientPointToSelectionPoint(
+  point: GridDelta,
+  bounds: ClientBounds,
+  clamp = true
+): GridDelta {
+  const x = point.x - bounds.left;
+  const y = point.y - bounds.top;
+  if (!clamp) return { x, y };
+  return {
+    x: Math.max(0, Math.min(bounds.width, x)),
+    y: Math.max(0, Math.min(bounds.height, y))
+  };
+}
+
+export function clientRectToSelectionRect(
+  rect: SelectionRect,
+  bounds: ClientBounds
+): SelectionRect {
+  return {
+    left: rect.left - bounds.left,
+    top: rect.top - bounds.top,
+    right: rect.right - bounds.left,
+    bottom: rect.bottom - bounds.top
+  };
+}
+
+export function resolveLayouterKeyboardCommand(event: {
+  key: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+}): LayouterKeyboardCommand {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return null;
+  const key = String(event.key || '').toLowerCase();
+  if (key === 'z') return event.shiftKey ? 'redo' : 'undo';
+  if (key === 'y') return 'redo';
+  if (key === 'x') return 'cut';
+  if (key === 'c') return 'copy';
+  if (key === 'v') return 'paste';
+  if (key === 'a') return 'select-all';
+  if (key === 's') return 'save';
+  return null;
 }
 
 export function selectionRectsOverlap(first: SelectionRect, second: SelectionRect): boolean {

@@ -14,13 +14,13 @@
     -webkit-touch-callout: none;
 
     i {
-        font-size: 2.1rem;
+        font-size: calc(2.1rem * var(--widget-control-scale, 1));
     }
 
     .content {
         position: absolute;
         bottom: 0.25rem;
-        font-size: 0.7rem;
+        font-size: var(--device-type-sm, 0.7rem);
         width: 100%;
         text-align: center;
         overflow: hidden;
@@ -44,7 +44,7 @@
 }
 
 .bigger {
-    font-size: 5rem !important;
+    font-size: calc(5rem * var(--widget-control-scale, 1)) !important;
 }
 
 .action:active {
@@ -53,6 +53,8 @@
 }
 
 .toggle-box {
+    transform: scale(var(--widget-control-scale, 1));
+    transform-origin: center;
     position: relative;
     border: 1px solid #959595;
     display: flex;
@@ -62,7 +64,7 @@
     border-radius: 13.5px;
     width: 45px;
     height: 25px;
-    transition: all 0.3s;
+    transition: background-color 0.11s ease, border-color 0.11s ease;
 
     .toggle-inner {
         border-radius: 50%;
@@ -70,7 +72,11 @@
         height: 21px;
         width: 21px;
         position: absolute;
-        transition: all 0.3s;
+        transition: right 0.11s cubic-bezier(0.2, 0.8, 0.2, 1), transform 0.11s ease;
+    }
+
+    .toggle-glass-lens {
+        display: none;
     }
 
     .on {

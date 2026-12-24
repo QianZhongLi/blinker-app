@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { Storage } from '@ionic/storage';
 import { stringify as zipsonStringify } from 'zipson';
 import { BlinkerDevice } from '../model/device.model';
+import { BLINKER_DEMO_ENABLED } from './demo-mode';
 
 export interface LocalDeviceAction {
   cmd: Record<string, string>;
@@ -136,6 +137,7 @@ export class DeviceActionConfigService {
   }
 
   async cacheLocalLayouter(device: BlinkerDevice, layouter: any) {
+    if (BLINKER_DEMO_ENABLED) return;
     if (!device || !layouter) return;
     const key = this.getDeviceConfigCacheKey(device);
     const cached = await this.storage.get(key).catch(() => ({}));

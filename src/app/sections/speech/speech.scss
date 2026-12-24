@@ -1,20 +1,289 @@
 .speech-lay {
-    width: 100vw;
-    height: 100vh;
     position: fixed;
-    top: 0;
-    left: 0;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     z-index: 99;
-    // background: rgba(0, 0, 0, 0.9);
+    border-radius: var(--speech-frame-radius, 0px);
     background: rgb(0, 0, 0);
     display: flex;
     align-items: center;
     justify-content: center;
     flex-direction: column;
+    overflow: hidden;
+    box-sizing: border-box;
 }
 
 .speech-svg {
     width: 20%;
+}
+
+.speech-lay.xiaozhi-mode {
+    --xiaozhi-header-height: calc(76px + env(safe-area-inset-top));
+    display: block;
+}
+
+.xiaozhi-header {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 3;
+    min-height: var(--xiaozhi-header-height);
+    padding: calc(10px + env(safe-area-inset-top)) 18px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 11px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(0, 0, 0, 0.94);
+    box-sizing: border-box;
+}
+
+// Siri-style layered rim, inspired by brunnolou/glowing and
+// jacobamobin/AppleIntelligenceGlowEffect (see docs/siri-edge-glow.md).
+.speech-edge-glow {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    pointer-events: none;
+    border-radius: inherit;
+    isolation: isolate;
+    contain: paint;
+}
+
+.speech-edge-aura,
+.speech-edge-bloom,
+.speech-edge-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+}
+
+.speech-edge-ring {
+    padding: 3px;
+    overflow: hidden;
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask-composite: exclude;
+}
+
+.speech-edge-ring::before {
+    content: '';
+    position: absolute;
+    inset: -100%;
+    background: conic-gradient(from 25deg,
+        #48cfff 0deg, #537aff 55deg, #b16aff 115deg,
+        #ff74c6 165deg, #ff666f 215deg, #ffc18b 265deg,
+        #79e5ff 315deg, #48cfff 360deg);
+    animation: speech-edge-orbit 9s linear infinite;
+}
+
+.speech-edge-aura {
+    opacity: 0.65;
+    filter: blur(12px);
+}
+
+.speech-edge-aura .speech-edge-ring {
+    padding: 15px;
+}
+
+.speech-edge-bloom {
+    opacity: 0.9;
+    filter: blur(4px);
+}
+
+.speech-edge-bloom .speech-edge-ring {
+    padding: 7px;
+}
+
+.speech-edge-core {
+    opacity: 0.95;
+}
+
+.speech-edge-glow.is-paused .speech-edge-ring::before {
+    animation-play-state: paused;
+}
+
+.speech-edge-glow.is-off {
+    visibility: hidden;
+    opacity: 0;
+}
+
+.speech-edge-glow.is-off .speech-edge-ring::before {
+    animation-play-state: paused;
+}
+
+.speech-edge-glow.is-listening {
+    opacity: 0.48;
+}
+
+.speech-edge-glow.is-listening .speech-edge-ring::before {
+    animation-duration: 18s;
+}
+
+.speech-edge-glow.is-speaking {
+    opacity: 1;
+}
+
+.speech-edge-glow.is-speaking .speech-edge-ring::before {
+    animation-duration: 4s;
+}
+
+@keyframes speech-edge-orbit {
+    to { transform: rotate(360deg); }
+}
+
+.xiaozhi-header-emotion {
+    width: 46px;
+    height: 46px;
+    flex: 0 0 46px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 38px;
+    line-height: 1;
+    filter: drop-shadow(0 5px 14px rgba(0, 196, 231, 0.2));
+    animation: xiaozhi-emotion-in 280ms cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+
+.xiaozhi-header-copy {
+    min-width: 0;
+    max-width: calc(100% - 70px);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    color: #fff;
+}
+
+.xiaozhi-header-copy strong {
+    font-size: 16px;
+    line-height: 1.2;
+    font-weight: 600;
+}
+
+.xiaozhi-header-copy span {
+    max-width: 100%;
+    overflow: hidden;
+    color: rgba(255, 255, 255, 0.58);
+    font-size: 12px;
+    line-height: 1.25;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.xiaozhi-transcript {
+    position: absolute;
+    top: var(--xiaozhi-header-height);
+    right: 0;
+    bottom: calc(148px + env(safe-area-inset-bottom));
+    left: 0;
+    width: 100%;
+    padding: 18px clamp(12px, 4vw, 24px) 24px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scroll-behavior: smooth;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+    box-sizing: border-box;
+}
+
+.xiaozhi-message-row {
+    width: min(100%, 720px);
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 0 auto 12px;
+}
+
+.xiaozhi-message-user {
+    justify-content: flex-end;
+}
+
+.xiaozhi-message-system {
+    justify-content: center;
+    margin: 2px 0 12px;
+}
+
+.xiaozhi-avatar {
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.xiaozhi-avatar-assistant {
+    font-size: 25px;
+    line-height: 1;
+}
+
+.xiaozhi-avatar-user {
+    object-fit: cover;
+}
+
+.xiaozhi-bubble {
+    position: relative;
+    max-width: calc(100% - 84px);
+    padding: 9px 12px;
+    border-radius: 5px;
+    background: #f5f5f5;
+    color: #151515;
+    font-size: 15px;
+    line-height: 1.45;
+    text-align: left;
+    overflow-wrap: anywhere;
+    box-shadow: 0 1px 1px rgba(0, 0, 0, 0.14);
+}
+
+.xiaozhi-message-assistant .xiaozhi-bubble::before,
+.xiaozhi-message-user .xiaozhi-bubble::after {
+    content: '';
+    position: absolute;
+    top: 10px;
+    width: 0;
+    height: 0;
+    border-top: 5px solid transparent;
+    border-bottom: 5px solid transparent;
+}
+
+.xiaozhi-message-assistant .xiaozhi-bubble::before {
+    left: -6px;
+    border-right: 7px solid #f5f5f5;
+}
+
+.xiaozhi-message-user .xiaozhi-bubble {
+    background: #95ec69;
+}
+
+.xiaozhi-message-user .xiaozhi-bubble::after {
+    right: -6px;
+    border-left: 7px solid #95ec69;
+}
+
+.xiaozhi-message-system .xiaozhi-bubble {
+    max-width: 86%;
+    padding: 4px 9px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.14);
+    color: rgba(255, 255, 255, 0.72);
+    font-size: 12px;
+    text-align: center;
+    box-shadow: none;
+}
+
+@keyframes xiaozhi-emotion-in {
+    0% { opacity: 0.2; transform: scale(0.86); }
+    70% { opacity: 1; transform: scale(1.06); }
+    100% { opacity: 1; transform: scale(1); }
 }
 
 .speech-cmdlist {
@@ -43,6 +312,32 @@
     }
 }
 
+.xiaozhi-mode .speech-cmdlist {
+    position: absolute;
+    top: var(--xiaozhi-header-height);
+    right: 0;
+    bottom: calc(82px + env(safe-area-inset-bottom));
+    left: 0;
+    width: min(100%, 720px);
+    height: auto;
+    margin: 0 auto;
+    padding: 18px 16px;
+    box-sizing: border-box;
+}
+
+.command-tree {
+    text-align: left;
+    color: #eee;
+    overscroll-behavior: contain;
+    .command-group + .command-group { margin-top: 24px; }
+    h2 { font-size: 16px; line-height: 1.5; margin: 0 0 10px; overflow-wrap: anywhere; }
+    ul { list-style: none; padding: 0 0 0 14px; margin: 0 0 0 6px; border-left: 1px solid #666; }
+    li { position: relative; padding: 7px 0 7px 8px; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+    li::before { content: ''; position: absolute; left: -14px; top: 18px; width: 14px; border-top: 1px solid #666; }
+    p { font-size: 14px; }
+    .command-unavailable { color: #bdbdbd; margin: 0 0 0 20px; }
+}
+
 .speech-button {
     position: absolute;
     bottom: 60px;
@@ -53,6 +348,18 @@
     padding: 0;
     border: 1px solid #fff;
     color: #fff;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.speech-button:focus-visible {
+    outline: 2px solid #08c4e7;
+    outline-offset: 4px;
+}
+
+.speech-button:disabled {
+    opacity: 0.45;
+    cursor: default;
 }
 
 .speech-button-center {
@@ -68,11 +375,116 @@
     left: 29px;
 }
 
+.xiaozhi-mode .speech-button {
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    width: 52px;
+    height: 52px;
+    font-size: 29px;
+}
+
+.xiaozhi-mode .speech-help {
+    left: 20px;
+}
+
+.xiaozhi-mode .speech-close {
+    right: 20px;
+}
+
 .speech-text {
     position: absolute;
     top: 60px;
     left: 50%;
     transform: translate(-50%);
+    width: 86%;
+    max-width: 620px;
+    text-align: center;
     color: rgba(255, 255, 255, 0.8);
     font-size: 25px;
+}
+
+.xiaozhi-text-composer {
+    position: absolute;
+    left: 50%;
+    bottom: calc(82px + env(safe-area-inset-bottom));
+    width: calc(100% - 40px);
+    max-width: 720px;
+    min-height: 48px;
+    padding: 4px 4px 4px 16px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-radius: 24px;
+    background: rgba(255, 255, 255, 0.1);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.xiaozhi-text-composer:focus-within {
+    border-color: rgba(8, 196, 231, 0.82);
+    background: rgba(255, 255, 255, 0.14);
+}
+
+.xiaozhi-text-composer input {
+    min-width: 0;
+    flex: 1;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: #fff;
+    caret-color: #08c4e7;
+    font-size: 16px;
+    line-height: 40px;
+}
+
+.xiaozhi-text-composer input::placeholder {
+    color: rgba(255, 255, 255, 0.56);
+}
+
+.xiaozhi-text-send {
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: #08c4e7;
+    color: #001a20;
+    font-size: 20px;
+    cursor: pointer;
+    transition: transform 120ms ease, opacity 120ms ease;
+}
+
+.xiaozhi-text-send:active:not(:disabled) {
+    transform: scale(0.92);
+}
+
+.xiaozhi-text-send:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+}
+
+.xiaozhi-text-send:disabled {
+    opacity: 0.34;
+    cursor: default;
+}
+
+.speech-assistant-label {
+    position: absolute;
+    top: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: rgba(255, 255, 255, 0.55);
+    font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .speech-edge-ring::before { animation: none; }
+    .xiaozhi-header-emotion { animation: none; }
+    .xiaozhi-transcript { scroll-behavior: auto; }
 }

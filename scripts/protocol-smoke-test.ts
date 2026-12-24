@@ -5,6 +5,7 @@ import { stringify as zipsonStringify } from 'zipson';
 import { DeviceProtocolService } from '../src/app/core/services/device-protocol.service';
 import { CloudStorageService } from '../src/app/core/services/cloudStorage.service';
 import { DebugService } from '../src/app/debug/debug.service';
+import { arrayRemove } from '../src/app/core/functions/func';
 import {
   LeadingTrailingMergeWindow,
   MergeWindowScheduler
@@ -15,6 +16,7 @@ import {
   getEffectiveRecentDataWindowMs,
   isBusinessDevicePayload,
   isPendingProbeGraceActive,
+  isSameProbePending,
   shouldQueryBrokerAfterProbeTimeout
 } from '../src/app/core/services/adaptive-online-probe';
 import {
@@ -40,23 +42,47 @@ import {
   resolveRevisionedDeviceConfig
 } from '../src/app/core/services/revisioned-device-config';
 import { AuthKeyConflictNoticeGate } from '../src/app/core/services/auth-key-conflict-notice';
+import {
+  classifyCommandSequenceFeedback,
+  nextCommandSequence,
+  normalizeCommandSequence
+} from '../src/app/core/services/command-sequence';
 import { IeconfigComponent } from '../src/app/device/layouter2/ieconfig/ieconfig.component';
 import {
   clampGroupDelta,
+  clientPointToSelectionPoint,
+  clientRectToSelectionRect,
   createWidgetClipboard,
   findGroupPasteY,
+  getCommonEditableWidgetKeys,
+  isCommonEditableWidgetKey,
   moveGroupToAnchor,
   normalizeSelectionRect,
   parseWidgetClipboard,
+  resolveLayouterKeyboardCommand,
   selectionRectsOverlap,
   serializeWidgetClipboard,
+  widgetValuesEqual,
   widgetsOverlap
 } from '../src/app/device/layouter2/layouter2-selection';
+import {
+  canStartToggleDrag,
+  isExplicitToggleDragReversal,
+  resolveToggleLandingState,
+  resolveToggleReleaseAction
+} from '../src/app/device/layouter2/widgets/widget-button/toggle-interaction-policy';
 
 function installBrowserStubs() {
+  const localValues = new Map<string, string>();
   (global as any).window = {
     setTimeout: () => 0,
     clearTimeout: () => undefined
+  };
+  (global as any).localStorage = {
+    getItem: (key: string) => localValues.has(key) ? localValues.get(key) : null,
+    setItem: (key: string, value: any) => localValues.set(key, String(value)),
+    removeItem: (key: string) => localValues.delete(key),
+    clear: () => localValues.clear()
   };
 }
 
@@ -204,6 +230,39 @@ function assertLayouterSelectionClipboard() {
     false,
     'touching an edge without area must not select a widget'
   );
+  assert.deepStrictEqual(
+    clientPointToSelectionPoint(
+      { x: 155, y: 95 },
+      { left: 100, top: 50, width: 200, height: 100 }
+    ),
+    { x: 55, y: 45 },
+    'marquee pointers must use Layouter-local coordinates'
+  );
+  assert.deepStrictEqual(
+    clientPointToSelectionPoint(
+      { x: 400, y: 20 },
+      { left: 100, top: 50, width: 200, height: 100 }
+    ),
+    { x: 200, y: 0 },
+    'marquee pointers must stay attached when the cursor leaves the host'
+  );
+  assert.deepStrictEqual(
+    clientRectToSelectionRect(
+      { left: 130, top: 80, right: 190, bottom: 140 },
+      { left: 100, top: 50, width: 200, height: 100 }
+    ),
+    { left: 30, top: 30, right: 90, bottom: 90 },
+    'scaled widget client rectangles must be compared in the same local space as the marquee'
+  );
+  assert.strictEqual(resolveLayouterKeyboardCommand({ key: 'z', ctrlKey: true }), 'undo');
+  assert.strictEqual(resolveLayouterKeyboardCommand({ key: 'Z', ctrlKey: true, shiftKey: true }), 'redo');
+  assert.strictEqual(resolveLayouterKeyboardCommand({ key: 'y', ctrlKey: true }), 'redo');
+  assert.strictEqual(resolveLayouterKeyboardCommand({ key: 'x', ctrlKey: true }), 'cut');
+  assert.strictEqual(resolveLayouterKeyboardCommand({ key: 'c', ctrlKey: true }), 'copy');
+  assert.strictEqual(resolveLayouterKeyboardCommand({ key: 'v', ctrlKey: true }), 'paste');
+  assert.strictEqual(resolveLayouterKeyboardCommand({ key: 'a', ctrlKey: true }), 'select-all');
+  assert.strictEqual(resolveLayouterKeyboardCommand({ key: 's', ctrlKey: true }), 'save');
+  assert.strictEqual(resolveLayouterKeyboardCommand({ key: 'c' }), null);
 
   assert.deepStrictEqual(
     clampGroupDelta(widgets, { x: 8, y: -9 }, 8, 40),
@@ -232,6 +291,70 @@ function assertLayouterSelectionClipboard() {
     5,
     'paste placement should skip occupied rows while retaining group geometry'
   );
+
+  const sameTypeWidgets: any[] = [
+    { type: 'btn', key: 'b1', x: 0, y: 0, cols: 2, rows: 2, lstyle: 1, bg: 0, clr: '#389BEE', t0: '左灯' },
+    { type: 'btn', key: 'b2', x: 2, y: 0, cols: 2, rows: 2, lstyle: 1, bg: 0, clr: '#389BEE', t0: '右灯' }
+  ];
+  const commonKeys = getCommonEditableWidgetKeys(sameTypeWidgets);
+  assert.ok(commonKeys.includes('lstyle'), 'matching style values should support batch editing');
+  assert.ok(commonKeys.includes('bg'), 'matching backgrounds should support batch editing');
+  assert.ok(commonKeys.includes('clr'), 'matching colors should support batch editing');
+  assert.strictEqual(commonKeys.includes('key'), false, 'component keys must stay unique in batch editing');
+  assert.strictEqual(commonKeys.includes('x'), false, 'component positions must not enter batch editing');
+  assert.strictEqual(commonKeys.includes('t0'), false, 'different values must stay locked in batch editing');
+  assert.deepStrictEqual(
+    getCommonEditableWidgetKeys([sameTypeWidgets[0], widgets[1]]),
+    [],
+    'different widget types must not expose common batch properties'
+  );
+  assert.strictEqual(
+    widgetValuesEqual([{ value: 1 }], [{ value: 1 }]),
+    true,
+    'nested widget settings should be compared structurally'
+  );
+  assert.strictEqual(
+    isCommonEditableWidgetKey(sameTypeWidgets, 'step'),
+    true,
+    'a property omitted by every legacy widget is still a common batch property'
+  );
+}
+
+function assertToggleInteractionPolicy() {
+  assert.strictEqual(
+    canStartToggleDrag(299, 30),
+    false,
+    'toggle movement before the 300 ms hold threshold must remain a click'
+  );
+  assert.strictEqual(
+    canStartToggleDrag(300, 3.9),
+    false,
+    'toggle movement below the drag distance must remain a click'
+  );
+  assert.strictEqual(
+    canStartToggleDrag(300, 4),
+    true,
+    'toggle dragging may start only after both hold and distance thresholds pass'
+  );
+  assert.strictEqual(
+    resolveToggleReleaseAction(false, false, false),
+    'click',
+    'a short release must send the normal click command'
+  );
+  assert.strictEqual(
+    resolveToggleReleaseAction(true, false, false),
+    'click',
+    'an incomplete one-way drag must still send the normal click command'
+  );
+  assert.strictEqual(isExplicitToggleDragReversal(0.6, 0.3), true);
+  assert.strictEqual(
+    resolveToggleReleaseAction(true, false, true),
+    'cancel-drag',
+    'only a clear forward-then-reverse gesture may cancel the click'
+  );
+  assert.strictEqual(resolveToggleReleaseAction(true, true, false), 'commit-drag');
+  assert.strictEqual(resolveToggleLandingState('on', null), 'on');
+  assert.strictEqual(resolveToggleLandingState('on', 'off'), 'off');
 }
 
 async function assertLayouterImportSession() {
@@ -531,10 +654,10 @@ function assertLeadingTrailingMergeWindow() {
   const sent: Array<{ at: number; payload: Record<string, any> }> = [];
   const send = (payload: Record<string, any>) => sent.push({ at: now, payload });
   const window = new LeadingTrailingMergeWindow<Record<string, any>>(
-    1000,
+    1500,
     (current, incoming) => Object.assign({}, current, incoming),
     scheduler,
-    3000
+    4500
   );
 
   assert.strictEqual(window.push('device', { b1: 'on' }, send), 'immediate');
@@ -542,51 +665,74 @@ function assertLeadingTrailingMergeWindow() {
 
   now = 200;
   assert.strictEqual(window.push('device', { b2: 'on' }, send), 'queued');
-  now = 700;
+  now = 900;
   assert.strictEqual(window.push('device', { b2: 'off', b3: 'on' }, send), 'queued');
   assert.strictEqual(sent.length, 1, 'windowed operations must not publish early');
 
-  advanceTo(1000);
+  advanceTo(1500);
   assert.deepStrictEqual(sent[1], {
-    at: 1000,
+    at: 1500,
     payload: { b2: 'off', b3: 'on' }
   });
 
-  now = 1001;
+  now = 1501;
   assert.strictEqual(window.push('device', { b4: 'on' }, send), 'queued');
-  now = 1500;
+  now = 2200;
   assert.strictEqual(window.push('device', { b5: 'on', b6: 'on' }, send), 'queued');
-  assert.strictEqual(sent.length, 2, 'a new one-second bucket must not add an immediate packet after a tail');
+  assert.strictEqual(sent.length, 2, 'a new 1.5-second bucket must not add an immediate packet after a tail');
 
-  advanceTo(2000);
+  advanceTo(3000);
   assert.deepStrictEqual(sent[2], {
-    at: 2000,
+    at: 3000,
     payload: { b4: 'on', b5: 'on', b6: 'on' }
   });
 
-  now = 2001;
+  now = 3001;
   assert.strictEqual(window.push('device', { b7: 'on' }, send), 'queued');
-  advanceTo(3000);
-  assert.deepStrictEqual(sent[3], { at: 3000, payload: { b7: 'on' } });
+  advanceTo(4500);
+  assert.deepStrictEqual(sent[3], { at: 4500, payload: { b7: 'on' } });
 
-  advanceTo(5001);
-  now = 5100;
+  advanceTo(7502);
+  now = 7600;
   assert.strictEqual(window.push('device', { b8: 'on' }, send), 'immediate');
-  assert.deepStrictEqual(sent[4], { at: 5100, payload: { b8: 'on' } });
+  assert.deepStrictEqual(sent[4], { at: 7600, payload: { b8: 'on' } });
 
   // Simulate a throttled/background tab where the expiry callback is late.
-  now = 5300;
+  now = 7800;
   assert.strictEqual(window.push('device', { b9: 'on' }, send), 'queued');
-  now = 6600;
+  now = 9300;
   assert.strictEqual(window.push('device', { b10: 'on' }, send), 'merged-immediate');
   assert.deepStrictEqual(sent[5], {
-    at: 6600,
+    at: 9300,
     payload: { b9: 'on', b10: 'on' }
   });
   assert.ok(
-    sent.slice(1).every((item, index) => item.at - sent[index].at >= 1000),
-    'cloud burst packets must never be published less than one second apart'
+    sent.slice(1).every((item, index) => item.at - sent[index].at >= 1500),
+    'cloud burst packets must never be published less than 1.5 seconds apart'
   );
+
+  // A retry may still be pending when a later click enters the merge window.
+  // If the ACK arrives before the trailing publish, the send-time resolver
+  // must see the updated state and omit that already-confirmed key.
+  const ackAwareSent: Array<{ at: number; payload: Record<string, any> }> = [];
+  const pendingRetry: Record<string, any> = { b1: 'on' };
+  const sendWithCurrentRetry = (payload: Record<string, any>) => {
+    ackAwareSent.push({
+      at: now,
+      payload: Object.assign({}, pendingRetry, payload)
+    });
+  };
+  now = 10000;
+  assert.strictEqual(window.push('ack-race-device', { b1: 'on' }, sendWithCurrentRetry), 'immediate');
+  now = 10200;
+  assert.strictEqual(window.push('ack-race-device', { b2: 'on' }, sendWithCurrentRetry), 'queued');
+  now = 10468;
+  delete pendingRetry.b1;
+  advanceTo(11500);
+  assert.deepStrictEqual(ackAwareSent[1], {
+    at: 11500,
+    payload: { b2: 'on' }
+  }, 'an ACK received inside the merge window must remove the stale retry before publish');
 }
 
 function assertAdaptiveOnlineProbePolicy() {
@@ -622,6 +768,18 @@ function assertAdaptiveOnlineProbePolicy() {
     lastRequestResult: 'pending',
     pendingGreenUntil: 50000
   }, 50000), false);
+  assert.strictEqual(isSameProbePending({
+    scope: 'control',
+    requestAt: 10000
+  }, 'control', 29999, 20000), true);
+  assert.strictEqual(isSameProbePending({
+    scope: 'control',
+    requestAt: 10000
+  }, 'control', 30000, 20000), false);
+  assert.strictEqual(isSameProbePending({
+    scope: 'home',
+    requestAt: 10000
+  }, 'control', 15000, 20000), false);
   assert.strictEqual(canRetryDeviceProbe(0), true);
   assert.strictEqual(canRetryDeviceProbe(1), false);
   assert.strictEqual(canRetryDeviceProbe(2), false);
@@ -650,6 +808,10 @@ function assertMqttReconnectPolicy() {
   );
   const deviceServiceSource = fs.readFileSync(
     path.resolve(__dirname, '../src/app/core/services/device.service.ts'),
+    'utf8'
+  );
+  const audioServiceSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/core/services/audio.service.ts'),
     'utf8'
   );
   const userServiceSource = fs.readFileSync(
@@ -692,6 +854,14 @@ function assertMqttReconnectPolicy() {
     path.resolve(__dirname, '../src/app/sections/device/device-status/device-status.ts'),
     'utf8'
   );
+  const actionConfigSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/sections/device/device-action/device-action.ts'),
+    'utf8'
+  );
+  const triggerConfigSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/sections/device/device-trigger/device-trigger.component.ts'),
+    'utf8'
+  );
   const statusHtml = fs.readFileSync(
     path.resolve(__dirname, '../src/app/sections/device/device-status/device-status.html'),
     'utf8'
@@ -704,6 +874,163 @@ function assertMqttReconnectPolicy() {
     path.resolve(__dirname, '../src/app/device/layouter2/ieconfig/ieconfig.component.ts'),
     'utf8'
   );
+  const speechServiceSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/sections/speech/speech.service.ts'),
+    'utf8'
+  );
+  const deviceImageSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/core/components/b-device-img/b-device-img.component.ts'),
+    'utf8'
+  );
+  const roomListSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/view/home/components/room-list/room-list.ts'),
+    'utf8'
+  );
+  const deviceZoneSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/view/home/components/deviceblock-zone/deviceblock-zone.ts'),
+    'utf8'
+  );
+  const addDeviceSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/sections/adddevice/adddevice.ts'),
+    'utf8'
+  );
+  const autoEditSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/sections/auto/auto-edit/auto-edit.component.ts'),
+    'utf8'
+  );
+  const sceneEditSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/sections/scene/scene-editor/scene-edit.ts'),
+    'utf8'
+  );
+  const cardPageSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/view/card/card.page.ts'),
+    'utf8'
+  );
+  const gisPageSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/view/gis/view-gis.page.ts'),
+    'utf8'
+  );
+  const deviceManagerSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/sections/device/device-manager/device-manager.ts'),
+    'utf8'
+  );
+  const nativeSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/core/services/native.service.ts'),
+    'utf8'
+  );
+  const nativePwaSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/core/services/native.service.pwa.ts'),
+    'utf8'
+  );
+  const appComponentSource = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/app.component.ts'),
+    'utf8'
+  );
+  const appComponentTemplate = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/app.component.html'),
+    'utf8'
+  );
+  const appComponentStyles = fs.readFileSync(
+    path.resolve(__dirname, '../src/app/app.component.scss'),
+    'utf8'
+  );
+  const globalStyles = fs.readFileSync(
+    path.resolve(__dirname, '../src/global.scss'),
+    'utf8'
+  );
+
+  assert.ok(
+    /PC_BROWSER_MIN_WIDTH\s*=\s*600/.test(appComponentSource)
+      && /@HostListener\('window:resize'\)[\s\S]*?refreshPcBrowserMode\(\)/.test(appComponentSource)
+      && /window\.innerWidth\s*>=\s*PC_BROWSER_MIN_WIDTH/.test(appComponentSource)
+      && /platform\.is\('hybrid'\)/.test(appComponentSource)
+      && /Capacitor[\s\S]*?isNativePlatform/.test(appComponentSource),
+    'the root APP must switch one Ionic page tree at 600px while excluding Cordova and Capacitor runtimes'
+  );
+  assert.ok(
+    /class="app-container"/.test(appComponentTemplate)
+      && /\[class\.pc-mobile-view\]="isPcBrowser"/.test(appComponentTemplate)
+      && (appComponentTemplate.match(/<ion-router-outlet/g) || []).length === 1,
+    'desktop mode must wrap the single Ionic router tree instead of introducing duplicate pages'
+  );
+  assert.ok(
+    /width:\s*430px/.test(appComponentStyles)
+      && /height:\s*900px/.test(appComponentStyles)
+      && /border-radius:\s*20px/.test(appComponentStyles)
+      && /@media\s*\(max-height:\s*950px\)/.test(appComponentStyles)
+      && /max-height:\s*850px/.test(appComponentStyles),
+    'the desktop phone shell must retain its bounded 430x900 frame and short-screen fallback'
+  );
+  assert.ok(
+    /body\s*\{[\s\S]*?overflow:\s*hidden/.test(globalStyles)
+      && /app-root\s*\{[\s\S]*?overflow:\s*hidden/.test(globalStyles),
+    'only Ionic page content may scroll; the browser canvas and root shell must remain fixed'
+  );
+  assert.ok(
+    /if \(!this\.audioEl\)[\s\S]*?this\.pendingSource\s*=\s*source/.test(audioServiceSource)
+      && /init\(el:\s*HTMLAudioElement\)[\s\S]*?this\.playSource\(source\)/.test(audioServiceSource),
+    'audio requested before the root audio element is ready must be queued and replayed after binding'
+  );
+  assert.ok(
+    /playTask\.catch\(\(\)\s*=>\s*undefined\)/.test(audioServiceSource),
+    'browser autoplay rejection must not interrupt speech initialization'
+  );
+  assert.ok(
+    /loaderSubscription\s*=\s*this\.imageService\.loader\.subscribe/.test(deviceImageSource)
+      && /ngOnDestroy\(\)[\s\S]*?loaderSubscription\?\.unsubscribe\(\)/.test(deviceImageSource)
+      && !/ngOnChanges\([^)]*\)[\s\S]{0,160}\.subscribe\(/.test(deviceImageSource),
+    'device image inputs must reuse one loader subscription instead of leaking one per change'
+  );
+  [roomListSource, addDeviceSource, sceneEditSource, cardPageSource, gisPageSource, deviceManagerSource]
+    .forEach(source => {
+      assert.ok(
+        /ngOnDestroy\(\)[\s\S]*?\.unsubscribe\(\)/.test(source),
+        're-enterable APP pages must release their long-lived data subscription'
+      );
+    });
+  assert.ok(
+    /routeParamsSubscription/.test(autoEditSource)
+      && /loadedSubscription/.test(autoEditSource)
+      && /ngOnDestroy\(\)[\s\S]*?routeParamsSubscription\?\.unsubscribe\(\)[\s\S]*?loadedSubscription\?\.unsubscribe\(\)/.test(autoEditSource),
+    'automation editing must not nest a new config subscription on every route parameter emission'
+  );
+  assert.ok(
+    /pullToRefreshInstance\s*=\s*PullToRefresh\.init/.test(deviceZoneSource)
+      && /pullToRefreshInstance\.destroy\(\)/.test(deviceZoneSource)
+      && /ngOnDestroy\(\)[\s\S]*?destroyRefresh\(\)/.test(deviceZoneSource),
+    'the home pull-to-refresh instance must be idempotent and destroyed with its component'
+  );
+  [nativeSource, nativePwaSource].forEach(source => {
+    assert.ok(
+      /removeEventListener\("deviceorientation",\s*this\.ahrsEventListener\)/.test(source)
+        && /this\.ahrsStop\(\);[\s\S]*?device\.config\.mode\s*==\s*"mqtt"/.test(source),
+      'AHRS must remove the exact registered listener before switching device modes'
+    );
+  });
+  assert.ok(
+    /this\.ahrsEventListener\s*===\s*listener/.test(nativePwaSource),
+    'a delayed browser orientation permission result must not restore a stale listener'
+  );
+  assert.ok(
+    /const rejectedIndex = this\.dashboard\.indexOf\(GridsterItem\)/.test(layouterSource)
+      && /if \(rejectedIndex >= 0\) this\.dashboard\.splice\(rejectedIndex, 1\)/.test(layouterSource)
+      && !/arrayRemove\(this\.dashboard, this\.dashboard\.length - 1\)/.test(layouterSource),
+    'a rejected Gridster item must remove itself instead of deleting the dashboard tail'
+  );
+  assert.ok(
+    /baselinePolicySignature/.test(statusSource)
+      && /this\.dirty\s*=\s*this\.policySignature\(\)\s*!==\s*this\.baselinePolicySignature/.test(statusSource)
+      && /this\.resetDirtyState\(\);[\s\S]*?this\.loaded\s*=\s*true/.test(statusSource),
+    'device status settings must compare normalized values instead of treating initial ionChange events as edits'
+  );
+  [actionConfigSource, triggerConfigSource].forEach(source => {
+    assert.ok(
+      /baselineReady\s*=\s*false/.test(source)
+        && /if \(!this\.baselineReady \|\| this\.configData === this\.baseline\) return true/.test(source)
+        && /if \(this\.binding \|\| this\.bound\) return/.test(source),
+      'async device config pages must not prompt before loading or overwrite edits with a duplicate bind'
+    );
+  });
 
   assert.ok(
     (dataServiceSource.match(/reconnectPeriod:\s*0/g) || []).length >= 2,
@@ -789,9 +1116,12 @@ function assertMqttReconnectPolicy() {
   assert.ok(
     /feedbackRetryDelaysMs\s*=\s*\[1500,\s*2500\]/.test(deviceServiceSource)
       && /mqtt-command-retry/.test(deviceServiceSource)
+      && /mergePendingRetryIntoNextCommand/.test(deviceServiceSource)
+      && /mqtt-command-retry-merged/.test(deviceServiceSource)
+      && /Object\.assign\(\{\},\s*pendingPayload,\s*payload\)/.test(deviceServiceSource)
       && /trackFeedback:\s*false/.test(deviceServiceSource)
       && /monitorLabel:\s*`\[自动重试/.test(deviceServiceSource),
-    'idempotent MQTT controls must receive two bounded end-to-end retries without recursively tracking retries'
+    'idempotent MQTT controls must piggyback on the next command and retain two bounded fallback retries'
   );
   assert.ok(
     /normalized\s*===\s*'on'\s*\|\|\s*normalized\s*===\s*'off'/.test(deviceServiceSource)
@@ -804,9 +1134,24 @@ function assertMqttReconnectPolicy() {
   );
   assert.ok(
     /LeadingTrailingMergeWindow/.test(deviceServiceSource)
+      && /cloudMqttSendIntervalMs\s*=\s*1500/.test(deviceServiceSource)
       && /cloudMqttSendWindow\.push/.test(deviceServiceSource)
-      && /payload\s*=>\s*this\.pubMessage\(device,\s*JSON\.stringify\(payload\)\)/.test(deviceServiceSource),
-    'cloud MQTT controls must use the tested three-second-idle burst window'
+      && /payload\s*=>\s*\{[\s\S]*?mergePendingRetryIntoNextCommand\(device,\s*payload\)[\s\S]*?this\.pubMessage/.test(deviceServiceSource)
+      && !/device\?\.config\?\.mode\s*===\s*'mqtt'\s*&&\s*!options\.realtime\)\s*\{\s*data\s*=\s*this\.mergePendingRetryIntoNextCommand/.test(deviceServiceSource),
+    'cloud MQTT controls must resolve pending retries at the tested 1.5-second publish boundary'
+  );
+  assert.ok(
+    /broker-disconnected-during-encode/.test(deviceServiceSource)
+      && /\[未发送\] APP MQTT 未连接/.test(deviceServiceSource)
+      && /isMqttPublishReady\(broker\)/.test(deviceServiceSource),
+    'MQTT commands must be rejected visibly when the connection drops before publish'
+  );
+  assert.ok(
+    /isDeviceCommandTransportReady\(speechCommand\.device\)/.test(speechServiceSource)
+      && /ensureMqttConnectedFromUserAction\(\)/.test(speechServiceSource)
+      && /sendData\(speechCommand\.device,\s*speechCommand\.act\)/.test(speechServiceSource)
+      && /accepted\s*\?\s*'Sent'\s*:\s*'CannotControl'/.test(speechServiceSource),
+    'voice controls must use the validated send queue and must not announce success without a local or cloud transport'
   );
   assert.ok(
     /return\s+isBusinessDevicePayload\(data\)/.test(deviceServiceSource)
@@ -881,7 +1226,7 @@ function assertMqttReconnectPolicy() {
   );
   assert.ok(
     /appForegroundState\.subscribe/.test(devicePageSource)
-      && /ionViewWillLeave\(\)[\s\S]*?pauseDevicePolling\(\)/.test(devicePageSource)
+      && /ionViewWillLeave\(\)[\s\S]*?pauseDevicePolling\([^)]*\)/.test(devicePageSource)
       && /startDevicePolling\(true\)/.test(devicePageSource)
       && /appForegroundState\.subscribe/.test(homeSource)
       && /pauseHomeProbes\(\)/.test(homeSource),
@@ -905,6 +1250,11 @@ function assertMqttReconnectPolicy() {
 
 async function main() {
   installBrowserStubs();
+  const removable = ['first', 'second'];
+  assert.strictEqual(arrayRemove(removable, -1), removable);
+  assert.deepStrictEqual(removable, ['first', 'second'], 'invalid array removal must be a no-op');
+  arrayRemove(removable, 0);
+  assert.deepStrictEqual(removable, ['second'], 'valid array removal must preserve the remaining order');
   const conflictNoticeGate = new AuthKeyConflictNoticeGate(30_000);
   assert.strictEqual(conflictNoticeGate.shouldPresent('device-a', 100_000), true);
   assert.strictEqual(conflictNoticeGate.shouldPresent('device-a', 100_001), false);
@@ -937,6 +1287,7 @@ async function main() {
   );
   assertLayouterWireCodec();
   assertLayouterSelectionClipboard();
+  assertToggleInteractionPolicy();
   assertLayouterImportValidation();
   await assertLayouterImportSession();
   await assertKeyedRequestCoordination();
@@ -946,6 +1297,42 @@ async function main() {
   assertAdaptiveOnlineProbePolicy();
 
   const service = new DeviceProtocolService(null as any);
+  assert.strictEqual(nextCommandSequence(undefined), 0, 'the first command sequence must be zero');
+  assert.strictEqual(nextCommandSequence(254), 255, 'the one-byte sequence must include 255');
+  assert.strictEqual(nextCommandSequence(255), 0, 'the one-byte sequence must wrap from 255 to zero');
+  assert.strictEqual(normalizeCommandSequence(-1), 255, 'sequence normalization must stay on one byte');
+  assert.strictEqual(
+    classifyCommandSequenceFeedback(7, { hasPending: true, pending: 8, issued: 8 }),
+    'stale',
+    'an older reply must not confirm or overwrite the current command'
+  );
+  assert.strictEqual(
+    classifyCommandSequenceFeedback(8, { hasPending: true, pending: 8, issued: 8 }),
+    'accepted',
+    'the current command reply must be accepted'
+  );
+  assert.strictEqual(
+    classifyCommandSequenceFeedback(8, { hasPending: false, issued: 8, acknowledged: 8 }),
+    'duplicate',
+    'a repeated acknowledgement must not be applied twice'
+  );
+  let schemaHttpReads = 0;
+  const schemaSourceAuditService = new DeviceProtocolService({
+    get: () => {
+      schemaHttpReads++;
+      throw new Error('device Schema must not use the APP HTTP path');
+    }
+  } as any);
+  assert.strictEqual(
+    await schemaSourceAuditService.fetchSchema({
+      deviceName: 'NO_SCHEMA_DEVICE',
+      config: {},
+      data: {}
+    } as any, true),
+    null,
+    'a cache miss must wait for Broker Schema instead of reviving APP HTTP lookup'
+  );
+  assert.strictEqual(schemaHttpReads, 0, 'device Schema reads are Broker/local-cache only');
   const compactControlDevice: any = {
     deviceName: 'COMPACT_CONTROL_DEVICE',
     data: {
@@ -1005,13 +1392,22 @@ async function main() {
   assert.ok(trimmedDebugHtml.startsWith('<div class='), 'Monitor trimming must preserve an entry boundary');
   assert.ok(!debugService.getPlainText('DEBUG_TRIM_DEVICE', true).startsWith('iv>'));
   const colorDebugDevice = 'DEBUG_COLOR_DEVICE';
-  debugService.update({ deviceName: colorDebugDevice, type: 'send', data: '[手机发送] {"b1":"on"}' });
-  debugService.update({ deviceName: colorDebugDevice, type: 'receive', data: '[设备反馈] {"b1":"on"}' });
+  const originalDateNow = Date.now;
+  let monitorNow = 1000;
+  try {
+    (Date as any).now = () => monitorNow;
+    debugService.update({ deviceName: colorDebugDevice, type: 'send', data: '[手机发送] {"b1":"on"}' });
+    monitorNow = 1246;
+    debugService.update({ deviceName: colorDebugDevice, type: 'receive', data: '[设备反馈] {"b1":"on"}' });
+  } finally {
+    (Date as any).now = originalDateNow;
+  }
   debugService.update({ deviceName: colorDebugDevice, type: 'retry', data: '[自动重试 1/2] {"b1":"on"}' });
   debugService.update({ deviceName: colorDebugDevice, type: 'unknown', data: '[未反馈] (b1)' });
   const colorDebugHtml = debugService.dataList[colorDebugDevice];
   assert.ok(colorDebugHtml.includes('class="senddata"'), 'phone sends must keep the blue Monitor class');
   assert.ok(colorDebugHtml.includes('class="receivedata"'), 'device feedback must keep the black Monitor class');
+  assert.ok(colorDebugHtml.includes('[延迟 246 ms]'), 'matching device feedback must show round-trip latency');
   assert.ok(colorDebugHtml.includes('class="retrydata"'), 'automatic retries must have a distinct Monitor class');
   assert.ok(colorDebugHtml.includes('class="errordata"'), 'missing feedback must keep the red Monitor class');
   const historyService: any = new CloudStorageService(
@@ -1506,6 +1902,11 @@ async function main() {
   assert.ok(getStatePayload instanceof Uint8Array, 'get state should be encoded as TLV');
   assert.strictEqual(getStatePayload[0], 0xaa);
   assert.strictEqual(getStatePayload[3], 0xf0);
+  assert.deepStrictEqual(
+    Array.from(getStatePayload.slice(3, 6)),
+    [0xf0, 0x06, 0x01],
+    'known GET commands must use one INT8 opcode instead of repeating a string'
+  );
   assert.ok(
     includesSequence(getStatePayload, [0xfd, 0x05, 0x04]),
     'APP time fallback should use 0xFD plus four binary epoch-second bytes'
@@ -1514,8 +1915,8 @@ async function main() {
   const accountSnapshotPayload = service.buildAccountSnapshotPayload();
   assert.deepStrictEqual(
     Array.from(accountSnapshotPayload),
-    [0xaa, 0x02, 0x00, 0x00, 0xf0, 0x00, 0x08, ...Buffer.from('snapshot')],
-    'home must publish one schema-independent alias-0 snapshot request'
+    [0xaa, 0x02, 0x00, 0x00, 0xf0, 0x00, 0x08, 0x73, 0x6e, 0x61, 0x70, 0x73, 0x68, 0x6f, 0x74],
+    'home must publish one schema-independent alias-0 snapshot request that the Broker forwards to devices'
   );
   const versionedAccountSnapshot = service.buildAccountSnapshotPayload([
     { alias: 3, schemaId: 9, controlVersion: 0x12345678 }
@@ -1535,6 +1936,18 @@ async function main() {
   assert.deepStrictEqual(accountSnapshotResult?.onlineAliases, [1, 3, 10]);
   assert.deepStrictEqual(accountSnapshotResult?.forwardedAliases, [1, 10]);
   assert.deepStrictEqual(accountSnapshotResult?.authedAliases, [3]);
+
+  const brokerOnlyAccountSnapshotResult = service.decodeAccountSnapshotResult(new Uint8Array([
+    0xaa, 0x02, 0x00, 0x00, 0xfc, 0x05, 0x08,
+    0x03, 0x02,
+    0x05, 0x02,
+    0x00, 0x00,
+    0x04, 0x00
+  ]));
+  assert.strictEqual(brokerOnlyAccountSnapshotResult?.version, 3);
+  assert.deepStrictEqual(brokerOnlyAccountSnapshotResult?.onlineAliases, [1, 3, 10]);
+  assert.deepStrictEqual(brokerOnlyAccountSnapshotResult?.forwardedAliases, []);
+  assert.deepStrictEqual(brokerOnlyAccountSnapshotResult?.authedAliases, [3]);
 
   const aliasManifest = service.decodeAccountAliasManifest(new Uint8Array([
     0xaa, 0x02, 0x00, 0x00, 0xf9, 0x05, 0x06,
@@ -1603,6 +2016,35 @@ async function main() {
   const controlResult = await service.decodeIncomingMessage(device, JSON.stringify(schemaControl));
   assert.strictEqual(controlResult?.control, true, 'compact schema should be treated as MQTT control');
   assert.strictEqual(device.data.tlvSchema.schemaId, 9, 'schema should be cached on device data');
+  const cacheOnlySchema = schemaSourceAuditService.getCachedSchema({
+    deviceName: 'TEST_DEVICE',
+    config: { deviceName: 'TEST_DEVICE' },
+    data: {}
+  } as any);
+  assert.strictEqual(cacheOnlySchema?.schemaId, 9, 'a fresh APP protocol service should restore Broker Schema from local cache');
+  assert.strictEqual(schemaHttpReads, 0, 'restoring cached Schema must not touch HTTP');
+
+  let appSchemaPublishBlocked = false;
+  try {
+    await service.buildOutgoingPayload(device, schemaControl);
+  } catch (error) {
+    appSchemaPublishBlocked = /Schema publishing is forbidden/.test(String(error));
+  }
+  assert.strictEqual(
+    appSchemaPublishBlocked,
+    true,
+    'APP-originated PageSchema must be blocked instead of falling through to device JSON'
+  );
+
+  const legacyJsonBoundary = await service.decodeIncomingMessage(device, JSON.stringify({
+    fromDevice: 'TEST_DEVICE',
+    data: { b1: { swi: 'on' }, s1: { val: 17 } }
+  }));
+  assert.deepStrictEqual(
+    legacyJsonBoundary?.data,
+    { b1: { swi: 'on' }, s1: { val: 17 } },
+    'legacy JSON compatibility must be restored only at the APP parse boundary'
+  );
   assert.deepStrictEqual(
     service.getUnregisteredWidgetKeys(device, ['switch', 'b1', 'joy1', 'j1', 'get', 'set']),
     ['j1'],
@@ -2219,6 +2661,29 @@ async function main() {
   assert.ok(buttonPayload instanceof Uint8Array, 'button command should be TLV');
   assert.ok(includesSequence(buttonPayload, [1, 0x06, 1]), 'button on should use compact command code 1');
 
+  const versionTwoSchema = device.data.tlvSchema;
+  device.data.tlvSchema = { ...versionTwoSchema, version: 3 };
+  const sequencedPayload = await service.buildOutgoingPayload(device, { s1: 42 }, 255);
+  assert.ok(sequencedPayload instanceof Uint8Array, 'v3 commands should remain TLV');
+  assert.deepStrictEqual(
+    Array.from(sequencedPayload!.slice(3, 6)),
+    [0xff, 0x06, 0xff],
+    'v3 commands must put the one-byte sequence before application fields'
+  );
+  const sequencedFeedback = await service.decodeIncomingMessage(device, new Uint8Array([
+    0xaa, 0x02, 0x09,
+    0xff, 0x06, 0xff,
+    2, 0x02, ...int32Bytes(42)
+  ]));
+  assert.strictEqual(sequencedFeedback?.commandSequence, 255, 'feedback must expose its command sequence');
+  assert.strictEqual(sequencedFeedback?.data.s1.val, 42, 'sequenced feedback must decode widget data');
+  assert.deepStrictEqual(
+    Object.keys(sequencedFeedback?.data || {}),
+    ['s1'],
+    'sequence metadata must not leak into widget data'
+  );
+  device.data.tlvSchema = versionTwoSchema;
+
   const totalSwitchPayload = await service.buildOutgoingPayload(device, { switch: 'pressup' });
   assert.ok(totalSwitchPayload instanceof Uint8Array, 'built-in total switch command should be TLV');
   assert.ok(
@@ -2259,6 +2724,151 @@ async function main() {
     10, 0x00, ...stringBytes('echo')
   ]));
   assert.strictEqual(inputDecoded?.data.i1, 'echo', 'input feedback should decode to the widget root key');
+
+  const strictSchemaDevice: any = {
+    deviceName: 'STRICT_SCHEMA_DEVICE',
+    config: { deviceName: 'STRICT_SCHEMA_DEVICE', alias: 23 },
+    data: { s1: { val: 5 } }
+  };
+  const strictSchemaControl = {
+    c: {
+      t: 's',
+      sid: 31,
+      v: 2,
+      did: 'STRICT_SCHEMA_DEVICE',
+      f: [[1, 's1', 'v', 's', 'h']]
+    }
+  };
+  assert.strictEqual(
+    (await service.decodeIncomingMessage(strictSchemaDevice, JSON.stringify(strictSchemaControl)))?.control,
+    true
+  );
+
+  // ID-only has no frozen marker/profile in the current wire. This vector is
+  // deliberately ambiguous with typed-v1 bool and must not be guessed.
+  const unmarkedIdOnly = new Uint8Array([
+    0xaa, 0x02, 31,
+    1, ...int16Bytes(1025)
+  ]);
+  assert.strictEqual(
+    await service.decodeIncomingMessage(strictSchemaDevice, unmarkedIdOnly),
+    null,
+    'unmarked ID-only frames must stay disabled until the three endpoints freeze a profile marker'
+  );
+  assert.strictEqual(strictSchemaDevice.data.tlvMeta.schemaRejectReason, 'schema-type-mismatch');
+  assert.deepStrictEqual(strictSchemaDevice.data.s1, { val: 5 }, 'a rejected frame must leave formal data unchanged');
+  assert.strictEqual(
+    Object.prototype.hasOwnProperty.call(strictSchemaDevice.data, 'field_1'),
+    false,
+    'failed ID-only decoding must never create field_1 in formal device data'
+  );
+  assert.deepStrictEqual(
+    Array.from(service.buildPendingSchemaRefreshRequest(strictSchemaDevice) || []),
+    [0xaa, 0x02, 0x00, 0x00, 0xf8, 0x05, 0x03, 0x01, 0x02, 23],
+    'a rejected Schema-bound frame should request the device Schema from Broker by alias'
+  );
+  assert.strictEqual(
+    service.buildPendingSchemaRefreshRequest(strictSchemaDevice),
+    null,
+    'Schema refresh requests must be cooldown-limited'
+  );
+
+  await service.decodeIncomingMessage(strictSchemaDevice, JSON.stringify(strictSchemaControl));
+  const strictTypedDecoded = await service.decodeIncomingMessage(strictSchemaDevice, new Uint8Array([
+    0xaa, 0x02, 31,
+    1, 0x01, ...int16Bytes(1025)
+  ]));
+  assert.deepStrictEqual(
+    strictTypedDecoded?.data,
+    { s1: { val: 1025 } },
+    'typed-v1 fields must still restore widgetKey + propKey at the APP boundary'
+  );
+
+  const unknownFieldDecoded = await service.decodeIncomingMessage(strictSchemaDevice, new Uint8Array([
+    0xaa, 0x02, 31,
+    2, 0x04, 1
+  ]));
+  assert.strictEqual(unknownFieldDecoded, null, 'an unknown fieldId must reject the complete frame');
+  assert.strictEqual(strictSchemaDevice.data.tlvMeta.schemaRejectReason, 'unknown-field-id');
+  assert.strictEqual(strictSchemaDevice.data.tlvMeta.rejectedFieldId, 2);
+  assert.deepStrictEqual(strictSchemaDevice.data.s1, { val: 5 });
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(strictSchemaDevice.data, 'field_2'), false);
+
+  await service.decodeIncomingMessage(strictSchemaDevice, JSON.stringify(strictSchemaControl));
+  const wrongSessionDecoded = await service.decodeIncomingMessage(strictSchemaDevice, new Uint8Array([
+    0xaa, 0x02, 32,
+    1, 0x01, ...int16Bytes(7)
+  ]));
+  assert.strictEqual(wrongSessionDecoded, null, 'a mismatched Schema session must not be merged');
+  assert.strictEqual(strictSchemaDevice.data.tlvMeta.schemaRejectReason, 'schema-session-mismatch');
+  assert.strictEqual(strictSchemaDevice.data.tlvMeta.expectedSchemaId, 31);
+  assert.deepStrictEqual(strictSchemaDevice.data.s1, { val: 5 });
+
+  const placeholderDevice: any = {
+    deviceName: 'PLACEHOLDER_SCHEMA_DEVICE',
+    config: { deviceName: 'PLACEHOLDER_SCHEMA_DEVICE', alias: 24 },
+    data: {}
+  };
+  await service.decodeIncomingMessage(placeholderDevice, JSON.stringify({
+    c: {
+      t: 's',
+      sid: 33,
+      v: 1,
+      did: 'PLACEHOLDER_SCHEMA_DEVICE',
+      f: [[1, 'field_1', 'v', 'n', 'I']]
+    }
+  }));
+  assert.strictEqual(
+    service.getCachedSchema(placeholderDevice),
+    null,
+    'placeholder-only widget mappings must not enter the APP Schema cache'
+  );
+  assert.strictEqual(
+    await service.decodeIncomingMessage(placeholderDevice, new Uint8Array([
+      0xaa, 0x02, 33,
+      1, 0x02, ...int32Bytes(42)
+    ])),
+    null
+  );
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(placeholderDevice.data, 'field_1'), false);
+
+  const orderedArrayDevice: any = {
+    deviceName: 'ORDERED_ARRAY_DEVICE',
+    config: { deviceName: 'ORDERED_ARRAY_DEVICE' },
+    data: {}
+  };
+  await service.decodeIncomingMessage(orderedArrayDevice, JSON.stringify({
+    c: {
+      t: 's',
+      sid: 34,
+      v: 2,
+      did: 'ORDERED_ARRAY_DEVICE',
+      f: [
+        [1, 'joy1', 'x', 'j', 'h'],
+        [2, 'joy1', 'y', 'j', 'h']
+      ]
+    }
+  }));
+  // Protocol TODO(marker/version/order): once all three endpoints freeze the
+  // realtime-array profile, replace these rejection vectors with one golden
+  // decode and an explicit wrong-length rejection.
+  assert.strictEqual(
+    await service.decodeIncomingMessage(orderedArrayDevice, new Uint8Array([
+      0xaa, 0x03, 34,
+      ...int16Bytes(128), ...int16Bytes(64)
+    ])),
+    null,
+    'realtime arrays without a marker/profile must not be inferred from length'
+  );
+  assert.strictEqual(
+    await service.decodeIncomingMessage(orderedArrayDevice, new Uint8Array([
+      0xaa, 0x03, 34,
+      ...int16Bytes(128)
+    ])),
+    null,
+    'unmarked wrong-length realtime arrays must remain outside the typed-v1 decoder'
+  );
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(orderedArrayDevice.data, 'joy1'), false);
 }
 
 main()

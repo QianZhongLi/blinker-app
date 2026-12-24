@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="blinker-entry" content="blinker-screenshot-online-v1">
+  <title>Blinker Demo</title>
+</head>
+<body>
+  <p id="status">Loading Blinker Demo...</p>
+  <script>
+    (async function () {
+      try {
+        const response = await fetch('/index.html?ngsw-bypass=true', { cache: 'no-store' });
+        if (!response.ok) throw new Error('APP unavailable: ' + response.status);
+        const html = await response.text();
+        const parsed = new DOMParser().parseFromString(html, 'text/html');
+        if (!parsed.querySelector('app-root') || !parsed.querySelector('script[src*="main"]')) {
+          throw new Error('Invalid APP build');
+        }
+        // Reuse the existing isolated simulator before Angular samples its flag.
+        // No saved settings, account records or physical transports are modified.
+        window.__BLINKER_DEMO__ = true;
+        window.__BLINKER_DEMO_SCREENSHOT__ = true;
+        history.replaceState(null, '', '/view/home?ngsw-bypass=true&screenshotOnline=1');
+        document.open();
+        document.write(html);
+        document.close();
+      } catch (error) {
+        document.getElementById('status').textContent = String(error.message || error);
+      }
+    }());
+  </script>
+</body>
+</html>

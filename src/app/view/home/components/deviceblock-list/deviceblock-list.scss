@@ -11,7 +11,11 @@
     padding: 0 10px;
     position: relative;
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     height: 100%;
+    box-sizing: border-box;
+    overflow-x: hidden;
     overflow-y: scroll;
     .schosen {
         opacity: 0.4;
@@ -29,26 +33,48 @@
 }
 
 deviceblock {
-    // height: 116px;
+    display: block;
+    flex: 0 0 calc(50% - 5px);
+    width: calc(50% - 5px);
+    max-width: calc(50% - 5px);
+    min-width: 0;
+    container-name: home-device-card;
+    container-type: inline-size;
     margin-top: 10px;
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-user-drag: none;
+}
+
+deviceblock.schosen,
+deviceblock.sdrag {
+    cursor: grabbing;
+}
+
+@media (pointer: fine) {
+    deviceblock ::ng-deep img {
+        -webkit-user-drag: none;
+        user-select: none;
+    }
 }
 
 .device-space {
-    margin-top: 2.5vw;
+    margin-top: 10px;
 }
 
 .device-space0 {
-    width: 29vw;
-    height: 32vw;
+    width: calc(50% - 5px);
+    height: clamp(90px, 32vw, 138px);
 }
 
 .device-space1 {
-    width: 90vw;
-    height: 16vw;
+    width: 100%;
+    height: clamp(60px, 16vw, 72px);
 }
 
 .hspace {
-    margin-top: 2.5vw;
-    width: 100vw;
-    height: 16vw;
+    margin-top: 10px;
+    width: 100%;
+    height: clamp(60px, 16vw, 72px);
 }

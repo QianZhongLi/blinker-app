@@ -18,9 +18,14 @@ import { NoticeService } from "../services/notice.service";
 import { DataService } from "../services/data.service";
 import { environment } from 'src/environments/environment';
 import { TrafficStatisticsService } from '../services/traffic-statistics.service';
+import { BLINKER_DEMO_ENABLED, isDemoBackendRequestAllowed } from '../services/demo-mode';
 
 @Injectable()
 export class ServerInterceptor implements HttpInterceptor {
+  private startupErrorTimer: any = null;
+  private lastTransportErrorNoticeAt = 0;
+  private readonly startupErrorGraceMs = 9000;
+  private readonly transportErrorNoticeCooldownMs = 8000;
 
   get uuid() {
     if (this.dataService.auth != null)
@@ -34,12 +39,33 @@ export class ServerInterceptor implements HttpInterceptor {
 
   // 判断是否是新版本地后端请求
   private isLocalBackend(req: HttpRequest<any>): boolean {
-    return req.url.startsWith(environment.apiBase) || req.url.startsWith(environment.deviceApiBase);
+    return this.matchesBackendEndpoint(req.url, environment.apiBase)
+      || this.matchesBackendEndpoint(req.url, environment.deviceApiBase);
   }
 
   private isAilyAuthBackend(req: HttpRequest<any>): boolean {
     return environment.authMode === 'aily'
-      && req.url.startsWith(environment.authApiBase);
+      && this.matchesBackendEndpoint(req.url, environment.authApiBase);
+  }
+
+  private matchesBackendEndpoint(requestUrl: string, configuredEndpoint: string): boolean {
+    try {
+      const request = new URL(requestUrl, typeof window !== 'undefined' ? window.location.origin : undefined);
+      const configured = new URL(configuredEndpoint);
+      if (request.origin === configured.origin) return true;
+
+      if (typeof window === 'undefined') return false;
+      const configuredHost = configured.hostname.toLowerCase();
+      const configuredIsLoopback = configuredHost === 'localhost'
+        || configuredHost === '127.0.0.1'
+        || configuredHost === '::1';
+      return configuredIsLoopback
+        && request.hostname.toLowerCase() === window.location.hostname.toLowerCase()
+        && request.protocol === configured.protocol
+        && request.port === configured.port;
+    } catch (_error) {
+      return requestUrl.startsWith(configuredEndpoint);
+    }
   }
 
   private isPublicAilyAuthRequest(req: HttpRequest<any>): boolean {
@@ -61,10 +87,19 @@ export class ServerInterceptor implements HttpInterceptor {
   ) { }
 
   intercept(req: HttpRequest<any>, next: HttpHandler): Observable<HttpEvent<any>> {
+    if (BLINKER_DEMO_ENABLED && !isDemoBackendRequestAllowed(req.method, req.url)) {
+      return throwError(new HttpErrorResponse({
+        status: 403, statusText: 'Device demo is read-only', url: req.url,
+        error: { simulated: true, message: 'Physical device/account changes are disabled in demo mode.' }
+      }));
+    }
     const skipAuth = req.headers.get('X-Blinker-No-Auth') === '1';
-    let newReq = skipAuth
-      ? req.clone({ headers: req.headers.delete('X-Blinker-No-Auth') })
-      : req.clone();
+    const suppressErrorToast = req.headers.get('X-Silent-Error') === '1'
+      || req.params.get('_silent') === '1';
+    const cleanHeaders = req.headers
+      .delete('X-Blinker-No-Auth')
+      .delete('X-Silent-Error');
+    let newReq = req.clone({ headers: cleanHeaders });
 
     if (skipAuth) {
       // Explicitly unauthenticated local integrations must never receive the
@@ -88,7 +123,7 @@ export class ServerInterceptor implements HttpInterceptor {
     } else {
       // 旧版云端接口保持原来的 query 参数鉴权
       if (!req.params.has('uuid') && typeof this.token != 'undefined') {
-        newReq = req.clone({
+        newReq = newReq.clone({
           params: new HttpParams({ fromString: req.params.toString() }).append('uuid', this.uuid).append('token', this.token)
         });
       }
@@ -113,7 +148,7 @@ export class ServerInterceptor implements HttpInterceptor {
           finishTraffic(event.status, event.body, event.headers);
         }
         if (event instanceof HttpResponse && event.status == 200) {
-          if (event.body && typeof event.body.message === 'number' && event.body.message != 1000) {
+          if (!BLINKER_DEMO_ENABLED && event.body && typeof event.body.message === 'number' && event.body.message != 1000) {
             this.processErrorCode(event.body.message)
           }
           return event;
@@ -123,13 +158,11 @@ export class ServerInterceptor implements HttpInterceptor {
       catchError((err: any, caught) => {
         if (err instanceof HttpErrorResponse) {
           finishTraffic(err.status, err.error, err.headers);
-          const suppressToast = newReq.headers.get('X-Silent-Error') === '1'
-            || newReq.params.get('_silent') === '1';
-          if (err.status === 401 && this.token && !this.isAilyAuthRequest(newReq)) {
+          if (!BLINKER_DEMO_ENABLED && err.status === 401 && this.token && !this.isAilyAuthRequest(newReq)) {
             this.authService.logout();
             return throwError(err);
           }
-          if (!suppressToast) {
+          if (!suppressErrorToast) {
             console.log('ErrorResponse', err.status, err);
             this.processErrorResponse(err.status);
           }
@@ -142,7 +175,27 @@ export class ServerInterceptor implements HttpInterceptor {
   }
 
   processErrorResponse(statusCode) {
-    this.noticeService.showToast(9999)
+    if (!this.dataService.initCompleted.value) {
+      this.scheduleStartupErrorNotice();
+      return;
+    }
+    this.showTransportErrorOnce();
+  }
+
+  private scheduleStartupErrorNotice() {
+    if (this.startupErrorTimer != null) return;
+    this.startupErrorTimer = window.setTimeout(() => {
+      this.startupErrorTimer = null;
+      if (this.dataService.initCompleted.value) return;
+      this.showTransportErrorOnce();
+    }, this.startupErrorGraceMs);
+  }
+
+  private showTransportErrorOnce() {
+    const now = Date.now();
+    if (now - this.lastTransportErrorNoticeAt < this.transportErrorNoticeCooldownMs) return;
+    this.lastTransportErrorNoticeAt = now;
+    void this.noticeService.showToast(9999);
   }
 
   processErrorCode(code) {

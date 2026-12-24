@@ -46,23 +46,25 @@ export class DeviceblockListComponent {
 
   options = {
     delay: 500,
-    // delayOnTouchOnly: false,
-    // supportPointer:false,
+    delayOnTouchOnly: true,
+    supportPointer: false,
+    forceFallback: true,
     animation: 200,
     touchStartThreshold: 5,
+    fallbackTolerance: 4,
     ghostClass: "sghost",
     chosenClass: "schosen",
     dragClass: "sdrag",
     draggable: ".deviceblock",
     filter: '.device-space',
-    dataIdAttr: 'id',
+    dataIdAttr: 'data-device-id',
     onChoose: (event: any) => {
       this.swipeEnabled.emit(false);
       this.waitSaveDeviceList();
     },
     onEnd: (event: any) => {
       this.swipeEnabled.emit(true);
-      this.saveDeviceList();
+      this.saveDeviceList(event);
     },
   }
 
@@ -81,6 +83,7 @@ export class DeviceblockListComponent {
 
   ngOnDestroy() {
     window.clearTimeout(this.saveDeviceListTimer);
+    this.destroySortable();
   }
 
   sortable;
@@ -88,6 +91,7 @@ export class DeviceblockListComponent {
     let box = this.sortbox.first;
     // let box = this.content.getNativeElement()
     if (typeof box == 'undefined') return;
+    this.destroySortable();
     // console.log("init Sortablejs");
     this.sortable = new Sortable(box.nativeElement, this.options);
   }
@@ -95,6 +99,7 @@ export class DeviceblockListComponent {
   destroySortable() {
     if (typeof this.sortable == 'undefined') return
     this.sortable.destroy();
+    this.sortable = undefined;
   }
 
   saveDeviceListTimer;
@@ -102,8 +107,22 @@ export class DeviceblockListComponent {
     window.clearTimeout(this.saveDeviceListTimer);
   }
 
-  saveDeviceList() {
-    this.deviceDataList = this.sortable.toArray();
+  saveDeviceList(event: any) {
+    const currentOrder = [...(this.deviceDataList || [])];
+    const oldIndex = Number.isInteger(event?.oldDraggableIndex)
+      ? event.oldDraggableIndex
+      : event?.oldIndex;
+    const newIndex = Number.isInteger(event?.newDraggableIndex)
+      ? event.newDraggableIndex
+      : event?.newIndex;
+    if (!Number.isInteger(oldIndex) || !Number.isInteger(newIndex)
+      || oldIndex < 0 || oldIndex >= currentOrder.length
+      || newIndex < 0 || newIndex >= currentOrder.length) return;
+
+    const nextOrder = currentOrder.slice();
+    const movedDevice = nextOrder.splice(oldIndex, 1)[0];
+    nextOrder.splice(newIndex, 0, movedDevice);
+    this.deviceDataList = nextOrder;
     let userConfig;
     if (typeof this.roomName == 'undefined') {
       userConfig = {

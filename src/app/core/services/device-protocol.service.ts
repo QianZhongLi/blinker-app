@@ -13,6 +13,13 @@ const TLV_MODE_REALTIME = 0x03;
 const TLV_FIELD_LEGACY_JSON = 0xef;
 const TLV_RESERVED_FIELD_MIN = TLV_FIELD_LEGACY_JSON;
 const TLV_FIELD_GET = 0xf0;
+const TLV_GET_OPCODES: Record<string, number> = {
+  state: 0x01,
+  snapshot: 0x02,
+  full: 0x03,
+  will: 0x04,
+  status: 0x05
+};
 const TLV_FIELD_RT = 0xf1;
 const TLV_FIELD_STATE = 0xf2;
 const TLV_FIELD_SWITCH = 0xf3;
@@ -24,6 +31,7 @@ const TLV_FIELD_ACCOUNT_KNOWN_VERSIONS = 0xfb;
 const TLV_FIELD_ACCOUNT_SNAPSHOT = 0xfc;
 const TLV_FIELD_SERVER_TIME = 0xfd;
 const TLV_FIELD_CACHE_TIME = 0xfe;
+const TLV_FIELD_COMMAND_SEQUENCE = 0xff;
 const TLV_TYPE_BOOL_PACK = 0x08;
 const GRID_COLS = 8;
 const MAX_WIDGET_ROWS = 8;
@@ -55,6 +63,11 @@ const MISSING_SCHEMA_COOLDOWN_MS = 15000;
  * Binary transport-only type:
  * - 0x08 BOOL_PACK: [count][bitset], fieldId is the first consecutive bool field.
  *
+ * Wire TODO: ID-only values and realtime ordered arrays stay disabled until
+ * marker/profile, session version, field order, and exact array length are
+ * frozen across device, Broker, and APP. The typed v1 decoder must not infer
+ * either profile from payload length.
+ *
  * The matching design note lives at 3输出文档/双向Schema设计.md.
  */
 
@@ -74,6 +87,22 @@ interface DecodedTlvPayload {
 interface DecodedTlvCandidate {
   frameType: 'forwarded' | 'direct';
   decoded: DecodedTlvPayload;
+}
+
+type TlvSchemaRejectReason =
+  | 'schema-missing'
+  | 'schema-session-mismatch'
+  | 'unknown-field-id'
+  | 'schema-field-mapping-invalid'
+  | 'schema-type-mismatch';
+
+interface PendingSchemaRefresh {
+  reason: TlvSchemaRejectReason;
+  receivedSchemaId: number;
+  expectedSchemaId: number | null;
+  fieldId?: number;
+  rejectedAt: number;
+  requestedAt: number;
 }
 
 export interface DeviceSchemaProperty {
@@ -135,6 +164,7 @@ export interface DecodedIncomingPayload {
   alias?: number | null;
   cached?: boolean;
   publishedAt?: number;
+  commandSequence?: number;
 }
 
 export interface AccountSnapshotResult {
@@ -253,6 +283,7 @@ export class DeviceProtocolService {
   private schemaCache = new Map<string, DeviceSchema | null>();
   private schemaRevision = new Map<string, number>();
   private missingSchemaAt = new Map<string, number>();
+  private pendingSchemaRefresh = new Map<string, PendingSchemaRefresh>();
   private autoSaveTimers: Record<string, number> = {};
   private readonly textDecoder = new TextDecoder('utf-8');
   private readonly textEncoder = new TextEncoder();
@@ -308,6 +339,10 @@ export class DeviceProtocolService {
     return typeof deviceOrName === 'string' || !cached || this.schemaBelongsToDevice(deviceOrName, cached)
       ? cached
       : null;
+  }
+
+  supportsCommandSequence(deviceOrName: BlinkerDevice | string): boolean {
+    return Number(this.getCachedSchema(deviceOrName)?.version || 0) >= 3;
   }
 
   private storageKey(prefix: string, deviceName: string): string {
@@ -474,8 +509,15 @@ export class DeviceProtocolService {
     }
   }
 
-  async buildOutgoingPayload(device: BlinkerDevice, message: any): Promise<Uint8Array | null> {
+  async buildOutgoingPayload(
+    device: BlinkerDevice,
+    message: any,
+    commandSequence?: number | null
+  ): Promise<Uint8Array | null> {
     const payloadObject = this.parseOutgoingMessage(message);
+    if (this.isOutgoingDeviceSchemaMessage(payloadObject)) {
+      throw new Error('APP-originated device Schema publishing is forbidden');
+    }
     if (!this.appToDeviceTlvEnabled) {
       return null;
     }
@@ -489,9 +531,16 @@ export class DeviceProtocolService {
     const entries: number[] = [];
     let encodedKnownField = false;
 
+    if (commandSequence != null && this.supportsCommandSequence(device)) {
+      this.pushEncodedEntry(entries, TLV_FIELD_COMMAND_SEQUENCE, {
+        type: 0x06,
+        bytes: [Math.round(Number(commandSequence)) & 0xff]
+      });
+    }
+
     if (payloadObject && typeof payloadObject === 'object' && !Array.isArray(payloadObject)) {
       if (typeof payloadObject.get !== 'undefined') {
-        this.pushEncodedEntry(entries, TLV_FIELD_GET, this.encodeStringValue(String(payloadObject.get)));
+        this.pushEncodedEntry(entries, TLV_FIELD_GET, this.encodeGetValue(payloadObject.get));
         encodedKnownField = true;
       }
 
@@ -541,6 +590,9 @@ export class DeviceProtocolService {
   buildAccountSnapshotPayload(
     knownVersions: Array<{ alias: number; schemaId: number; controlVersion?: number }> = []
   ): Uint8Array {
+    // Alias-0 snapshots are fan-out requests: the Broker must forward them to
+    // online devices. The compact INT8 snapshot opcode is reserved by the
+    // Broker for its cache/online-only query and deliberately wakes no device.
     const value = this.encodeStringValue('snapshot');
     const frame = [
       TLV_MAGIC,
@@ -635,6 +687,24 @@ export class DeviceProtocolService {
     ]);
   }
 
+  buildPendingSchemaRefreshRequest(device: BlinkerDevice): Uint8Array | null {
+    const deviceName = this.getDeviceName(device);
+    const pending = deviceName ? this.pendingSchemaRefresh.get(deviceName) : null;
+    const alias = Math.round(Number(device?.config?.alias));
+    if (!pending || !Number.isInteger(alias) || alias <= 0 || alias > 0xff) {
+      return null;
+    }
+
+    const now = Date.now();
+    if (pending.requestedAt > 0 && now - pending.requestedAt < MISSING_SCHEMA_COOLDOWN_MS) {
+      return null;
+    }
+
+    pending.requestedAt = now;
+    this.pendingSchemaRefresh.set(deviceName, pending);
+    return this.buildAccountDeviceControlRefreshRequest(alias);
+  }
+
   getSchemaRevision(deviceOrName: BlinkerDevice | string): number {
     const deviceName = this.getDeviceName(deviceOrName);
     return deviceName ? (this.schemaRevision.get(deviceName) || 0) : 0;
@@ -712,9 +782,10 @@ export class DeviceProtocolService {
     if (valueLength < 2 || bytes.length !== 7 + valueLength) return null;
     const version = bytes[7];
     const bitmapLength = bytes[8];
+    const hasAuthBitmap = version === 0x02 || version === 0x03;
     if (
-      (version !== 0x01 && version !== 0x02)
-      || valueLength !== 2 + bitmapLength * (version === 0x02 ? 3 : 2)
+      (version !== 0x01 && version !== 0x02 && version !== 0x03)
+      || valueLength !== 2 + bitmapLength * (hasAuthBitmap ? 3 : 2)
     ) return null;
 
     const onlineAliases: number[] = [];
@@ -730,7 +801,7 @@ export class DeviceProtocolService {
         forwardedAliases.push(alias);
       }
       if (
-        version === 0x02
+        hasAuthBitmap
         && (bytes[9 + bitmapLength * 2 + Math.floor(index / 8)] & mask) !== 0
       ) {
         authedAliases.push(alias);
@@ -767,6 +838,27 @@ export class DeviceProtocolService {
         || !!compactControl
       )
     );
+  }
+
+  private isOutgoingDeviceSchemaMessage(parsed: any): boolean {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return false;
+    }
+
+    if (
+      (parsed.schema && typeof parsed.schema === 'object')
+      || (parsed.tlvSchema && typeof parsed.tlvSchema === 'object')
+      || (parsed.tlv?.schema && typeof parsed.tlv.schema === 'object')
+    ) {
+      return true;
+    }
+
+    const compactControl = this.extractCompactControl(parsed);
+    const candidates = [compactControl, parsed.tlv, parsed];
+    return candidates.some(control => {
+      const type = String(control?.t ?? control?.type ?? '').trim().toLowerCase();
+      return type === 's' || type === 'schema' || type === 'tlvschema';
+    });
   }
 
   private extractCompactControl(parsed: any) {
@@ -2565,12 +2657,20 @@ export class DeviceProtocolService {
       this.schemaCache.set(deviceName, schema);
       this.schemaRevision.set(deviceName, (this.schemaRevision.get(deviceName) || 0) + 1);
       this.missingSchemaAt.delete(deviceName);
+      this.pendingSchemaRefresh.delete(deviceName);
       this.persistSchema(deviceName, schema);
     }
 
     if (device) {
       device.data = device.data || {};
       device.data['tlvSchema'] = schema;
+      if (device.data['tlvMeta']?.schemaRefreshRequired) {
+        device.data['tlvMeta'] = {
+          ...device.data['tlvMeta'],
+          schemaRefreshRequired: false,
+          schemaRefreshCompletedAt: Date.now()
+        };
+      }
     }
     return true;
   }
@@ -2669,7 +2769,15 @@ export class DeviceProtocolService {
       const arrayIndex = this.readNumber(raw[6] ?? (typeof raw[5] === 'number' ? raw[5] : undefined));
       const name = widgetKey && propKey ? `${widgetKey}.${propKey}` : widgetKey || propKey;
 
-      if (!name || !type || (arrayIndex != null && (!Number.isInteger(arrayIndex) || arrayIndex < 0 || arrayIndex > 127))) {
+      if (
+        !widgetKey
+        || !propKey
+        || !name
+        || !type
+        || this.isSyntheticFieldKey(widgetKey)
+        || this.isSyntheticFieldKey(propKey)
+        || (arrayIndex != null && (!Number.isInteger(arrayIndex) || arrayIndex < 0 || arrayIndex > 127))
+      ) {
         return null;
       }
       if (id === TLV_FIELD_SWITCH && (widgetKey !== 'switch' || (propKey !== 'swi' && propKey !== 'switch'))) {
@@ -2700,16 +2808,31 @@ export class DeviceProtocolService {
       return null;
     }
 
-    const widgetKey = this.nonEmptyString(raw.widgetKey ?? raw.widget_key ?? raw.widget ?? raw.key ?? raw.k);
-    const propKey = this.expandPropCode(this.nonEmptyString(raw.propKey ?? raw.prop_key ?? raw.property ?? raw.attr ?? raw.attribute ?? raw.p));
-    const name = this.nonEmptyString(raw.name)
-      || (widgetKey && propKey ? `${widgetKey}.${propKey}` : '')
-      || widgetKey
-      || propKey;
+    const declaredName = this.nonEmptyString(raw.name);
+    let widgetKey = this.nonEmptyString(raw.widgetKey ?? raw.widget_key ?? raw.widget ?? raw.key ?? raw.k);
+    let propKey = this.expandPropCode(this.nonEmptyString(raw.propKey ?? raw.prop_key ?? raw.property ?? raw.attr ?? raw.attribute ?? raw.p));
+    const dotIndex = declaredName.indexOf('.');
+    if (!widgetKey && declaredName) {
+      widgetKey = dotIndex > 0 ? declaredName.slice(0, dotIndex) : declaredName;
+    }
+    if (!propKey && declaredName) {
+      propKey = dotIndex > 0 && dotIndex < declaredName.length - 1
+        ? declaredName.slice(dotIndex + 1)
+        : '$value';
+    }
+    const name = declaredName || (widgetKey && propKey ? `${widgetKey}.${propKey}` : '');
 
     const type = this.normalizeSchemaTypeName(raw.type ?? raw.valueType ?? raw.value_type ?? raw.T);
     const arrayIndex = this.readNumber(raw.arrayIndex ?? raw.array_index ?? raw.index);
-    if (!name || !type || (arrayIndex != null && (!Number.isInteger(arrayIndex) || arrayIndex < 0 || arrayIndex > 127))) {
+    if (
+      !widgetKey
+      || !propKey
+      || !name
+      || !type
+      || this.isSyntheticFieldKey(widgetKey)
+      || this.isSyntheticFieldKey(propKey)
+      || (arrayIndex != null && (!Number.isInteger(arrayIndex) || arrayIndex < 0 || arrayIndex > 127))
+    ) {
       return null;
     }
     if (id === TLV_FIELD_SWITCH && (widgetKey !== 'switch' || (propKey !== 'swi' && propKey !== 'switch'))) {
@@ -2738,7 +2861,8 @@ export class DeviceProtocolService {
       return null;
     }
 
-    let schema = this.getCachedSchema(device);
+    const cachedSchema = this.getCachedSchema(device);
+    let schema = cachedSchema ? this.normalizeSchema(cachedSchema) : null;
 
     const selectedCandidate = this.selectDecodedTlvCandidate(candidates, schema);
     const decoded = selectedCandidate?.decoded;
@@ -2746,12 +2870,34 @@ export class DeviceProtocolService {
       return null;
     }
 
-    if (!schema || schema.schemaId !== decoded.schemaId) {
-      schema = null;
+    const schemaIndependent = this.isSchemaIndependentEntries(decoded.entries);
+    const deviceName = this.getDeviceName(device);
+    if (deviceName && this.pendingSchemaRefresh.has(deviceName) && !schemaIndependent) {
+      return null;
     }
 
-    if (!schema && !this.isSchemaIndependentEntries(decoded.entries)) {
+    if (!schema && !schemaIndependent) {
+      this.markSchemaRefreshRequired(device, decoded, 'schema-missing');
       return null;
+    }
+
+    if (schema && schema.schemaId !== decoded.schemaId && !schemaIndependent) {
+      this.markSchemaRefreshRequired(device, decoded, 'schema-session-mismatch', undefined, schema.schemaId);
+      return null;
+    }
+
+    if (schema && !schemaIndependent) {
+      const validation = this.validateSchemaBoundEntries(decoded.entries, schema);
+      if (!validation.valid) {
+        this.markSchemaRefreshRequired(
+          device,
+          decoded,
+          validation.reason!,
+          validation.fieldId,
+          schema.schemaId
+        );
+        return null;
+      }
     }
 
     const onlineStatusEntry = decoded.entries.find(entry => entry.fieldId === TLV_FIELD_ONLINE_STATUS);
@@ -2780,7 +2926,18 @@ export class DeviceProtocolService {
     const cacheTimeEntry = decoded.entries.find(entry => entry.fieldId === TLV_FIELD_CACHE_TIME);
     const serverTime = this.readServerTimeEntry(serverTimeEntry) ?? Date.now();
     const publishedAt = this.readNumber(cacheTimeEntry?.value) ?? serverTime;
-    const dataEntries = decoded.entries.filter(entry => entry.fieldId !== TLV_FIELD_SERVER_TIME && entry.fieldId !== TLV_FIELD_CACHE_TIME);
+    const commandSequenceEntry = decoded.entries.find(
+      entry => entry.fieldId === TLV_FIELD_COMMAND_SEQUENCE
+    );
+    if (commandSequenceEntry && commandSequenceEntry.type !== 0x06) return null;
+    const commandSequence = commandSequenceEntry
+      ? (Number(commandSequenceEntry.value) & 0xff)
+      : undefined;
+    const dataEntries = decoded.entries.filter(entry => (
+      entry.fieldId !== TLV_FIELD_SERVER_TIME
+      && entry.fieldId !== TLV_FIELD_CACHE_TIME
+      && entry.fieldId !== TLV_FIELD_COMMAND_SEQUENCE
+    ));
     const data = this.entriesToLegacyData(dataEntries, schema);
     const sourceDeviceName = schema?.deviceId || this.getDeviceName(device);
     device.data = device.data || {};
@@ -2789,7 +2946,9 @@ export class DeviceProtocolService {
       mode: decoded.mode,
       schemaId: decoded.schemaId,
       serverTime,
-      updatedAt: serverTime
+      updatedAt: serverTime,
+      commandSequence,
+      schemaRefreshRequired: false
     };
 
     return {
@@ -2802,8 +2961,130 @@ export class DeviceProtocolService {
       mode: decoded.mode,
       alias: decoded.alias,
       cached: !!cacheTimeEntry,
-      publishedAt
+      publishedAt,
+      commandSequence
     };
+  }
+
+  private markSchemaRefreshRequired(
+    device: BlinkerDevice,
+    decoded: DecodedTlvPayload,
+    reason: TlvSchemaRejectReason,
+    fieldId?: number,
+    expectedSchemaId: number | null = null
+  ): void {
+    const deviceName = this.getDeviceName(device);
+    if (!deviceName) return;
+
+    const now = Date.now();
+    const current = this.pendingSchemaRefresh.get(deviceName);
+    const pending: PendingSchemaRefresh = {
+      reason,
+      receivedSchemaId: decoded.schemaId,
+      expectedSchemaId,
+      fieldId,
+      rejectedAt: now,
+      requestedAt: current?.receivedSchemaId === decoded.schemaId
+        ? current.requestedAt
+        : 0
+    };
+    this.pendingSchemaRefresh.set(deviceName, pending);
+    this.missingSchemaAt.set(deviceName, now);
+
+    device.data = device.data || {};
+    device.data['tlvMeta'] = {
+      ...(device.data['tlvMeta'] || {}),
+      alias: decoded.alias,
+      mode: decoded.mode,
+      schemaId: decoded.schemaId,
+      expectedSchemaId,
+      schemaRefreshRequired: true,
+      schemaRejectReason: reason,
+      rejectedFieldId: fieldId,
+      rejectedAt: now
+    };
+  }
+
+  private validateSchemaBoundEntries(
+    entries: TlvEntry[],
+    schema: DeviceSchema
+  ): { valid: boolean; reason?: TlvSchemaRejectReason; fieldId?: number } {
+    const propertiesById = new Map<number, DeviceSchemaProperty>();
+    schema.properties.forEach(property => propertiesById.set(property.id, property));
+    const seenFieldIds = new Set<number>();
+
+    for (const entry of entries) {
+      if (entry.fieldId >= TLV_RESERVED_FIELD_MIN) {
+        if (!this.isKnownReservedFieldId(entry.fieldId)) {
+          return { valid: false, reason: 'unknown-field-id', fieldId: entry.fieldId };
+        }
+        continue;
+      }
+
+      const property = propertiesById.get(entry.fieldId);
+      if (!property || seenFieldIds.has(entry.fieldId)) {
+        return { valid: false, reason: 'unknown-field-id', fieldId: entry.fieldId };
+      }
+      seenFieldIds.add(entry.fieldId);
+
+      const widgetKey = this.getPropertyWidgetKey(property);
+      const propKey = this.getPropertyPropKey(property);
+      if (
+        !widgetKey
+        || !propKey
+        || this.isSyntheticFieldKey(widgetKey)
+        || this.isSyntheticFieldKey(propKey)
+      ) {
+        return { valid: false, reason: 'schema-field-mapping-invalid', fieldId: entry.fieldId };
+      }
+
+      const expectedType = this.getSchemaPropertyTlvType(property);
+      if (expectedType == null || entry.type !== expectedType) {
+        return { valid: false, reason: 'schema-type-mismatch', fieldId: entry.fieldId };
+      }
+    }
+
+    return { valid: true };
+  }
+
+  private getSchemaPropertyTlvType(property: DeviceSchemaProperty): number | null {
+    switch (this.normalizeSchemaTypeName(property?.type)) {
+      case 'string':
+        return 0x00;
+      case 'int16':
+        return 0x01;
+      case 'int32':
+        return 0x02;
+      case 'float':
+        return 0x03;
+      case 'bool':
+        return 0x04;
+      case 'bytes':
+        return 0x05;
+      case 'int8':
+        return 0x06;
+      case 'double':
+        return 0x07;
+      default:
+        return null;
+    }
+  }
+
+  private isKnownReservedFieldId(fieldId: number): boolean {
+    return fieldId === TLV_FIELD_LEGACY_JSON
+      || fieldId === TLV_FIELD_GET
+      || fieldId === TLV_FIELD_RT
+      || fieldId === TLV_FIELD_STATE
+      || fieldId === TLV_FIELD_SWITCH
+      || fieldId === TLV_FIELD_ONLINE_STATUS
+      || fieldId === TLV_FIELD_ACCOUNT_CONTROL_REQUEST
+      || fieldId === TLV_FIELD_ACCOUNT_ALIAS_MANIFEST
+      || fieldId === TLV_FIELD_ACCOUNT_ALIAS_CHUNK
+      || fieldId === TLV_FIELD_ACCOUNT_KNOWN_VERSIONS
+      || fieldId === TLV_FIELD_ACCOUNT_SNAPSHOT
+      || fieldId === TLV_FIELD_SERVER_TIME
+      || fieldId === TLV_FIELD_CACHE_TIME
+      || fieldId === TLV_FIELD_COMMAND_SEQUENCE;
   }
 
   private decodeBinaryOnlineStatus(value: any): any | null {
@@ -2834,7 +3115,10 @@ export class DeviceProtocolService {
   private isSchemaIndependentEntries(entries: TlvEntry[]): boolean {
     return Array.isArray(entries)
       && entries.length > 0
-      && entries.every(entry => entry.fieldId >= TLV_RESERVED_FIELD_MIN);
+      && entries.every(entry => (
+        entry.fieldId >= TLV_RESERVED_FIELD_MIN
+        && this.isKnownReservedFieldId(entry.fieldId)
+      ));
   }
 
   private tryDecodeForwardedTlv(bytes: Uint8Array): DecodedTlvPayload | null {
@@ -3092,36 +3376,37 @@ export class DeviceProtocolService {
 
       const widgetKey = this.getPropertyWidgetKey(property);
       const propKey = this.getPropertyPropKey(property);
-
-      if (widgetKey && propKey) {
-        if (propKey === '$value') {
-          data[widgetKey] = this.toComponentPropertyValue(entry.value, property, entry.type, propKey);
-          return;
-        }
-
-        const arrayIndex = this.getPropertyArrayIndex(property);
-        if (arrayIndex != null) {
-          const index = arrayIndex;
-          if (index == null) return;
-          if (!Array.isArray(data[widgetKey])) data[widgetKey] = [];
-          data[widgetKey][index] = this.toComponentPropertyValue(entry.value, property, entry.type, propKey);
-          return;
-        }
-
-        if (!this.isPlainObject(data[widgetKey])) {
-          data[widgetKey] = {};
-        }
-
-        data[widgetKey][propKey] = this.toComponentPropertyValue(entry.value, property, entry.type, propKey);
-
-        if ((propKey === 'val' || propKey === 'value') && property.unit && typeof data[widgetKey].uni === 'undefined') {
-          data[widgetKey].uni = property.unit;
-        }
+      if (
+        !widgetKey
+        || !propKey
+        || this.isSyntheticFieldKey(widgetKey)
+        || this.isSyntheticFieldKey(propKey)
+      ) {
         return;
       }
 
-      if (property.name) {
-        data[property.name] = this.toLegacyValue(entry.value, property, entry.type);
+      if (propKey === '$value') {
+        data[widgetKey] = this.toComponentPropertyValue(entry.value, property, entry.type, propKey);
+        return;
+      }
+
+      const arrayIndex = this.getPropertyArrayIndex(property);
+      if (arrayIndex != null) {
+        const index = arrayIndex;
+        if (index == null) return;
+        if (!Array.isArray(data[widgetKey])) data[widgetKey] = [];
+        data[widgetKey][index] = this.toComponentPropertyValue(entry.value, property, entry.type, propKey);
+        return;
+      }
+
+      if (!this.isPlainObject(data[widgetKey])) {
+        data[widgetKey] = {};
+      }
+
+      data[widgetKey][propKey] = this.toComponentPropertyValue(entry.value, property, entry.type, propKey);
+
+      if ((propKey === 'val' || propKey === 'value') && property.unit && typeof data[widgetKey].uni === 'undefined') {
+        data[widgetKey].uni = property.unit;
       }
     });
 
@@ -3161,7 +3446,7 @@ export class DeviceProtocolService {
       return property.name.slice(0, dotIndex);
     }
 
-    return '';
+    return this.isSyntheticFieldKey(property.name) ? '' : property.name;
   }
 
   private getPropertyPropKey(property: DeviceSchemaProperty | undefined): string {
@@ -3173,7 +3458,11 @@ export class DeviceProtocolService {
       return property.name.slice(dotIndex + 1);
     }
 
-    return '';
+    return this.isSyntheticFieldKey(property.name) ? '' : '$value';
+  }
+
+  private isSyntheticFieldKey(value: any): boolean {
+    return /^field_\d+$/i.test(String(value || '').trim());
   }
 
   private getPropertyDisplayKey(property: DeviceSchemaProperty): string {
@@ -3339,6 +3628,15 @@ export class DeviceProtocolService {
       type: 0x00,
       bytes: [limited.length, ...Array.from(limited)]
     };
+  }
+
+  private encodeGetValue(value: any): { type: number; bytes: number[] } {
+    const command = String(value ?? '').trim().toLowerCase();
+    const opcode = TLV_GET_OPCODES[command];
+    if (typeof opcode === 'number') {
+      return { type: 0x06, bytes: [opcode] };
+    }
+    return this.encodeStringValue(String(value ?? ''));
   }
 
   private encodeServerTimeValue(): { type: number; bytes: number[] } {

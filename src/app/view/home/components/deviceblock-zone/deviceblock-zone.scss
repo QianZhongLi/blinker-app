@@ -2,11 +2,16 @@
 @import "swiper/scss/virtual";
 
 .slidesbox {
-    width: 100vw;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     height: 100%;
+    overflow: hidden;
     ::ng-deep {
         .swiper {
             width: 100%;
+            max-width: 100%;
+            min-width: 0;
             height: 100%;
             position: relative;
         }
@@ -17,7 +22,8 @@
             display: flex;
             flex-direction: row;
             .swiper-slide {
-                // width: 100vw;
+                width: 100%;
+                min-width: 0;
                 flex-shrink: 0;
             }
         }

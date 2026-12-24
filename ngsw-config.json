@@ -3,15 +3,32 @@
   "index": "/index.html",
   "assetGroups": [
     {
-      "name": "blinker-pwa",
+      "name": "blinker-core",
       "installMode": "prefetch",
       "resources": {
         "files": [
           "/favicon.ico",
           "/index.html",
           "/manifest.webmanifest",
-          "/*.css",
-          "/*.js"
+          "/main*.js",
+          "/runtime*.js",
+          "/polyfills*.js",
+          "/scripts*.js",
+          "/styles*.css"
+        ]
+      }
+    },
+    {
+      "name": "lazy-code",
+      "installMode": "lazy",
+      "updateMode": "lazy",
+      "resources": {
+        "files": [
+          "/*.js",
+          "!/main*.js",
+          "!/runtime*.js",
+          "!/polyfills*.js",
+          "!/scripts*.js"
         ]
       }
     },
@@ -38,29 +55,6 @@
         "strategy": "performance",
         "maxSize": 768,
         "maxAge": "30d"
-      }
-    },
-    {
-      "name": "api-performance",
-      "urls": [
-        "/api/**"
-      ],
-      "cacheConfig": {
-        "strategy": "performance",
-        "maxSize": 100,
-        "maxAge": "1d"
-      }
-    },
-    {
-      "name": "api-freshness",
-      "urls": [
-        "/device/**"
-      ],
-      "cacheConfig": {
-        "strategy": "freshness",
-        "maxSize": 100,
-        "maxAge": "10m",
-        "timeout": "5s"
       }
     }
   ],

@@ -20,7 +20,6 @@ import {
 } from 'angular-gridster2';
 
 import { widgetList, configList, styleList } from './widgets/config'
-import { arrayRemove } from 'src/app/core/functions/func';
 import { DeviceService } from 'src/app/core/services/device.service';
 import { NativeService } from 'src/app/core/services/native.service';
 import { LayouterService } from '../layouter.service';
@@ -34,14 +33,22 @@ import { ViewService } from 'src/app/core/services/view.service';
 import { NoticeService } from 'src/app/core/services/notice.service';
 import { WidgetEditor } from './widget-editor/widget-editor';
 import {
+  Ios261GlassControl,
+  Ios261GlassTuningService
+} from 'src/app/core/services/ios261-glass-tuning.service';
+import {
   clampGroupDelta,
+  clientPointToSelectionPoint,
+  clientRectToSelectionRect,
   cloneWidgetForClipboard,
   createWidgetClipboard,
   findGroupPasteY,
+  getCommonEditableWidgetKeys,
   LAYOUTER_WIDGET_CLIPBOARD_KEY,
   moveGroupToAnchor,
   normalizeSelectionRect,
   parseWidgetClipboard,
+  resolveLayouterKeyboardCommand,
   selectionRectsOverlap,
   serializeWidgetClipboard,
   widgetsOverlap
@@ -210,7 +217,9 @@ export class Layouter2 implements DeviceComponent {
       stop: (item, component, event) => this.onDragStop(item, component, event)
     },
     resizable: {
-      enabled: false
+      enabled: false,
+      start: () => this.onResizeStart(),
+      stop: () => this.onResizeStop()
     },
     swap: false,
     swapWhileDragging: false,
@@ -255,9 +264,11 @@ export class Layouter2 implements DeviceComponent {
   actionSubject;
 
   selectedWidgets = new Set<GridsterItem>();
+  selectionModeActive = false;
   mobileSelectionMode = false;
   clipboardAvailable = false;
   contextMenu: WidgetContextMenuState = { visible: false, x: 0, y: 0 };
+  glassTuningOpen = false;
   private activeDragSnapshots: SelectedDragSnapshot[] = [];
   private activeDragPrimary: GridsterItem | null = null;
   private dragMoveUnlisten: (() => void) | null = null;
@@ -268,6 +279,10 @@ export class Layouter2 implements DeviceComponent {
   private touchSelectionStart = { x: 0, y: 0 };
   private touchSelectionWidget: GridsterItem | null = null;
   private suppressTapUntil = 0;
+  private mouseSelectionTimer = 0;
+  private mouseSelectionStart = { x: 0, y: 0 };
+  private mouseSelectionWidget: GridsterItem | null = null;
+  private suppressWidgetClickUntil = 0;
   private lastTouchInteractionAt = 0;
   private dragPointerStart = { x: 0, y: 0 };
   private dragPointerDelta = { x: 0, y: 0 };
@@ -279,6 +294,11 @@ export class Layouter2 implements DeviceComponent {
   marqueeCurrent = { x: 0, y: 0 };
   private marqueeBaseSelection = new Set<GridsterItem>();
   private suppressGridClickUntil = 0;
+  private readonly maxLayoutHistory = 50;
+  private undoStack: string[] = [];
+  private redoStack: string[] = [];
+  private dragHistorySnapshot: string | null = null;
+  private resizeHistorySnapshot: string | null = null;
 
   get isSharedDevice() {
     return this.device.config.isShared
@@ -291,6 +311,7 @@ export class Layouter2 implements DeviceComponent {
   realtimeDataTimer;
 
   constructor(
+    private hostElement: ElementRef<HTMLElement>,
     private activatedRoute: ActivatedRoute,
     private render: Renderer2,
     private modalCtrl: ModalController,
@@ -300,11 +321,13 @@ export class Layouter2 implements DeviceComponent {
     private platform: Platform,
     private deviceListService: DeviceConfigService,
     private viewService: ViewService,
-    private noticeService: NoticeService
+    private noticeService: NoticeService,
+    public glassTuningService: Ios261GlassTuningService
   ) {
   }
 
   ngOnInit() {
+    this.glassTuningService.init();
     this.id = this.activatedRoute.snapshot.params['id'];
     this.refreshClipboardAvailability();
     if (this.previewOnly) this.LayouterService.mode = Mode.Default;
@@ -333,13 +356,25 @@ export class Layouter2 implements DeviceComponent {
     }
     this.nativeService.init();
     this.viewService.disableSwipeBack();
+    this.activate();
+    this.observeGridSize();
+    this.scheduleGridRefresh([80, 260, 640, 1200, 2400]);
+  }
+
+  activate() {
+    if (this.previewOnly) return;
+    if (this.actionSubject && !this.actionSubject.closed) return;
     this.actionSubject = this.LayouterService.action.subscribe(async act => {
+      if (!this.LayouterService.isForDevice(act, this.device)) {
+        return;
+      }
       if (act.name == 'cleanWidgets') this.cleanWidgets();
       else if (act.name == 'addWidget') this.addWidget(act.data)
       else if (act.name == 'delWidget') this.delWidget(act.data);
       else if (act.name == 'changeWidget') this.changedOptions();
       else if (act.name == 'changeMode') {
         this.mode = act.data;
+        if (this.mode != Mode.Edit) this.closeGlassTuning();
         switch (this.mode) {
           case Mode.Edit:
             this.EditMode()
@@ -358,12 +393,12 @@ export class Layouter2 implements DeviceComponent {
       }
 
     })
-    this.observeGridSize();
-    this.scheduleGridRefresh([80, 260, 640, 1200, 2400]);
   }
 
   ngOnDestroy() {
+    this.closeGlassTuning();
     this.clearTouchSelectionTimer();
+    this.clearMouseSelectionTimer();
     this.clearActiveDragListeners();
     if (!this.previewOnly) {
       this.LayouterService.mode = Mode.Default;
@@ -378,6 +413,31 @@ export class Layouter2 implements DeviceComponent {
   @HostListener('window:resize')
   onWindowResize() {
     this.scheduleGridRefresh([120]);
+  }
+
+  toggleGlassTuning() {
+    this.glassTuningOpen = !this.glassTuningOpen;
+    this.glassTuningService.setPreviewActive(this.glassTuningOpen);
+  }
+
+  openGlassTuning() {
+    if (this.mode !== Mode.Edit || !this.glassTuningService.active) return;
+    this.glassTuningOpen = true;
+    this.glassTuningService.setPreviewActive(true);
+  }
+
+  closeGlassTuning() {
+    this.glassTuningOpen = false;
+    this.glassTuningService.setPreviewActive(false);
+  }
+
+  updateGlassTuning(control: Ios261GlassControl, event: Event) {
+    const target = event.target as HTMLInputElement;
+    this.glassTuningService.update(control, target && target.value);
+  }
+
+  resetGlassTuning() {
+    this.glassTuningService.reset();
   }
 
   bgPosition;
@@ -544,6 +604,7 @@ export class Layouter2 implements DeviceComponent {
 
   private restoreLayouterData(previousLayouter?: string) {
     this.selectedWidgets.clear();
+    this.selectionModeActive = false;
     this.mobileSelectionMode = false;
     let parsed = null;
     if (typeof previousLayouter === 'string' && previousLayouter.length > 0) {
@@ -558,6 +619,7 @@ export class Layouter2 implements DeviceComponent {
     this.device.data['layouterData'].dashboard = this.sanitizeDashboardLayout(this.device.data['layouterData'].dashboard);
     this.ensureGridCapacity(this.device.data['layouterData'].dashboard);
     this.syncWidgetFlags();
+    this.resetLayoutHistory();
     this.loadRealtimeData();
     this.LayouterService.updateConfig.next();
     this.changedOptions();
@@ -660,6 +722,7 @@ export class Layouter2 implements DeviceComponent {
 
   loadLayouterData() {
     this.selectedWidgets.clear();
+    this.selectionModeActive = false;
     this.mobileSelectionMode = false;
     let parsed = null;
     if (this.layouterData != 'null' && this.layouterData != null && this.layouterData != '') {
@@ -702,19 +765,96 @@ export class Layouter2 implements DeviceComponent {
     this.deviceListService.deviceConfigs[this.device.deviceType]
   }
 
+  private captureLayoutState(): string {
+    return JSON.stringify(this.normalizeLayouterData(this.device?.data?.['layouterData']));
+  }
+
+  private resetLayoutHistory() {
+    this.undoStack = [];
+    this.redoStack = [];
+    this.dragHistorySnapshot = null;
+    this.resizeHistorySnapshot = null;
+  }
+
+  private commitUndoSnapshot(previous: string | null) {
+    if (!previous || previous === this.captureLayoutState()) return;
+    if (this.undoStack[this.undoStack.length - 1] !== previous) {
+      this.undoStack.push(previous);
+      if (this.undoStack.length > this.maxLayoutHistory) this.undoStack.shift();
+    }
+    this.redoStack = [];
+  }
+
+  private restoreLayoutHistoryState(serialized: string) {
+    let parsed: any;
+    try {
+      parsed = JSON.parse(serialized);
+    } catch (error) {
+      console.warn('layout history restore failed', error);
+      return false;
+    }
+
+    const restored = this.normalizeLayouterData(parsed);
+    restored.dashboard = this.sanitizeDashboardLayout(restored.dashboard);
+    this.device.data['layouterData'] = restored;
+    this.ensureGridCapacity(restored.dashboard);
+    this.syncWidgetFlags();
+    this.clearSelection();
+    this.LayouterService.updateConfig.next();
+    this.changedOptions();
+    this.scheduleGridRefresh([20, 140]);
+    return true;
+  }
+
+  undoLayoutChange() {
+    const previous = this.undoStack.pop();
+    if (!previous) {
+      this.noticeService.showToast('没有可撤销的修改');
+      return;
+    }
+    const current = this.captureLayoutState();
+    if (!this.restoreLayoutHistoryState(previous)) {
+      this.undoStack.push(previous);
+      return;
+    }
+    this.redoStack.push(current);
+    this.noticeService.showToast('已撤销');
+  }
+
+  redoLayoutChange() {
+    const next = this.redoStack.pop();
+    if (!next) {
+      this.noticeService.showToast('没有可重做的修改');
+      return;
+    }
+    const current = this.captureLayoutState();
+    if (!this.restoreLayoutHistoryState(next)) {
+      this.redoStack.push(next);
+      return;
+    }
+    this.undoStack.push(current);
+    this.noticeService.showToast('已重做');
+  }
+
   //清空组件
   async cleanWidgets() {
+    const previous = this.captureLayoutState();
     this.dashboard = [];
     this.clearSelection();
     this.hasDebug = false;
     this.hasVideo = false;
     this.hasTiming = false;
+    this.commitUndoSnapshot(previous);
   }
 
   //删除组件
   delWidget(item) {
+    const previous = this.captureLayoutState();
     this.selectedWidgets.delete(item);
-    if (!this.selectedWidgets.size) this.mobileSelectionMode = false;
+    if (!this.selectedWidgets.size) {
+      this.selectionModeActive = false;
+      this.mobileSelectionMode = false;
+    }
     this.dashboard.splice(this.dashboard.indexOf(item), 1);
     if (item.type == 'deb') {
       this.hasDebug = false;
@@ -722,10 +862,12 @@ export class Layouter2 implements DeviceComponent {
     if (item.type == 'tim') {
       this.hasTiming = false;
     }
+    this.commitUndoSnapshot(previous);
   }
 
   //添加组件
   addWidget(type) {
+    const previous = this.captureLayoutState();
     // 蓝牙模式，禁用定时
     // if (type == 'tim' && this.device.config.mode == "ble") {
     //   this.noticeService.showToast('canNotBeUsed');
@@ -749,6 +891,7 @@ export class Layouter2 implements DeviceComponent {
       component['key'] = 'timing';
     }
     this.ensureGridCapacity(this.dashboard, this.maxWidgetRows);
+    this.commitUndoSnapshot(previous);
   }
 
   private getComponentTypeForAdd(type: string) {
@@ -843,13 +986,14 @@ export class Layouter2 implements DeviceComponent {
     }
   }
 
-  //检测组件是否成功放置，如未放置，删除数据并提示用户
-  //此处有bug，但暂时不管
+  // 检测组件是否成功放置；失败时只删除对应组件并提示用户。
   iteminitCallback(GridsterItem, GridsterItemComponent) {
     if (this.mode == Mode.Edit) {
       if (typeof GridsterItemComponent.notPlaced != "undefined") {
         if (GridsterItemComponent.notPlaced) {
-          arrayRemove(this.dashboard, this.dashboard.length - 1);
+          // Gridster init callbacks are not guaranteed to match insertion order.
+          const rejectedIndex = this.dashboard.indexOf(GridsterItem);
+          if (rejectedIndex >= 0) this.dashboard.splice(rejectedIndex, 1);
           this.noticeService.showToast('notPlaced');
           if (GridsterItem.type == 'deb') {
             this.hasDebug = false;
@@ -873,6 +1017,10 @@ export class Layouter2 implements DeviceComponent {
     return this.selectionCount > 0;
   }
 
+  get hasActiveSelection() {
+    return this.selectionModeActive && this.hasSelection;
+  }
+
   get marqueeStyle() {
     const rect = normalizeSelectionRect(this.marqueeStart, this.marqueeCurrent);
     return {
@@ -888,7 +1036,7 @@ export class Layouter2 implements DeviceComponent {
   }
 
   isSelectionDimmed(widget: GridsterItem) {
-    return this.hasSelection && !this.isSelected(widget);
+    return this.hasActiveSelection && !this.isSelected(widget);
   }
 
   onWidgetMouseDown(event: MouseEvent, widget: GridsterItem) {
@@ -897,29 +1045,39 @@ export class Layouter2 implements DeviceComponent {
     this.closeContextMenu();
 
     if (event.ctrlKey || event.metaKey || event.shiftKey) {
+      this.selectionModeActive = true;
+      this.mobileSelectionMode = this.prefersMobileSelectionUI();
       this.toggleWidgetSelection(widget);
+      this.suppressWidgetClickUntil = Date.now() + 350;
       event.preventDefault();
       event.stopPropagation();
       return;
     }
 
-    if (!this.isSelected(widget)) {
+    if (this.selectionModeActive) return;
+    this.clearMouseSelectionTimer();
+    this.mouseSelectionStart = this.getPointerPosition(event);
+    this.mouseSelectionWidget = widget;
+    this.mouseSelectionTimer = window.setTimeout(() => {
+      if (this.mouseSelectionWidget !== widget) return;
+      this.selectionModeActive = true;
+      this.mobileSelectionMode = this.prefersMobileSelectionUI();
       this.selectOnlyWidget(widget);
-    }
+      this.suppressWidgetClickUntil = Date.now() + 900;
+      this.mouseSelectionTimer = 0;
+      this.mouseSelectionWidget = null;
+    }, 520);
   }
 
-  onWidgetTap(event: any, widget: GridsterItem) {
+  onWidgetClick(event: MouseEvent, widget: GridsterItem) {
     if (this.mode !== Mode.Edit) return;
-    const pointerType = String(event?.pointerType || event?.srcEvent?.pointerType || '');
-    const sourceType = String(event?.srcEvent?.type || event?.type || '');
-    const touchLike = pointerType === 'touch' || sourceType.indexOf('touch') >= 0;
-    if (!touchLike) return;
-    if (Date.now() < this.suppressTapUntil) {
-      event?.srcEvent?.preventDefault?.();
+    event.preventDefault();
+    event.stopPropagation();
+    if (Date.now() < this.suppressTapUntil || Date.now() < this.suppressWidgetClickUntil) {
       return;
     }
 
-    if (this.mobileSelectionMode) {
+    if (this.selectionModeActive) {
       this.toggleWidgetSelection(widget);
       return;
     }
@@ -930,15 +1088,18 @@ export class Layouter2 implements DeviceComponent {
     if (this.mode !== Mode.Edit) return;
     this.lastTouchInteractionAt = Date.now();
     this.clearTouchSelectionTimer();
+    if (this.selectionModeActive) return;
     const point = this.getPointerPosition(event);
     this.touchSelectionStart = point;
     this.touchSelectionWidget = widget;
     this.touchSelectionTimer = window.setTimeout(() => {
       if (this.touchSelectionWidget !== widget) return;
+      this.selectionModeActive = true;
       this.mobileSelectionMode = true;
-      if (!this.isSelected(widget)) this.selectedWidgets.add(widget);
+      this.selectOnlyWidget(widget);
       this.suppressTapUntil = Date.now() + 900;
       this.touchSelectionTimer = 0;
+      this.touchSelectionWidget = null;
     }, 520);
   }
 
@@ -958,6 +1119,7 @@ export class Layouter2 implements DeviceComponent {
     if (this.mode !== Mode.Edit) return;
     event.preventDefault();
     event.stopPropagation();
+    this.selectionModeActive = true;
     if (!this.isSelected(widget)) this.selectOnlyWidget(widget);
     const menuWidth = 156;
     const menuHeight = 170;
@@ -972,11 +1134,16 @@ export class Layouter2 implements DeviceComponent {
     if (this.mode !== Mode.Edit || event.button !== 0) return;
     if (Date.now() - this.lastTouchInteractionAt < 800) return;
     const target = event.target as HTMLElement;
+    const bounds = this.getSelectionHostBounds();
+    if (!bounds || event.clientX < bounds.left || event.clientX > bounds.left + bounds.width
+      || event.clientY < bounds.top || event.clientY > bounds.top + bounds.height) return;
     if (target?.closest([
       'gridster-item',
       '.layout-selection-toolbar',
       '.layout-context-menu',
       '.layouter-bar',
+      '.glass-tuning-panel',
+      '.generated-placement-bar',
       'ion-modal',
       'ion-alert',
       'ion-popover',
@@ -996,21 +1163,30 @@ export class Layouter2 implements DeviceComponent {
     this.closeContextMenu();
     this.marqueeActive = true;
     this.marqueeMoved = false;
-    this.marqueeStart = { x: event.clientX, y: event.clientY };
+    this.marqueeStart = this.getSelectionPointerPosition(event, false);
     this.marqueeCurrent = { ...this.marqueeStart };
     const additive = event.ctrlKey || event.metaKey || event.shiftKey;
     this.marqueeBaseSelection = additive
       ? new Set(this.selectedWidgets)
       : new Set<GridsterItem>();
-    if (!additive) this.selectedWidgets.clear();
+    if (!additive) {
+      this.selectedWidgets.clear();
+      this.selectionModeActive = false;
+    }
     this.mobileSelectionMode = false;
   }
 
   @HostListener('document:mousemove', ['$event'])
   onDocumentMouseMove(event: MouseEvent) {
+    if (this.mouseSelectionTimer) {
+      const point = this.getPointerPosition(event);
+      if (Math.hypot(point.x - this.mouseSelectionStart.x, point.y - this.mouseSelectionStart.y) > 9) {
+        this.clearMouseSelectionTimer();
+      }
+    }
     if (!this.marqueeActive) return;
     event.preventDefault();
-    this.marqueeCurrent = { x: event.clientX, y: event.clientY };
+    this.marqueeCurrent = this.getSelectionPointerPosition(event, true);
     const distance = Math.hypot(
       this.marqueeCurrent.x - this.marqueeStart.x,
       this.marqueeCurrent.y - this.marqueeStart.y
@@ -1018,13 +1194,17 @@ export class Layouter2 implements DeviceComponent {
     if (distance < 4) return;
 
     this.marqueeMoved = true;
+    this.selectionModeActive = true;
     const selectionRect = normalizeSelectionRect(this.marqueeStart, this.marqueeCurrent);
     const nextSelection = new Set(this.marqueeBaseSelection);
     this.dashboard.forEach(widget => {
       const component = this.options.api?.getItemComponent?.(widget);
       const element = component?.el as HTMLElement;
       if (!element?.getBoundingClientRect) return;
-      const rect = element.getBoundingClientRect();
+      const rect = clientRectToSelectionRect(
+        element.getBoundingClientRect(),
+        this.getSelectionHostBounds()
+      );
       if (selectionRectsOverlap(selectionRect, rect)) nextSelection.add(widget);
     });
     this.selectedWidgets = nextSelection;
@@ -1032,6 +1212,7 @@ export class Layouter2 implements DeviceComponent {
 
   @HostListener('document:mouseup', ['$event'])
   onDocumentMouseUp(_event: MouseEvent) {
+    this.clearMouseSelectionTimer();
     if (!this.marqueeActive) return;
     if (this.marqueeMoved) this.suppressGridClickUntil = Date.now() + 250;
     this.finishMarqueeSelection(false);
@@ -1042,7 +1223,7 @@ export class Layouter2 implements DeviceComponent {
     if (Date.now() < this.suppressGridClickUntil) return;
     const target = event.target as HTMLElement;
     if (target?.closest('gridster-item, .layout-selection-toolbar, .layout-context-menu')) return;
-    this.clearSelection();
+    if (this.selectionModeActive) this.clearSelection();
   }
 
   @HostListener('document:mousedown', ['$event'])
@@ -1055,13 +1236,16 @@ export class Layouter2 implements DeviceComponent {
   @HostListener('document:keydown', ['$event'])
   onDocumentKeyDown(event: KeyboardEvent) {
     if (this.mode !== Mode.Edit || this.isEditableTarget(event.target as HTMLElement)) return;
-    const commandKey = event.ctrlKey || event.metaKey;
-    if (commandKey && event.key.toLowerCase() === 'c' && this.hasSelection) {
+    const command = resolveLayouterKeyboardCommand(event);
+    if (command) {
       event.preventDefault();
-      this.copySelectedWidgets();
-    } else if (commandKey && event.key.toLowerCase() === 'v') {
-      event.preventDefault();
-      this.pasteWidgets();
+      if (command === 'undo') this.undoLayoutChange();
+      else if (command === 'redo') this.redoLayoutChange();
+      else if (command === 'cut') this.cutSelectedWidgets();
+      else if (command === 'copy') this.copySelectedWidgets();
+      else if (command === 'paste') this.pasteWidgets();
+      else if (command === 'select-all') this.selectAllWidgets();
+      else if (command === 'save') this.LayouterService.requestSave();
     } else if (event.key === 'Escape' && this.marqueeActive) {
       this.finishMarqueeSelection(true);
     } else if (event.key === 'Escape') {
@@ -1074,16 +1258,27 @@ export class Layouter2 implements DeviceComponent {
     this.selectedWidgets.add(widget);
   }
 
+  selectAllWidgets() {
+    this.closeContextMenu();
+    this.selectedWidgets = new Set(this.dashboard);
+    this.selectionModeActive = this.selectedWidgets.size > 0;
+    this.mobileSelectionMode = false;
+  }
+
   toggleWidgetSelection(widget: GridsterItem) {
     if (this.selectedWidgets.has(widget)) this.selectedWidgets.delete(widget);
     else this.selectedWidgets.add(widget);
-    if (!this.selectedWidgets.size) this.mobileSelectionMode = false;
+    if (!this.selectedWidgets.size) {
+      this.selectionModeActive = false;
+      this.mobileSelectionMode = false;
+    }
   }
 
   clearSelection() {
     if (this.activeDragSnapshots.length) return;
     this.finishMarqueeSelection(false);
     this.selectedWidgets.clear();
+    this.selectionModeActive = false;
     this.mobileSelectionMode = false;
     this.closeContextMenu();
   }
@@ -1095,14 +1290,23 @@ export class Layouter2 implements DeviceComponent {
 
   async editSelectedWidget() {
     this.closeContextMenu();
-    if (this.selectionCount !== 1) {
-      this.noticeService.showToast('请只选择一个组件进行编辑');
+    const widgets = this.dashboard.filter(widget => this.selectedWidgets.has(widget));
+    if (!widgets.length) return;
+    if (widgets.length === 1) {
+      await this.openWidgetEditor(widgets[0]);
       return;
     }
-    await this.openWidgetEditor(Array.from(this.selectedWidgets)[0]);
+
+    const type = widgets[0]?.type;
+    if (!type || widgets.some(widget => widget?.type !== type)) {
+      this.noticeService.showToast('批量编辑只支持同一类型的组件');
+      return;
+    }
+    await this.openBatchWidgetEditor(widgets);
   }
 
   async openWidgetEditor(widget: GridsterItem) {
+    const previous = this.captureLayoutState();
     const modal = await this.modalCtrl.create({
       component: WidgetEditor,
       componentProps: {
@@ -1113,11 +1317,33 @@ export class Layouter2 implements DeviceComponent {
     modal.onDidDismiss().then(() => {
       this.resizeEvent.emit(widget);
       this.changedOptions();
+      this.commitUndoSnapshot(previous);
     });
     await modal.present();
   }
 
-  async copySelectedWidgets() {
+  private async openBatchWidgetEditor(widgets: GridsterItem[]) {
+    const previous = this.captureLayoutState();
+    const draft = cloneWidgetForClipboard(widgets[0]);
+    const commonKeys = getCommonEditableWidgetKeys(widgets);
+    const modal = await this.modalCtrl.create({
+      component: WidgetEditor,
+      componentProps: {
+        widget: draft,
+        device: this.device,
+        batchWidgets: widgets,
+        batchCommonKeys: commonKeys
+      }
+    });
+    modal.onDidDismiss().then(() => {
+      widgets.forEach(widget => this.resizeEvent.emit(widget));
+      this.changedOptions();
+      this.commitUndoSnapshot(previous);
+    });
+    await modal.present();
+  }
+
+  async copySelectedWidgets(silent = false) {
     this.closeContextMenu();
     const widgets = this.dashboard.filter(widget => this.selectedWidgets.has(widget));
     if (!widgets.length) {
@@ -1139,7 +1365,28 @@ export class Layouter2 implements DeviceComponent {
     } catch (error) {
       console.info('system clipboard unavailable; retained local layout clipboard');
     }
-    this.noticeService.showToast(`已复制 ${widgets.length} 个组件，可切换设备后粘贴`);
+    if (!silent) {
+      this.noticeService.showToast(`已复制 ${widgets.length} 个组件，可切换设备后粘贴`);
+    }
+  }
+
+  async cutSelectedWidgets() {
+    this.closeContextMenu();
+    const widgets = this.dashboard.filter(widget => this.selectedWidgets.has(widget));
+    if (!widgets.length) {
+      this.noticeService.showToast('请先选择需要剪切的组件');
+      return;
+    }
+
+    const previous = this.captureLayoutState();
+    await this.copySelectedWidgets(true);
+    const selected = new Set(widgets);
+    this.dashboard = this.dashboard.filter(widget => !selected.has(widget));
+    this.clearSelection();
+    this.syncWidgetFlags();
+    this.changedOptions();
+    this.commitUndoSnapshot(previous);
+    this.noticeService.showToast(`已剪切 ${widgets.length} 个组件`);
   }
 
   async pasteWidgets(replaceSelection = false) {
@@ -1217,6 +1464,8 @@ export class Layouter2 implements DeviceComponent {
       return;
     }
 
+    const previous = this.captureLayoutState();
+
     if (replacing) {
       remainingDashboard.forEach(widget => {
         if (pasted.some(pastedWidget => widgetsOverlap(pastedWidget, widget))) {
@@ -1229,6 +1478,7 @@ export class Layouter2 implements DeviceComponent {
     }
     this.selectedWidgets.clear();
     pasted.forEach(widget => this.selectedWidgets.add(widget));
+    this.selectionModeActive = pasted.length > 0;
     this.mobileSelectionMode = false;
     this.syncWidgetFlags();
     this.ensureGridCapacity(this.dashboard, this.gridRowBuffer);
@@ -1238,6 +1488,7 @@ export class Layouter2 implements DeviceComponent {
     const suffix = skipped ? `，跳过 ${skipped} 个重复固定组件` : '';
     const action = replacing ? '已原地替换' : '已粘贴';
     this.noticeService.showToast(`${action} ${pasted.length} 个组件${suffix}`);
+    this.commitUndoSnapshot(previous);
   }
 
   async deleteSelectedWidgets() {
@@ -1254,11 +1505,13 @@ export class Layouter2 implements DeviceComponent {
     );
     if (!confirmed) return;
 
+    const previous = this.captureLayoutState();
     const selected = new Set(widgets);
     this.dashboard = this.dashboard.filter(widget => !selected.has(widget));
     this.clearSelection();
     this.syncWidgetFlags();
     this.changedOptions();
+    this.commitUndoSnapshot(previous);
     this.noticeService.showToast(`已删除 ${widgets.length} 个组件`);
   }
 
@@ -1316,9 +1569,16 @@ export class Layouter2 implements DeviceComponent {
     this.touchSelectionWidget = null;
   }
 
+  private clearMouseSelectionTimer() {
+    if (this.mouseSelectionTimer) window.clearTimeout(this.mouseSelectionTimer);
+    this.mouseSelectionTimer = 0;
+    this.mouseSelectionWidget = null;
+  }
+
   private finishMarqueeSelection(restoreBase: boolean) {
     if (!this.marqueeActive) return;
     if (restoreBase) this.selectedWidgets = new Set(this.marqueeBaseSelection);
+    if (!this.selectedWidgets.size) this.selectionModeActive = false;
     this.marqueeActive = false;
     this.marqueeMoved = false;
     this.marqueeBaseSelection.clear();
@@ -1332,29 +1592,52 @@ export class Layouter2 implements DeviceComponent {
     };
   }
 
+  private getSelectionHostBounds() {
+    const rect = this.hostElement.nativeElement.getBoundingClientRect();
+    return {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height
+    };
+  }
+
+  private getSelectionPointerPosition(event: MouseEvent, clamp: boolean) {
+    return clientPointToSelectionPoint(
+      { x: event.clientX, y: event.clientY },
+      this.getSelectionHostBounds(),
+      clamp
+    );
+  }
+
+  private prefersMobileSelectionUI() {
+    return window.innerWidth <= 600 || !!window.matchMedia?.('(pointer: coarse)').matches;
+  }
+
   private onDragStart(
     item: GridsterItem,
     itemComponent: GridsterItemComponentInterface,
     event: MouseEvent
   ) {
     if (this.mode !== Mode.Edit) return;
-    const touchLike = String((event as any)?.type || '').indexOf('touch') >= 0
-      || !!(event as any)?.touches;
-    if (touchLike && this.mobileSelectionMode && !this.isSelected(item)) {
+    if (this.selectionModeActive && !this.isSelected(item)) {
       this.cancelUnselectedTouchDrag = true;
       this.activeDragSnapshots = [];
       this.activeDragPrimary = null;
+      this.dragHistorySnapshot = null;
       return;
     }
     this.cancelUnselectedTouchDrag = false;
-    if (!this.isSelected(item)) this.selectOnlyWidget(item);
+    this.dragHistorySnapshot = this.captureLayoutState();
     this.closeContextMenu();
     this.dragPointerStart = this.getPointerPosition(event);
     this.dragPointerDelta = { x: 0, y: 0 };
     this.dragPointerDistance = 0;
     this.activeDragPrimary = item;
-    this.activeDragSnapshots = this.dashboard
-      .filter(widget => this.selectedWidgets.has(widget))
+    const dragWidgets = this.selectionModeActive
+      ? this.dashboard.filter(widget => this.selectedWidgets.has(widget))
+      : [item];
+    this.activeDragSnapshots = dragWidgets
       .map(widget => {
         const component = widget === item
           ? itemComponent
@@ -1460,11 +1743,13 @@ export class Layouter2 implements DeviceComponent {
   ): void | Promise<never> {
     if (this.cancelUnselectedTouchDrag) {
       this.cancelUnselectedTouchDrag = false;
+      this.dragHistorySnapshot = null;
       this.clearActiveDragListeners();
       return Promise.reject();
     }
     const primarySnapshot = this.activeDragSnapshots.find(snapshot => snapshot.widget === item);
     if (!primarySnapshot) {
+      this.dragHistorySnapshot = null;
       this.clearActiveDragListeners();
       return;
     }
@@ -1500,9 +1785,12 @@ export class Layouter2 implements DeviceComponent {
           snapshot.component.setSize();
         }
       });
+      this.dragHistorySnapshot = null;
       this.finishGroupDrag();
       return;
     }
+
+    this.suppressWidgetClickUntil = Date.now() + 300;
 
     const movedWidgets = this.activeDragSnapshots.map(snapshot => ({
       ...snapshot.widget,
@@ -1523,6 +1811,8 @@ export class Layouter2 implements DeviceComponent {
       const finalY = snapshot.y + delta.y;
       snapshot.widget.layerIndex = this.bottomLayerIndex;
       if (snapshot.widget === item) {
+        snapshot.widget.x = finalX;
+        snapshot.widget.y = finalY;
         itemComponent.$item.x = finalX;
         itemComponent.$item.y = finalY;
         itemComponent.$item.layerIndex = this.bottomLayerIndex;
@@ -1544,6 +1834,8 @@ export class Layouter2 implements DeviceComponent {
       }
     });
 
+    this.commitUndoSnapshot(this.dragHistorySnapshot);
+    this.dragHistorySnapshot = null;
     this.finishGroupDrag();
     window.setTimeout(() => {
       this.ensureGridCapacity(this.dashboard);
@@ -1563,6 +1855,16 @@ export class Layouter2 implements DeviceComponent {
     this.activeDragPrimary = null;
     this.dragPointerDistance = 0;
     this.dragPointerDelta = { x: 0, y: 0 };
+  }
+
+  private onResizeStart() {
+    if (this.mode !== Mode.Edit) return;
+    this.resizeHistorySnapshot = this.captureLayoutState();
+  }
+
+  private onResizeStop() {
+    this.commitUndoSnapshot(this.resizeHistorySnapshot);
+    this.resizeHistorySnapshot = null;
   }
 
   private clearActiveDragListeners() {
@@ -1662,6 +1964,7 @@ export class Layouter2 implements DeviceComponent {
   }
 
   backgroundChanged(background) {
+    const previous = this.captureLayoutState();
     if (background.img == '' || background.headerStyle == 'light') {
       this.config['headerStyle'] = 'light';
       this.viewService.setDarkStatusBar();
@@ -1675,6 +1978,7 @@ export class Layouter2 implements DeviceComponent {
     this.config['background']['isFull'] = background.isFull;
     this.LayouterService.updateConfig.next();
     this.scheduleGridRefresh([80, 220, 480]);
+    this.commitUndoSnapshot(previous);
   }
 
   private scheduleGridRefresh(delays: number[] = [0, 120, 360]) {

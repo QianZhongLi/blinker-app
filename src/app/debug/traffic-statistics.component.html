@@ -58,12 +58,12 @@
       <section class="traffic-section">
         <h2>内容分类</h2>
         <div class="category-grid category-head">
-          <span>类别</span><span>消息</span><span>实际</span><span>等效 JSON</span><span>占比</span>
+          <span>类别</span><span>消息</span><span>MQTT / 载荷</span><span>等效 JSON</span><span>占比</span>
         </div>
         <div class="category-grid" *ngFor="let item of snapshot.mqtt.categories">
           <b>{{ categoryName(item.category) }}</b>
           <span>{{ item.messages }}</span>
-          <span>{{ formatBytes(item.mqttBytes) }}</span>
+          <span>{{ formatBytes(item.mqttBytes) }} / {{ formatBytes(item.payloadBytes) }}</span>
           <span>{{ formatBytes(item.equivalentMqttBytes) }}</span>
           <span>{{ formatPercent(categoryRatio(item)) }}</span>
         </div>

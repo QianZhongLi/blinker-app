@@ -26,6 +26,12 @@
         margin-left: 10px;
         margin-top: -2px;
         width: calc(100% - 90px);
+
+        &.generic {
+            margin-left: 0;
+            width: calc(100% - 40px);
+        }
+
         [name] {
             color: #333;
         }

@@ -19,7 +19,7 @@
 }
 
 .address {
-    font-size: 12px;
+    font-size: var(--device-type-sm, 12px);
     text-shadow: 1px 1px 1px #fff;
 }
 

@@ -5,7 +5,9 @@
     </ion-buttons>
     <ion-title>{{'MENU.DEVICE_MANAGER' | translate}}</ion-title>
     <ion-buttons slot="end">
-      <ion-button fill="clear" size="small" (click)="showAuthKeyOptions()">授权码</ion-button>
+      <ion-button title="授权码" aria-label="授权码" (click)="showAuthKeyOptions()">
+        <i class="iconfont icon-edit"></i>
+      </ion-button>
     </ion-buttons>
   </ion-toolbar>
 </ion-header>

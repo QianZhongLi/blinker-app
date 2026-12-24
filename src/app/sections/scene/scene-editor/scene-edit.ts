@@ -1,6 +1,8 @@
 import {
-  Component
+  Component,
+  OnDestroy
 } from '@angular/core';
+import { Subscription } from 'rxjs';
 import {
   AlertController,
   Platform,
@@ -19,7 +21,7 @@ import { NoticeService } from 'src/app/core/services/notice.service';
   templateUrl: 'scene-edit.html',
   styleUrls: ['scene-edit.scss']
 })
-export class SceneEditor {
+export class SceneEditor implements OnDestroy {
 
   sceneName;
   currentSceneData;
@@ -28,6 +30,7 @@ export class SceneEditor {
   alert;
 
   loaded = false;
+  private userDataSubscription?: Subscription;
 
   get sceneDataDict() {
     return this.dataService.scene.dict
@@ -70,7 +73,7 @@ export class SceneEditor {
   }
 
   ngOnInit(): void {
-    this.dataService.userDataLoader.subscribe(loaded => {
+    this.userDataSubscription = this.dataService.userDataLoader.subscribe(loaded => {
       if (loaded) {
         this.sceneName = this.activatedRoute.snapshot.params['scene'];
         this.currentSceneData = this.sceneDataDict[this.sceneName]
@@ -87,6 +90,10 @@ export class SceneEditor {
         this.loaded = loaded
       }
     })
+  }
+
+  ngOnDestroy(): void {
+    this.userDataSubscription?.unsubscribe();
   }
 
   async changeSceneName() {

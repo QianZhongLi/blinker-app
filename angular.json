@@ -38,11 +38,18 @@
                 "input": "node_modules/ionicons/dist/ionicons/svg",
                 "output": "./svg"
               },
+              {
+                "glob": "screenshot-online.html",
+                "input": "scripts",
+                "output": "."
+              },
               "src/manifest.webmanifest"
             ],
             "styles": [
               "node_modules/ng-zorro-antd-mobile/src/ng-zorro-antd-mobile.min.css",
               "src/theme/variables.scss",
+              "src/theme/app-appearance.scss",
+              "src/theme/liquid-glass.scss",
               "src/global.scss",
               "node_modules/cropperjs/dist/cropper.css",
               "node_modules/pickerjs/dist/picker.css",
@@ -87,6 +94,14 @@
               ],
               "outputHashing": "all",
               "sourceMap": false,
+              "optimization": {
+                "scripts": true,
+                "styles": {
+                  "minify": true,
+                  "inlineCritical": false
+                },
+                "fonts": true
+              },
               "namedChunks": false,
               "aot": true,
               "extractLicenses": true,
@@ -95,8 +110,8 @@
               "budgets": [
                 {
                   "type": "initial",
-                  "maximumWarning": "18mb",
-                  "maximumError": "22mb"
+                  "maximumWarning": "5mb",
+                  "maximumError": "6mb"
                 }
               ],
               "serviceWorker": true,
